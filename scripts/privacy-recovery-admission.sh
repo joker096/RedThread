@@ -106,15 +106,48 @@ if [[ "$mode" == "writer" ]]; then
 fi
 
 if [[ "$mode" == "snapshot" ]]; then
-  # A coordinated backup briefly closes admission, drains all cooperative
-  # writers, and holds EX for the complete DB+media capture. The marker is
-  # removed only after a successful snapshot command; interruption/failure
-  # leaves admission closed for operator review.
+  # A coordinated backup briefly closes admission, drains every service that
+  # holds the process-lifetime shared lock, and holds EX across DB+media capture.
+  # Only a successful capture reopens admission and invokes the pinned resume
+  # controller. Failures/interruption leave the marker in place.
+  : "${PRIVACY_RECOVERY_DRAIN_EXECUTABLE:?Set a trusted writer drain controller}"
+  : "${PRIVACY_RECOVERY_RESUME_EXECUTABLE:?Set a trusted writer resume controller}"
+  drain="$PRIVACY_RECOVERY_DRAIN_EXECUTABLE"
+  resume="$PRIVACY_RECOVERY_RESUME_EXECUTABLE"
+  for controller in "$drain" "$resume"; do
+    if [[ "$controller" != /* || ! -f "$controller" || -L "$controller" || ! -x "$controller" ]]; then
+      echo "snapshot drain/resume controllers must be absolute regular executable non-symlink files" >&2
+      exit 1
+    fi
+    controller_identity="$(stat -Lc '%u:%a:%h' -- "$controller")"
+    IFS=: read -r controller_owner controller_mode controller_links <<< "$controller_identity"
+    if [[ "$controller_owner" != "0" || "$controller_links" != "1" ]] ||
+       (( (8#$controller_mode & 8#022) != 0 )); then
+      echo "snapshot drain/resume controllers must be root-owned, singly-linked and not group/world writable" >&2
+      exit 1
+    fi
+  done
+  exec 8< "$drain"
+  exec 7< "$resume"
+  drain_fd_identity="$(stat -Lc '%u:%a:%h:%d:%i' -- /proc/self/fd/8)"
+  drain_path_identity="$(stat -Lc '%u:%a:%h:%d:%i' -- "$drain")"
+  resume_fd_identity="$(stat -Lc '%u:%a:%h:%d:%i' -- /proc/self/fd/7)"
+  resume_path_identity="$(stat -Lc '%u:%a:%h:%d:%i' -- "$resume")"
+  if [[ "$drain_fd_identity" != "$drain_path_identity" ||
+        "$resume_fd_identity" != "$resume_path_identity" ]]; then
+    echo "snapshot drain/resume controller changed while opening; refusing snapshot" >&2
+    exit 1
+  fi
+
   if ! mkdir -m 2750 -- "$marker"; then
     echo "snapshot admission marker already exists or cannot be created" >&2
     exit 1
   fi
   sync -f "$lock_dir"
+  if ! bash /proc/self/fd/8; then
+    echo "writer drain controller failed; snapshot admission remains closed" >&2
+    exit 1
+  fi
   timeout="${PRIVACY_RECOVERY_LOCK_TIMEOUT_SECONDS:-30}"
   if [[ ! "$timeout" =~ ^[0-9]+([.][0-9]+)?$ ]]; then
     echo "lock timeout must be a non-negative number of seconds" >&2
@@ -126,9 +159,17 @@ if [[ "$mode" == "snapshot" ]]; then
   fi
   export PRIVACY_RECOVERY_ADMISSION_MODE=snapshot
   if "$@"; then
+    flock -u 9
     rmdir -- "$marker"
     sync -f "$lock_dir"
-    exit 0
+    if bash /proc/self/fd/7; then
+      exit 0
+    fi
+    echo "writer resume controller failed after snapshot; closing admission again" >&2
+    mkdir -m 2750 -- "$marker" || true
+    sync -f "$lock_dir"
+    bash /proc/self/fd/8 || true
+    exit 1
   else
     status=$?
     echo "coordinated snapshot failed; writer admission remains closed" >&2
