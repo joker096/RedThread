@@ -146,14 +146,18 @@ function locatorDigestSet(locators, queueName, root) {
 
   for (const [queueName, expectedDigests] of grouped) {
     const root = roots[queueName];
+    const liveLocators = liveObjectLocators[queueName] ?? [];
+    const queuedLocators = queuedObjectLocators[queueName] ?? [];
     // Scan every configured root, even when its obligation set is empty.
-    // If obligations exist, a missing root is always a hard failure.
-    if (expectedDigests.size === 0 && (typeof root !== 'string' || !root.trim())) continue;
+    // Live/queued references also require a real root so no DB object can escape
+    // the physical inventory merely because this event batch had no obligations.
+    if (expectedDigests.size === 0 && liveLocators.length === 0 && queuedLocators.length === 0 &&
+        (typeof root !== 'string' || !root.trim())) continue;
 
     const entries = await readPrivateRoot(root, queueName);
     const pattern = CANDIDATE_NAMES[queueName];
-    const liveDigests = locatorDigestSet(liveObjectLocators[queueName], queueName, root);
-    const queuedDigests = locatorDigestSet(queuedObjectLocators[queueName], queueName, root);
+    const liveDigests = locatorDigestSet(liveLocators, queueName, root);
+    const queuedDigests = locatorDigestSet(queuedLocators, queueName, root);
     for (const entry of entries) {
       if (queueName === 'identity_l3_media' && L3_TEMPORARY_NAME.test(entry.name)) {
         throw new Error('privacy_recovery_physical_temporary_object_remains:identity_l3_media');
