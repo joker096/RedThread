@@ -5,7 +5,7 @@ umask 077
 # Backup is a private-media reader and must hold the same admission lock
 # for the entire archive operation. Direct/manual invocation without the helper
 # is rejected; FD 9 must still refer to the configured lock inode and carry a
-# shared Linux flock. The helper checks the sticky marker while holding this lock.
+# shared or exclusive Linux flock. The helper checks the sticky marker while holding this lock.
 : "${PRIVACY_RECOVERY_WRITER_LOCK_FILE:?Run through privacy-recovery-admission.sh writer}"
 if [[ ! -e /proc/self/fd/9 || ! -r /proc/self/fdinfo/9 ]]; then
   echo "private-media backup requires the inherited admission lock on FD 9" >&2
@@ -17,7 +17,7 @@ if [[ "$fd_real" != "$lock_real" ]]; then
   echo "private-media backup admission descriptor does not match the configured lock inode" >&2
   exit 1
 fi
-if ! grep -Eq '^lock:[[:space:]]*[0-9]+:[[:space:]]+FLOCK[[:space:]]+ADVISORY[[:space:]]+READ[[:space:]]' /proc/self/fdinfo/9; then
+if ! grep -Eq '^lock:[[:space:]]*[0-9]+:[[:space:]]+FLOCK[[:space:]]+ADVISORY[[:space:]]+(READ|WRITE)[[:space:]]' /proc/self/fdinfo/9; then
   echo "private-media backup requires a live shared or exclusive flock on FD 9" >&2
   exit 1
 fi
