@@ -168,7 +168,11 @@ if [[ "$mode" == "snapshot" ]]; then
     echo "writer resume controller failed after snapshot; closing admission again" >&2
     mkdir -m 2750 -- "$marker" || true
     sync -f "$lock_dir"
-    bash /proc/self/fd/8 || true
+    if bash /proc/self/fd/8; then
+      flock -x -w "$timeout" 9 || echo "writer drain could not reacquire the exclusive lock; admission remains closed" >&2
+    else
+      echo "writer drain controller also failed; admission marker remains closed" >&2
+    fi
     exit 1
   else
     status=$?
