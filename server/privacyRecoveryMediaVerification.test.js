@@ -124,6 +124,7 @@ test('verification confirms withdrawn gift address consent and absence of encryp
       if (sql.includes('FROM private_photo_purge_queue')) return { rows: [] };
       if (sql.includes('FROM private_voice_intro_purge_queue')) return { rows: [] };
       if (sql.includes('FROM identity_l3_submissions')) return { rows: [] };
+      if (sql.includes('FROM identity_l3_media_purge_jobs')) return { rows: [] };
       if (sql === 'COMMIT' || sql === 'ROLLBACK') return { rows: [] };
       throw new Error('unexpected_query:' + sql);
     },
