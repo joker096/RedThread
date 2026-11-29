@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import { enqueuePrivacyRecoveryEvent, processPrivacyRecoveryOutboxBatch } from './privacyRecoveryOutbox.js';
+import { enqueuePrivacyRecoveryEvent, processPrivacyRecoveryOutboxBatch, stageAutomaticPrivacyRecoveryLedgerIntents } from './privacyRecoveryOutbox.js';
 
 const env = {
   NODE_ENV: 'production',
