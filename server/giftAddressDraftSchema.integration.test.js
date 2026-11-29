@@ -32,12 +32,15 @@ test('temporary gift address drafts are isolated, consent-bound, and purged on s
         EXISTS (SELECT 1 FROM pg_trigger WHERE tgname = 'matches_purge_inactive_gift_address_drafts' AND NOT tgisinternal) AS match_purge,
         EXISTS (SELECT 1 FROM pg_trigger WHERE tgname = 'user_blocks_purge_gift_address_drafts' AND NOT tgisinternal) AS block_purge,
         EXISTS (SELECT 1 FROM pg_trigger WHERE tgname = 'user_reports_purge_gift_address_drafts' AND NOT tgisinternal) AS report_purge,
-        EXISTS (SELECT 1 FROM pg_trigger WHERE tgname = 'user_safety_screenings_purge_gift_address_drafts' AND NOT tgisinternal) AS screening_purge
+        EXISTS (SELECT 1 FROM pg_trigger WHERE tgname = 'user_safety_screenings_purge_gift_address_drafts' AND NOT tgisinternal) AS screening_purge,
+        to_regclass('privacy_recovery_ledger_intents') IS NOT NULL AS ledger_intents,
+        EXISTS (SELECT 1 FROM pg_trigger WHERE tgname = 'gift_draft_auto_withdrawal_ledger_intent' AND NOT tgisinternal) AS ledger_intent_trigger
     `);
     assert.deepEqual(installed.rows[0], {
       drafts: true, consents: true, scope_guard: true, order_purge: true,
       account_purge: true, match_purge: true, block_purge: true,
-      report_purge: true, screening_purge: true
+      report_purge: true, screening_purge: true,
+      ledger_intents: true, ledger_intent_trigger: true
     });
 
     const consentActorConstraint = await client.query(
@@ -193,7 +196,22 @@ test('temporary gift address drafts are isolated, consent-bound, and purged on s
     ]);
     assert.equal(draft.rowCount, 0, 'leaving recipient_accepted must physically remove the ciphertext row');
     assert.equal(consent.rows[0].action, 'withdrawn');
+    const stagedOrderWithdrawal = await client.query(
+      `SELECT event_type, subject_user_id, resource_id, occurred_at
+         FROM privacy_recovery_ledger_intents WHERE resource_id = $1`,
+      [orderId]
+    );
+    assert.equal(stagedOrderWithdrawal.rowCount, 1,
+      'database-triggered order safety withdrawal must stage a Ledger intent in the same transaction');
+    assert.equal(stagedOrderWithdrawal.rows[0].event_type, 'gift_address_draft_consent_withdrawn');
+    assert.equal(stagedOrderWithdrawal.rows[0].subject_user_id, recipientId);
+    assert.equal(stagedOrderWithdrawal.rows[0].resource_id, orderId);
     await client.query('ROLLBACK');
+    const rolledBackIntent = await client.query(
+      'SELECT 1 FROM privacy_recovery_ledger_intents WHERE resource_id = $1', [orderId]
+    );
+    assert.equal(rolledBackIntent.rowCount, 0,
+      'a rolled-back domain withdrawal must not leave a Ledger intent');
 
     await client.query('BEGIN');
     await client.query(
@@ -274,6 +292,13 @@ test('temporary gift address drafts are isolated, consent-bound, and purged on s
     ]);
     assert.equal(screeningDraft.rowCount, 0, 'high-risk screening must physically delete temporary ciphertext');
     assert.equal(screeningConsent.rows[0].action, 'withdrawn');
+    const screeningIntent = await client.query(
+      'SELECT subject_user_id, resource_id FROM privacy_recovery_ledger_intents WHERE resource_id = $1',
+      [screeningOrderId]
+    );
+    assert.equal(screeningIntent.rowCount, 1,
+      'high-risk screening withdrawal must stage its Ledger intent in the same transaction');
+    assert.equal(screeningIntent.rows[0].subject_user_id, screeningRecipientId);
 
     // Simulate an internal caller attempting to re-grant and bypass the API.
     await client.query(
@@ -303,6 +328,13 @@ test('temporary gift address drafts are isolated, consent-bound, and purged on s
     ]);
     assert.equal(deletedDraft.rowCount, 0, 'account tombstoning must delete temporary ciphertext');
     assert.equal(deletedConsent.rows[0].action, 'withdrawn');
+    const accountIntent = await client.query(
+      'SELECT subject_user_id, resource_id FROM privacy_recovery_ledger_intents WHERE resource_id = $1',
+      [accountDeleteOrderId]
+    );
+    assert.equal(accountIntent.rowCount, 1,
+      'account tombstoning must stage its automatic draft-withdrawal Ledger intent');
+    assert.equal(accountIntent.rows[0].subject_user_id, recipientId);
 
     // A non-recipient actor can be erased without rewriting immutable consent history.
     await client.query('BEGIN');
@@ -322,6 +354,12 @@ test('temporary gift address drafts are isolated, consent-bound, and purged on s
     );
     assert.equal(actorSnapshotBefore.rows[0].actor_user_id, auditActorId);
     assert.equal(actorSnapshotBefore.rows[0].actor_ref, auditActorId);
+    const explicitWithdrawalIntent = await client.query(
+      'SELECT 1 FROM privacy_recovery_ledger_intents WHERE resource_id = $1 AND subject_user_id = $2',
+      [accountDeleteOrderId, recipientId]
+    );
+    assert.equal(explicitWithdrawalIntent.rowCount, 1,
+      'the pre-existing system withdrawal is queued independently of a later explicit actor event');
 
     await client.query(
       `INSERT INTO gift_delivery_order_events
@@ -386,6 +424,7 @@ test('temporary gift address drafts are isolated, consent-bound, and purged on s
     await client.query('ALTER TABLE gift_address_draft_consent_events DISABLE TRIGGER gift_address_draft_consent_events_immutable').catch(() => {});
     await client.query('ALTER TABLE gift_delivery_order_events DISABLE TRIGGER gift_delivery_order_events_append_only').catch(() => {});
     await client.query('ALTER TABLE gift_delivery_orders DISABLE TRIGGER gift_delivery_orders_no_delete').catch(() => {});
+    await client.query('DELETE FROM privacy_recovery_ledger_intents WHERE resource_id = ANY($1::uuid[])', [[orderId, ttlOrderId, accountDeleteOrderId, matchPurgeOrderId]]).catch(() => {});
     await client.query('DELETE FROM gift_address_drafts WHERE order_id = ANY($1::uuid[])', [[orderId, ttlOrderId, accountDeleteOrderId, matchPurgeOrderId]]).catch(() => {});
     await client.query('DELETE FROM gift_address_draft_consent_events WHERE order_id = ANY($1::uuid[])', [[orderId, ttlOrderId, accountDeleteOrderId, matchPurgeOrderId]]).catch(() => {});
     await client.query('DELETE FROM gift_delivery_order_events WHERE order_id = ANY($1::uuid[])', [[orderId, ttlOrderId, accountDeleteOrderId, matchPurgeOrderId]]).catch(() => {});
