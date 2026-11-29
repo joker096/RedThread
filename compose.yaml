@@ -131,6 +131,42 @@ services:
         condition: service_completed_successfully
     networks: [backend]
 
+  privacy-recovery-outbox:
+    build:
+      context: .
+      target: api
+    restart: unless-stopped
+    group_add:
+      - "${PRIVACY_RECOVERY_WRITER_GID:?Set the numeric writer group ID}"
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    read_only: true
+    environment:
+      <<: *privacy-admission-env
+      NODE_ENV: production
+      DATABASE_URL: postgresql://${POSTGRES_USER:-vow_user}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB:-vow_app}
+      PGSSL: "${PGSSL:-false}"
+      PRIVACY_RECOVERY_LEDGER_URL: ${PRIVACY_RECOVERY_LEDGER_URL:-}
+      PRIVACY_RECOVERY_LEDGER_HMAC_SECRET: ${PRIVACY_RECOVERY_LEDGER_HMAC_SECRET:-}
+      PRIVACY_RECOVERY_LEDGER_PSEUDONYM_KEY: ${PRIVACY_RECOVERY_LEDGER_PSEUDONYM_KEY:-}
+      PRIVACY_RECOVERY_LEDGER_REQUIRED: ${PRIVACY_RECOVERY_LEDGER_REQUIRED:-true}
+    command:
+      - sh
+      - -c
+      - |
+        while :; do
+          node server/process-privacy-recovery-outbox.js || echo "Privacy recovery outbox failed; retrying on the next 15-second cycle."
+          sleep 15
+        done
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev,size=16m,mode=1777
+    volumes:
+      - *privacy-admission-volume
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    networks: [backend, egress]
+
   gift-request-expiry:
     build:
       context: .
