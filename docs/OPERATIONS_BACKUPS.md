@@ -148,7 +148,7 @@ Run once for each private-media volume (for example, the photo volume and the vo
 
 ### Consistent backup window
 
-A PostgreSQL dump and a media archive taken at unrelated times are not an atomic snapshot. Before a coordinated recovery point, pause media uploads, replacements, account-deletion purges and moderation actions that change media references; then create the database and media backups, verify all checksums, and resume operations. Prefer provider-level point-in-time snapshots or immutable object versions when available. Record the UTC time and the exact database/media artifact names together. Never claim a consistent recovery point if writes were not quiesced or a coordinated snapshot was not used.
+A standalone PostgreSQL dump and media archive do not form a coordinated snapshot. `npm run backup:bundle` uses the root-only `snapshot` admission mode: it creates the sticky maintenance marker, waits for existing cooperative writers to drain, holds the exclusive admission lock across both captures, and removes the marker only after the complete bundle succeeds. If capture fails or the process is interrupted, the marker remains and writer admission stays closed for operator review. This quiesces only processes that use the shared admission helper; direct SQL sessions, external schedulers or host-level writers that bypass it must be stopped separately. Record the UTC time and exact artifact names. Do not describe the result as a provider-level atomic snapshot.
 
 ### Restore private media into an isolated staging directory
 
@@ -302,19 +302,19 @@ Regression tests cover symlink and hardlink members, parent traversal, checksum 
 
 ## Coordinated PostgreSQL + private-media backup bundles
 
-Use the bundle wrapper when a database snapshot and its private-media archive must be retained and restored as one named recovery point. It invokes the existing encrypted streaming backup scripts with one shared snapshot ID, then writes a manifest that binds both archive paths and SHA-256 digests. Existing standalone backup commands remain supported.
+Use the bundle wrapper when a database snapshot and its private-media archive must be retained and restored as one named recovery point. It must run with root privileges because it acquires the exclusive snapshot admission lock. It invokes the existing encrypted streaming backup scripts with one shared snapshot ID while cooperative writers are blocked, then writes a v3 manifest that binds both archive paths and SHA-256 digests and declares `snapshot_consistency=writer_quiesced`. Existing standalone backup commands remain supported and retain their shared-lock semantics.
 
-Create a bundle from a trusted backup runner:
+Create a bundle from a trusted root-capable backup runner (prefix with `sudo` when the operator is not already root):
 
 ```bash
 DATABASE_URL='postgresql://backup_role@db-host/vow_app' \
 PRIVATE_MEDIA_DIR=/srv/vow/private-media \
 BACKUP_AGE_RECIPIENT='age1...' \
 BACKUP_DIR=/secure/backups/vow-bundles \
-npm run backup:bundle
+sudo npm run backup:bundle
 ```
 
-The wrapper creates a new private directory per snapshot and refuses to overwrite an existing ID. If either backup fails, it removes the incomplete bundle directory. Keep the complete directory (both encrypted archives, their checksum sidecars, and `manifest.txt` plus `manifest.sha256`) together in off-site storage. The manifest correlates the archives; it does not make the two source reads transactionally simultaneous or replace a database/media quiescence window and recorded recovery point.
+The wrapper creates a new private directory per snapshot and refuses to overwrite an existing ID. If either backup fails, it removes the incomplete bundle directory and leaves writer admission closed. On success, it removes the marker only after both encrypted artifacts, checksum sidecars, `manifest.txt` and `manifest.sha256` are complete. Keep the complete directory together in off-site storage. The manifest records cooperative writer quiescence, not a provider-level atomic snapshot; host-level writers that bypass admission remain outside the guarantee.
 
 Restore both artifacts into isolated targets:
 
