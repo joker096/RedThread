@@ -5,8 +5,8 @@ set -Eeuo pipefail
 umask 027
 
 mode="${1:-}"
-if [[ "$mode" != "writer" && "$mode" != "maintenance" ]]; then
-  echo "usage: privacy-recovery-admission.sh writer -- command... | maintenance -- command..." >&2
+if [[ "$mode" != "writer" && "$mode" != "snapshot" && "$mode" != "maintenance" ]]; then
+  echo "usage: privacy-recovery-admission.sh writer -- command... | snapshot -- command... | maintenance -- command..." >&2
   exit 64
 fi
 shift
@@ -65,7 +65,7 @@ if [[ "$mode" == "writer" ]]; then
   fi
 else
   if [[ "$uid" != "0" ]]; then
-    echo "maintenance admission is root-only" >&2
+    echo "$mode admission is root-only" >&2
     exit 1
   fi
 fi
@@ -95,13 +95,44 @@ if [[ "$fd_identity" != "$path_identity" || "$fd_identity" != "$file_dev:$file_i
 fi
 
 if [[ "$mode" == "writer" ]]; then
-  # Serialize marker observation with maintenance marker creation.
+  # Serialize marker observation with snapshot/maintenance marker creation.
   flock -s 9
   if [[ -e "$marker" ]]; then
     echo "writer admission is closed for privacy-recovery maintenance" >&2
     exit 75
   fi
+  export PRIVACY_RECOVERY_ADMISSION_MODE=writer
   exec "$@"
+fi
+
+if [[ "$mode" == "snapshot" ]]; then
+  # A coordinated backup briefly closes admission, drains all cooperative
+  # writers, and holds EX for the complete DB+media capture. The marker is
+  # removed only after a successful snapshot command; interruption/failure
+  # leaves admission closed for operator review.
+  if ! mkdir -m 2750 -- "$marker"; then
+    echo "snapshot admission marker already exists or cannot be created" >&2
+    exit 1
+  fi
+  sync -f "$lock_dir"
+  timeout="${PRIVACY_RECOVERY_LOCK_TIMEOUT_SECONDS:-30}"
+  if [[ ! "$timeout" =~ ^[0-9]+([.][0-9]+)?$ ]]; then
+    echo "lock timeout must be a non-negative number of seconds" >&2
+    exit 1
+  fi
+  if ! flock -x -w "$timeout" 9; then
+    echo "existing writer admission locks did not drain before the snapshot timeout" >&2
+    exit 1
+  fi
+  export PRIVACY_RECOVERY_ADMISSION_MODE=snapshot
+  if "$@"; then
+    rmdir -- "$marker"
+    sync -f "$lock_dir"
+    exit 0
+  fi
+  status=$?
+  echo "coordinated snapshot failed; writer admission remains closed" >&2
+  exit "$status"
 fi
 
 # Root closes admission before draining existing readers. The marker is sticky:
