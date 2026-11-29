@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
-import { createHash } from 'node:crypto';
+import { createHash, createHmac, randomUUID } from 'node:crypto';
+import { createServer } from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
@@ -117,6 +118,39 @@ test('backup artifact pair restores PostgreSQL and private media into isolated s
   const drainFile = path.join(temporaryRoot, 'drain');
   const resumeFile = path.join(temporaryRoot, 'resume');
   const admin = new Client({ connectionString: process.env.DATABASE_URL });
+  const ledgerSecret = 'bundle-ledger-test-secret-at-least-32-bytes';
+  const ledgerEvent = {
+    sequence: 1,
+    event_id: randomUUID(),
+    schema_version: 1,
+    event_type: 'account_erasure_requested',
+    subject_ref: 'a'.repeat(64),
+    occurred_at: '2026-11-29T12:00:00.000Z',
+    received_at: '2026-11-29T12:00:01.000Z'
+  };
+  const ledgerServer = createServer((request, response) => {
+    const timestamp = request.headers['x-ledger-timestamp'];
+    const signature = request.headers['x-ledger-signature'];
+    const signedPath = 'GET\\n' + request.url;
+    const expected = createHmac('sha256', ledgerSecret)
+      .update(String(timestamp) + '.' + signedPath).digest('hex');
+    if (request.method !== 'GET' || request.url?.startsWith('/v1/events?') !== true ||
+        typeof timestamp !== 'string' || signature !== expected) {
+      response.writeHead(401, { 'content-type': 'application/json' });
+      response.end(JSON.stringify({ error: 'unauthorized' }));
+      return;
+    }
+    const requestUrl = new URL(request.url, 'http://127.0.0.1');
+    const after = Number(requestUrl.searchParams.get('after') || 0);
+    const events = after < ledgerEvent.sequence ? [ledgerEvent] : [];
+    response.writeHead(200, { 'content-type': 'application/json' });
+    response.end(JSON.stringify({
+      events,
+      watermark: ledgerEvent.sequence,
+      next_after: events.length ? ledgerEvent.sequence : after
+    }));
+  });
+  let ledgerServerStarted = false;
   let adminConnected = false;
   let sourceCreated = false;
   let targetCreated = false;
@@ -167,6 +201,15 @@ test('backup artifact pair restores PostgreSQL and private media into isolated s
     const mediaOwner = rootRun(['chown', '-R', `${writerUid}:${sharedGid}`, mediaRoot]);
     assert.equal(mediaOwner.status, 0, mediaOwner.stderr);
 
+    await new Promise((resolve, reject) => {
+      ledgerServer.once('error', reject);
+      ledgerServer.listen(0, '127.0.0.1', resolve);
+    });
+    ledgerServerStarted = true;
+    const ledgerAddress = ledgerServer.address();
+    assert.ok(ledgerAddress && typeof ledgerAddress !== 'string');
+    const ledgerUrl = 'http://127.0.0.1:' + ledgerAddress.port;
+
     await admin.connect();
     adminConnected = true;
     await admin.query('CREATE DATABASE "' + sourceDatabase + '"');
@@ -200,7 +243,11 @@ test('backup artifact pair restores PostgreSQL and private media into isolated s
       BACKUP_RETENTION_DAYS: '30',
       PRIVACY_RECOVERY_WRITER_LOCK_FILE: lockFile,
       PRIVACY_RECOVERY_DRAIN_EXECUTABLE: drainFile,
-      PRIVACY_RECOVERY_RESUME_EXECUTABLE: resumeFile
+      PRIVACY_RECOVERY_RESUME_EXECUTABLE: resumeFile,
+      NODE_ENV: 'test',
+      PRIVACY_RECOVERY_LEDGER_URL: ledgerUrl,
+      PRIVACY_RECOVERY_LEDGER_HMAC_SECRET: ledgerSecret,
+      PRIVACY_LEDGER_AGE_RECIPIENT: recipient
     });
     const bundleDir = path.join(backupRoot, snapshotId);
     const bundleOwner = rootRun(['chown', '-R', `${writerUid}:${sharedGid}`, bundleDir]);
@@ -209,6 +256,12 @@ test('backup artifact pair restores PostgreSQL and private media into isolated s
     assert.ok(manifest.includes('format=vow-backup-bundle-v3'));
     assert.ok(manifest.includes('snapshot_id=' + snapshotId));
     assert.ok(manifest.includes('snapshot_consistency=writer_quiesced'));
+    assert.ok(manifest.includes('privacy_ledger_watermark=1'));
+    assert.ok(manifest.includes('privacy_ledger_event_count=1'));
+    const ledgerArchive = manifest.match(/^privacy_ledger_archive=(.+)$/m)?.[1];
+    assert.ok(ledgerArchive);
+    assert.ok((await readFile(path.join(bundleDir, ledgerArchive))).length > 0,
+      'the encrypted external Ledger export must be part of the same bundle');
     await assert.rejects(readFile(lockFile + '.maintenance'), { code: 'ENOENT' },
       'successful snapshot capture must reopen writer admission only after both archives are complete');
     assert.ok(manifest.includes('postgres_archive=postgres/vow-postgres-' + snapshotId + '.dump.age'));
@@ -258,6 +311,7 @@ test('backup artifact pair restores PostgreSQL and private media into isolated s
       await admin.end().catch(() => {});
     }
     rootRun(['rm', '-rf', '--', temporaryRoot]);
+    if (ledgerServerStarted) await new Promise(resolve => ledgerServer.close(resolve));
   }
 });
 
