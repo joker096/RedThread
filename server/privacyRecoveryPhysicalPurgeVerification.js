@@ -88,7 +88,125 @@ async function readPrivateRoot(root, queueName) {
  * This read-only attestation checks directory-entry absence only; it does not
  * inspect media bytes, snapshots, replicas, backups, or physical block reuse.
  */
-export async function verifyPhysicalPurgeAbsence({ obligations, storageRoots } = {}) {
+function locatorDigestSet(locators, queueName, root) {
+  if (locators === undefined) return new Set();
+  if (!Array.isArray(locators)) {
+    throw new Error('privacy_recovery_physical_live_locator_set_invalid:' + queueName);
+  }
+  const result = new Set();
+  const absoluteRoot = path.resolve(root);
+  for (const locator of locators) {
+    if (typeof locator !== 'string' || !locator.trim()) {
+      throw new Error('privacy_recovery_physical_live_locator_invalid:' + queueName);
+    }
+    let normalized;
+    if (queueName === 'identity_l3_media') {
+      if (!new RegExp('^' + UUID + '
+  if (!Array.isArray(obligations)) {
+    throw new TypeError('privacy_recovery_physical_obligations_invalid');
+  }
+
+  const grouped = new Map([
+    ['private_photo', new Set()],
+    ['private_voice_intro', new Set()],
+    ['identity_l3_media', new Set()]
+  ]);
+  for (const obligation of obligations) {
+    const target = grouped.get(obligation?.queue_name);
+    if (!obligation || typeof obligation !== 'object' || Array.isArray(obligation) ||
+        !target || typeof obligation.storage_path_sha256 !== 'string' ||
+        !/^[a-f0-9]{64}$/.test(obligation.storage_path_sha256)) {
+      throw new Error('privacy_recovery_physical_obligation_invalid');
+    }
+    target.add(obligation.storage_path_sha256);
+  }
+
+  const roots = storageRoots || {};
+  const temporaryRoot = roots.identity_l3_temp;
+  if (typeof temporaryRoot !== 'string' || !temporaryRoot.trim()) {
+    throw new Error('privacy_recovery_physical_storage_root_missing:identity_l3_temp');
+  }
+  const absoluteTemporaryRoot = path.resolve(temporaryRoot);
+  const encryptedRoot = roots.identity_l3_media;
+  if (typeof encryptedRoot !== 'string' || !encryptedRoot.trim()) {
+    throw new Error('privacy_recovery_physical_storage_root_missing:identity_l3_media');
+  }
+  const absoluteEncryptedRoot = path.resolve(encryptedRoot);
+  const scratchRelative = path.relative(absoluteEncryptedRoot, absoluteTemporaryRoot);
+  const encryptedRelative = path.relative(absoluteTemporaryRoot, absoluteEncryptedRoot);
+  if (scratchRelative === '' || encryptedRelative === '' ||
+      (scratchRelative !== '..' && !scratchRelative.startsWith('..' + path.sep) && !path.isAbsolute(scratchRelative)) ||
+      (encryptedRelative !== '..' && !encryptedRelative.startsWith('..' + path.sep) && !path.isAbsolute(encryptedRelative))) {
+    throw new Error('privacy_recovery_physical_storage_roots_overlap:identity_l3_temp');
+  }
+  const temporaryEntries = await readPrivateRoot(temporaryRoot, 'identity_l3_temp');
+  if (temporaryEntries.length > 0) {
+    throw new Error('privacy_recovery_physical_temporary_object_remains:identity_l3_temp');
+  }
+
+  for (const [queueName, expectedDigests] of grouped) {
+    const root = roots[queueName];
+    // Scan every configured root, even when its obligation set is empty.
+    // If obligations exist, a missing root is always a hard failure.
+    if (expectedDigests.size === 0 && (typeof root !== 'string' || !root.trim())) continue;
+
+    const entries = await readPrivateRoot(root, queueName);
+    const pattern = CANDIDATE_NAMES[queueName];
+    const liveDigests = locatorDigestSet(liveObjectLocators[queueName], queueName, root);
+    const queuedDigests = locatorDigestSet(queuedObjectLocators[queueName], queueName, root);
+    for (const entry of entries) {
+      if (queueName === 'identity_l3_media' && L3_TEMPORARY_NAME.test(entry.name)) {
+        throw new Error('privacy_recovery_physical_temporary_object_remains:identity_l3_media');
+      }
+      if (!entry.isFile() || entry.isSymbolicLink()) {
+        throw new Error('privacy_recovery_physical_storage_entry_unsafe:' + queueName);
+      }
+      if (!pattern.test(entry.name)) {
+        throw new Error('privacy_recovery_physical_unrecognized_object_remains:' + queueName);
+      }
+      const locator = queueName === 'identity_l3_media'
+        ? entry.name
+        : path.join(path.resolve(root), entry.name);
+      const objectDigest = digest(locator);
+      if (expectedDigests.has(objectDigest)) {
+        throw new Error('privacy_recovery_physical_object_still_exists:' + queueName);
+      }
+      if (queuedDigests.has(objectDigest)) {
+        throw new Error('privacy_recovery_physical_queued_object_still_exists:' + queueName);
+      }
+      if (!liveDigests.has(objectDigest)) {
+        throw new Error('privacy_recovery_physical_orphan_object_remains:' + queueName);
+      }
+    }
+  }
+
+  return {
+    complete: true,
+    verifiedObjectCount: obligations.length
+  };
+}
+, 'i').test(locator)) {
+        throw new Error('privacy_recovery_physical_live_locator_invalid:' + queueName);
+      }
+      normalized = locator;
+    } else {
+      if (!path.isAbsolute(locator)) {
+        throw new Error('privacy_recovery_physical_live_locator_invalid:' + queueName);
+      }
+      normalized = path.resolve(locator);
+      if (path.dirname(normalized) !== absoluteRoot ||
+          !CANDIDATE_NAMES[queueName].test(path.basename(normalized))) {
+        throw new Error('privacy_recovery_physical_live_locator_invalid:' + queueName);
+      }
+    }
+    result.add(digest(normalized));
+  }
+  return result;
+}
+
+export async function verifyPhysicalPurgeAbsence({
+  obligations, storageRoots, liveObjectLocators = {}, queuedObjectLocators = {}
+} = {}) {
   if (!Array.isArray(obligations)) {
     throw new TypeError('privacy_recovery_physical_obligations_invalid');
   }
