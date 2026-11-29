@@ -50,7 +50,7 @@ if [[ "${#manifest_lines[@]}" -eq 11 && "${manifest_lines[0]}" == "format=vow-ba
     echo "backup bundle consistency or Ledger export declaration is invalid" >&2
     exit 1
   fi
-elif [[ "${#manifest_lines[@]}" -eq 7 && "${manifest_lines[0]}" == "format=vow-backup-bundle-v2" ]];
+elif [[ "${#manifest_lines[@]}" -eq 7 && "${manifest_lines[0]}" == "format=vow-backup-bundle-v2" ]]; then
   SNAPSHOT_ID="${manifest_lines[1]#snapshot_id=}"
   SNAPSHOT_CONSISTENCY="${manifest_lines[2]#snapshot_consistency=}"
   POSTGRES_ARCHIVE="${manifest_lines[3]#postgres_archive=}"
