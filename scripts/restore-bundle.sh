@@ -134,4 +134,9 @@ ARCHIVE_FILE="$MEDIA_FILE" AGE_IDENTITY_FILE="$AGE_IDENTITY_FILE" \
   RESTORE_DESTINATION="$RESTORE_DESTINATION" \
   bash "$SCRIPT_DIR/restore-private-media.sh"
 printf 'Restored backup artifact pair %s (consistency: %s) into isolated staging targets.\n' "$SNAPSHOT_ID" "$SNAPSHOT_CONSISTENCY"
-printf 'Database/media atomicity is not established. Keep both targets isolated until Ledger replay and media verification are complete.\n'
+printf 'Host-level writers that bypass admission remain outside this guarantee. Keep both targets isolated until Ledger replay and media verification are complete.\n'
+if [[ -n "$LEDGER_ARCHIVE" ]]; then
+  printf 'Verified encrypted Privacy Ledger export: %s (watermark: %s, events: %s)\n' "$LEDGER_ARCHIVE" "$LEDGER_WATERMARK" "$LEDGER_EVENT_COUNT"
+else
+  printf 'Privacy Ledger export: missing from legacy bundle; obtain and verify a separate export before recovery.\n'
+fi
