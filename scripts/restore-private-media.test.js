@@ -221,3 +221,28 @@ test('private media restore rejects parent-directory traversal in archive member
     await rm(f.root, { recursive: true, force: true });
   }
 });
+
+
+test('private media restore rejects an encrypted archive above the configured temporary-copy limit', async () => {
+  const f = await fixture();
+  try {
+    const result = run(f, { RESTORE_MAX_ENCRYPTED_ARCHIVE_BYTES: '1024' });
+    assert.notEqual(result.status, 0);
+    assert.match(result.stderr, /exceeds the configured size limit/);
+    await assert.rejects(lstat(f.destination), { code: 'ENOENT' });
+  } finally {
+    await rm(f.root, { recursive: true, force: true });
+  }
+});
+
+test('private media restore rejects invalid encrypted archive size limits', async () => {
+  const f = await fixture();
+  try {
+    const result = run(f, { RESTORE_MAX_ENCRYPTED_ARCHIVE_BYTES: '0' });
+    assert.notEqual(result.status, 0);
+    assert.match(result.stderr, /RESTORE_MAX_ENCRYPTED_ARCHIVE_BYTES/);
+    await assert.rejects(lstat(f.destination), { code: 'ENOENT' });
+  } finally {
+    await rm(f.root, { recursive: true, force: true });
+  }
+});
