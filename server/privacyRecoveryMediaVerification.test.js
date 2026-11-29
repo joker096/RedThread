@@ -31,7 +31,7 @@ const noPhysicalFilesystem = async () => {};
 
 function makePool({ receiptRows = [event], obligations = [{
   ledger_sequence: '7', queue_name: 'private_photo', storage_path_sha256: pathDigest
-}], queuePaths = [], completionRows = [{ ledger_sequence: '7', queue_name: 'private_photo', storage_path_sha256: pathDigest }], remainingPhotos = [], profiles = [{ user_id: event.subject_user_id, photo_urls: [] }], l3ConsentRows = [{ withdrawn_at: new Date('2026-11-18T00:00:00.000Z') }], l3TokenRows = [], l3SubmissionRows = [], l3PurgeJobRows = [] } = {}) {
+}], queuePaths = [], voiceQueuePaths = [], completionRows = [{ ledger_sequence: '7', queue_name: 'private_photo', storage_path_sha256: pathDigest }], remainingPhotos = [], livePhotoPaths = [], liveVoicePaths = [], profiles = [{ user_id: event.subject_user_id, photo_urls: [] }], l3ConsentRows = [{ withdrawn_at: new Date('2026-11-18T00:00:00.000Z') }], l3TokenRows = [], l3SubmissionRows = [], l3PurgeJobRows = [], l3QueuedObjectRows = [] } = {}) {
   const calls = [];
   const client = {
     async query(sql) {
@@ -45,15 +45,18 @@ function makePool({ receiptRows = [event], obligations = [{
         has_schema_create_privileges: false, has_database_create_privilege: false
       }] };
       if (sql.includes('FROM privacy_recovery_events e')) return { rows: receiptRows };
+      if (sql.includes('SELECT storage_path FROM photo_assets')) return { rows: livePhotoPaths.map(storage_path => ({ storage_path })) };
       if (sql.includes('FROM photo_assets')) return { rows: remainingPhotos };
+      if (sql.includes('FROM profile_voice_intros')) return { rows: liveVoicePaths.map(storage_path => ({ storage_path })) };
       if (sql.includes('FROM profiles')) return { rows: profiles, rowCount: profiles.length };
       if (sql.includes('FROM privacy_recovery_replay_purge_obligations')) return { rows: obligations };
       if (sql.includes('FROM privacy_recovery_replay_purge_completions')) return { rows: completionRows };
       if (sql.includes('FROM private_photo_purge_queue')) return { rows: queuePaths.map(storage_path => ({ storage_path })) };
-      if (sql.includes('FROM private_voice_intro_purge_queue')) return { rows: [] };
+      if (sql.includes('FROM private_voice_intro_purge_queue')) return { rows: voiceQueuePaths.map(storage_path => ({ storage_path })) };
       if (sql.includes('FROM identity_l3_consents')) return { rows: l3ConsentRows, rowCount: l3ConsentRows.length };
       if (sql.includes('FROM identity_l3_upload_tokens')) return { rows: l3TokenRows };
       if (sql.includes('FROM identity_l3_submissions')) return { rows: l3SubmissionRows };
+      if (sql.includes('JOIN identity_l3_submissions')) return { rows: l3QueuedObjectRows.map(storage_object_key => ({ storage_object_key })) };
       if (sql.includes('FROM identity_l3_media_purge_jobs')) return { rows: l3PurgeJobRows };
       if (sql === 'COMMIT' || sql === 'ROLLBACK') return { rows: [] };
       throw new Error('unexpected_query');
