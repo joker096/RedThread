@@ -402,6 +402,24 @@ fi
     }
   });
 
+  await t.test('snapshot resume failure recloses admission and leaves a sticky marker', async () => {
+    const f = await fixture({ resume: `#!/usr/bin/env bash
+set -eu
+exit 44
+` });
+    try {
+      const result = run(f, 'snapshot', ['true']);
+      assert.notEqual(result.status, 0);
+      assert.match(result.stderr, /writer resume controller failed/);
+      assert.equal(runRoot(['test', '-d', f.marker]).status, 0,
+        'failed resume must leave writer admission closed');
+      const writer = run(f, 'writer', ['true']);
+      assert.equal(writer.status, 75, writer.stderr);
+    } finally {
+      await cleanup(f);
+    }
+  });
+
   await t.test('failed snapshot preserves its marker and rejects subsequent writers', async () => {
     const f = await fixture();
     try {
