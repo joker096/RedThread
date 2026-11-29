@@ -2,8 +2,9 @@
 set -Eeuo pipefail
 umask 077
 
-# The bundle includes private media and must hold the same admitted shared
-# lock from before the database dump until the encrypted media archive closes.
+# A bundle is captured only under the exclusive snapshot admission lock. The
+# helper creates a sticky marker, drains cooperative writers, and removes the
+# marker only after this complete DB+media capture succeeds.
 : "${PRIVACY_RECOVERY_WRITER_LOCK_FILE:?Run through privacy-recovery-admission.sh writer}"
 if [[ ! -e /proc/self/fd/9 || ! -r /proc/self/fdinfo/9 ]]; then
   echo "backup bundle requires the inherited admission lock on FD 9" >&2
@@ -12,12 +13,14 @@ fi
 lock_real="$(realpath -e -- "$PRIVACY_RECOVERY_WRITER_LOCK_FILE")"
 fd_real="$(readlink -f -- /proc/self/fd/9)"
 if [[ "$fd_real" != "$lock_real" ]] ||
-   ! grep -Eq '^lock:[[:space:]]*[0-9]+:[[:space:]]+FLOCK[[:space:]]+ADVISORY[[:space:]]+READ[[:space:]]' /proc/self/fdinfo/9; then
-  echo "backup bundle requires the configured live shared admission lock on FD 9" >&2
+   ! grep -Eq '^lock:[[:space:]]*[0-9]+:[[:space:]]+FLOCK[[:space:]]+ADVISORY[[:space:]]+WRITE[[:space:]]' /proc/self/fdinfo/9 ||
+   "${PRIVACY_RECOVERY_ADMISSION_MODE:-}" != "snapshot"; then
+  echo "backup bundle requires the configured exclusive snapshot admission lock on FD 9" >&2
   exit 1
 fi
-if [[ -e "$PRIVACY_RECOVERY_WRITER_LOCK_FILE.maintenance" || -L "$PRIVACY_RECOVERY_WRITER_LOCK_FILE.maintenance" ]]; then
-  echo "backup bundle admission is closed for privacy-recovery maintenance" >&2
+if [[ ! -d "$PRIVACY_RECOVERY_WRITER_LOCK_FILE.maintenance" ||
+      -L "$PRIVACY_RECOVERY_WRITER_LOCK_FILE.maintenance" ]]; then
+  echo "backup bundle requires the active snapshot admission marker" >&2
   exit 75
 fi
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
@@ -61,9 +64,9 @@ done
 POSTGRES_SHA256="$(sha256sum "$POSTGRES_FILE" | awk '{ print $1 }')"
 MEDIA_SHA256="$(sha256sum "$MEDIA_FILE" | awk '{ print $1 }')"
 cat > "$BUNDLE_DIR/manifest.txt" <<MANIFEST
-format=vow-backup-bundle-v2
+format=vow-backup-bundle-v3
 snapshot_id=$SNAPSHOT_ID
-snapshot_consistency=best_effort_non_atomic
+snapshot_consistency=writer_quiesced
 postgres_archive=postgres/$POSTGRES_NAME
 postgres_sha256=$POSTGRES_SHA256
 private_media_archive=private-media/$MEDIA_NAME
@@ -74,6 +77,6 @@ chmod 600 "$BUNDLE_DIR/manifest.txt"
 chmod 600 "$BUNDLE_DIR/manifest.sha256"
 complete=1
 trap - EXIT
-printf 'Created encrypted Vow backup artifact pair (not an atomic cross-system snapshot): %s\n' "$BUNDLE_DIR"
+printf 'Created encrypted Vow backup bundle under exclusive writer quiescence: %s\n' "$BUNDLE_DIR"
 printf 'Snapshot ID: %s\n' "$SNAPSHOT_ID"
-printf 'Database and media capture times are not synchronized; restore only into isolated staging and reconcile the privacy Ledger before any release.\n'
+printf 'All cooperative writers were drained and blocked for both captures; host-level writers that bypass admission remain outside this guarantee. Restore only into isolated staging and reconcile the privacy Ledger before any release.\n'
