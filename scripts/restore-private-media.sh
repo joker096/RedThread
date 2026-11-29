@@ -12,6 +12,12 @@ command -v tar >/dev/null 2>&1 || { echo "tar is required" >&2; exit 1; }
 command -v python3 >/dev/null 2>&1 || { echo "python3 is required for safe archive validation" >&2; exit 1; }
 
 CHECKSUM_FILE="${CHECKSUM_FILE:-${ARCHIVE_FILE}.sha256}"
+MAX_ENCRYPTED_ARCHIVE_BYTES="${RESTORE_MAX_ENCRYPTED_ARCHIVE_BYTES:-21474836480}"
+if ! [[ "$MAX_ENCRYPTED_ARCHIVE_BYTES" =~ ^[1-9][0-9]{0,12}$ ]] ||
+   (( MAX_ENCRYPTED_ARCHIVE_BYTES > 1099511627776 )); then
+  echo "RESTORE_MAX_ENCRYPTED_ARCHIVE_BYTES must be between 1 byte and 1 TiB" >&2
+  exit 1
+fi
 for file in "$ARCHIVE_FILE" "$CHECKSUM_FILE" "$AGE_IDENTITY_FILE"; do
   if [[ ! -f "$file" || -L "$file" ]]; then
     echo "archive, checksum and age identity must be regular non-symlink files" >&2
@@ -43,11 +49,11 @@ chmod 700 "$work_dir"
 archive_snapshot="$work_dir/archive.tar.age"
 checksum_snapshot="$work_dir/archive.sha256"
 identity_snapshot="$work_dir/age.identity"
-python3 - "$ARCHIVE_FILE" "$archive_snapshot" "$CHECKSUM_FILE" "$checksum_snapshot" "$AGE_IDENTITY_FILE" "$identity_snapshot" <<'PY'
+python3 - "$ARCHIVE_FILE" "$archive_snapshot" "$CHECKSUM_FILE" "$checksum_snapshot" "$AGE_IDENTITY_FILE" "$identity_snapshot" "$MAX_ENCRYPTED_ARCHIVE_BYTES" <<'PY'
 import os, stat, sys
 
 pairs = [
-    (sys.argv[1], sys.argv[2], None),
+    (sys.argv[1], sys.argv[2], int(sys.argv[7])),
     (sys.argv[3], sys.argv[4], 4096),
     (sys.argv[5], sys.argv[6], 65536),
 ]
@@ -60,12 +66,17 @@ for source, destination, max_size in pairs:
         if not stat.S_ISREG(metadata.st_mode):
             raise ValueError("restore inputs must be regular files")
         if max_size is not None and metadata.st_size > max_size:
-            raise ValueError("restore metadata file is too large")
+            raise ValueError("encrypted restore archive exceeds the configured size limit")
         destination_fd = os.open(destination, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        copied = 0
         while True:
-            chunk = os.read(source_fd, 1024 * 1024)
+            read_size = 1024 * 1024 if max_size is None else min(1024 * 1024, max_size - copied + 1)
+            chunk = os.read(source_fd, read_size)
             if not chunk:
                 break
+            copied += len(chunk)
+            if max_size is not None and copied > max_size:
+                raise ValueError("encrypted restore archive grew beyond the configured size limit")
             view = memoryview(chunk)
             while view:
                 written = os.write(destination_fd, view)
