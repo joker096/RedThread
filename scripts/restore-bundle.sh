@@ -25,7 +25,18 @@ done
   exit 1
 }
 mapfile -t manifest_lines < "$BUNDLE_DIR/manifest.txt"
-if [[ "${#manifest_lines[@]}" -eq 7 && "${manifest_lines[0]}" == "format=vow-backup-bundle-v2" ]]; then
+if [[ "${#manifest_lines[@]}" -eq 7 && "${manifest_lines[0]}" == "format=vow-backup-bundle-v3" ]]; then
+  SNAPSHOT_ID="${manifest_lines[1]#snapshot_id=}"
+  SNAPSHOT_CONSISTENCY="${manifest_lines[2]#snapshot_consistency=}"
+  POSTGRES_ARCHIVE="${manifest_lines[3]#postgres_archive=}"
+  POSTGRES_SHA256="${manifest_lines[4]#postgres_sha256=}"
+  MEDIA_ARCHIVE="${manifest_lines[5]#private_media_archive=}"
+  MEDIA_SHA256="${manifest_lines[6]#private_media_sha256=}"
+  if [[ "${manifest_lines[2]}" != "snapshot_consistency=writer_quiesced" ]]; then
+    echo "backup bundle consistency declaration is invalid" >&2
+    exit 1
+  fi
+elif [[ "${#manifest_lines[@]}" -eq 7 && "${manifest_lines[0]}" == "format=vow-backup-bundle-v2" ]]; then
   SNAPSHOT_ID="${manifest_lines[1]#snapshot_id=}"
   SNAPSHOT_CONSISTENCY="${manifest_lines[2]#snapshot_consistency=}"
   POSTGRES_ARCHIVE="${manifest_lines[3]#postgres_archive=}"
