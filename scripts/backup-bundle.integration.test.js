@@ -375,6 +375,74 @@ test('coordinated restore rejects a tampered encrypted artifact before opening s
 });
 
 
+test('coordinated restore rejects a tampered bundled Privacy Ledger export before staging restore', async () => {
+  const temporaryRoot = await mkdtemp(path.join(os.tmpdir(), 'vow-backup-ledger-tamper-'));
+  const bundleDir = path.join(temporaryRoot, 'bundle');
+  const identityFile = path.join(temporaryRoot, 'age-identity.txt');
+  const postgresDir = path.join(bundleDir, 'postgres');
+  const mediaDir = path.join(bundleDir, 'private-media');
+  const ledgerDir = path.join(bundleDir, 'privacy-ledger');
+  const postgresName = 'vow-postgres-ledger_tamper.dump.age';
+  const mediaName = 'vow-private-media-ledger_tamper.tar.age';
+  const ledgerName = 'vow-privacy-ledger-20261129T120000Z-seq-1-11111111-1111-4111-8111-111111111111.ndjson.age';
+  const postgresPath = path.join(postgresDir, postgresName);
+  const mediaPath = path.join(mediaDir, mediaName);
+  const ledgerPath = path.join(ledgerDir, ledgerName);
+  const destination = path.join(temporaryRoot, 'restore-target');
+  try {
+    await mkdir(postgresDir, { recursive: true, mode: 0o700 });
+    await mkdir(mediaDir, { recursive: true, mode: 0o700 });
+    await mkdir(ledgerDir, { recursive: true, mode: 0o700 });
+    await writeFile(identityFile, 'synthetic-age-identity', { mode: 0o600 });
+    await writeFile(postgresPath, 'synthetic-encrypted-postgres');
+    await writeFile(mediaPath, 'synthetic-encrypted-media');
+    await writeFile(ledgerPath, 'synthetic-encrypted-ledger');
+    const postgresDigest = createHash('sha256').update(await readFile(postgresPath)).digest('hex');
+    const mediaDigest = createHash('sha256').update(await readFile(mediaPath)).digest('hex');
+    const ledgerDigest = createHash('sha256').update(await readFile(ledgerPath)).digest('hex');
+    await writeFile(postgresPath + '.sha256', postgresDigest + '  ' + postgresName + '\n');
+    await writeFile(mediaPath + '.sha256', mediaDigest + '  ' + mediaName + '\n');
+    await writeFile(ledgerPath + '.sha256', ledgerDigest + '  ' + ledgerName + '\n');
+    const manifest = [
+      'format=vow-backup-bundle-v3',
+      'snapshot_id=ledger_tamper',
+      'snapshot_consistency=writer_quiesced',
+      'postgres_archive=postgres/' + postgresName,
+      'postgres_sha256=' + postgresDigest,
+      'private_media_archive=private-media/' + mediaName,
+      'private_media_sha256=' + mediaDigest,
+      'privacy_ledger_archive=privacy-ledger/' + ledgerName,
+      'privacy_ledger_sha256=' + ledgerDigest,
+      'privacy_ledger_watermark=1',
+      'privacy_ledger_event_count=1',
+      ''
+    ].join('\n');
+    await writeFile(path.join(bundleDir, 'manifest.txt'), manifest, { mode: 0o600 });
+    const manifestDigest = createHash('sha256').update(manifest).digest('hex');
+    await writeFile(path.join(bundleDir, 'manifest.sha256'), manifestDigest + '  manifest.txt\n', { mode: 0o600 });
+
+    await writeFile(ledgerPath, 'tampered-encrypted-ledger');
+    const result = spawnSync('bash', [restoreBundleScript], {
+      encoding: 'utf8',
+      timeout: 15_000,
+      env: {
+        ...process.env,
+        BACKUP_BUNDLE_DIR: bundleDir,
+        AGE_IDENTITY_FILE: identityFile,
+        RESTORE_DATABASE_URL: 'postgres://restore.invalid/never_opened',
+        RESTORE_CONFIRM_STAGING: stagingConfirmation,
+        RESTORE_OWNER_ROLE: 'vow_restore_owner_ledger_tamper',
+        RESTORE_DESTINATION: destination
+      }
+    });
+    assert.notEqual(result.status, 0);
+    assert.match(result.stderr, /privacy Ledger archive checksum does not match/);
+    await assert.rejects(readFile(path.join(destination, '.vow-restore-pending')));
+  } finally {
+    await rm(temporaryRoot, { recursive: true, force: true });
+  }
+});
+
 test('restore rejects a false atomic-snapshot declaration before touching staging targets', async () => {
   const temporaryRoot = await mkdtemp(path.join(os.tmpdir(), 'vow-backup-consistency-'));
   const bundleDir = path.join(temporaryRoot, 'bundle');
