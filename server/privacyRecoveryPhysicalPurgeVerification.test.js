@@ -186,3 +186,85 @@ test('physical attestation requires the separate L3 scratch root', async () => {
     await rm(base, { recursive: true, force: true });
   }
 });
+
+
+test('physical attestation rejects generated UUID objects absent from both obligations and live metadata', async () => {
+  for (const queueName of ['private_photo', 'private_voice_intro', 'identity_l3_media']) {
+    const { base, roots } = await fixture();
+    try {
+      const filename = queueName === 'private_photo' ? ids.photo + '.jpg'
+        : queueName === 'private_voice_intro' ? ids.voice + '.enc' : ids.l3;
+      await writeFile(path.join(roots[queueName], filename), 'orphan encrypted object');
+      await assert.rejects(
+        verifyPhysicalPurgeAbsence({
+          obligations: [],
+          storageRoots: roots,
+          liveObjectLocators: { private_photo: [], private_voice_intro: [], identity_l3_media: [] }
+        }),
+        new RegExp('privacy_recovery_physical_orphan_object_remains:' + queueName)
+      );
+    } finally {
+      await rm(base, { recursive: true, force: true });
+    }
+  }
+});
+
+test('physical attestation permits only generated files referenced by restored live metadata', async () => {
+  const { base, roots } = await fixture();
+  try {
+    const photoPath = path.join(roots.private_photo, ids.photo + '.jpg');
+    const voicePath = path.join(roots.private_voice_intro, ids.voice + '.enc');
+    const l3Key = ids.l3;
+    await writeFile(photoPath, 'live photo');
+    await writeFile(voicePath, 'live voice');
+    await writeFile(path.join(roots.identity_l3_media, l3Key), 'live L3 media');
+    const result = await verifyPhysicalPurgeAbsence({
+      obligations: [],
+      storageRoots: roots,
+      liveObjectLocators: {
+        private_photo: [photoPath],
+        private_voice_intro: [voicePath],
+        identity_l3_media: [l3Key]
+      }
+    });
+    assert.deepEqual(result, { complete: true, verifiedObjectCount: 0 });
+  } finally {
+    await rm(base, { recursive: true, force: true });
+  }
+});
+
+test('physical attestation rejects a still-present object even when it is known to a purge queue', async () => {
+  const { base, roots } = await fixture();
+  try {
+    const voicePath = path.join(roots.private_voice_intro, ids.voice + '.enc');
+    await writeFile(voicePath, 'queued for purge');
+    await assert.rejects(
+      verifyPhysicalPurgeAbsence({
+        obligations: [],
+        storageRoots: roots,
+        liveObjectLocators: { private_photo: [], private_voice_intro: [voicePath], identity_l3_media: [] },
+        queuedObjectLocators: { private_photo: [], private_voice_intro: [voicePath], identity_l3_media: [] }
+      }),
+      /privacy_recovery_physical_queued_object_still_exists:private_voice_intro/
+    );
+  } finally {
+    await rm(base, { recursive: true, force: true });
+  }
+});
+
+test('physical attestation rejects unrecognized entries instead of silently skipping them', async () => {
+  const { base, roots } = await fixture();
+  try {
+    await writeFile(path.join(roots.private_photo, 'unexpected.bin'), 'unknown media');
+    await assert.rejects(
+      verifyPhysicalPurgeAbsence({
+        obligations: [],
+        storageRoots: roots,
+        liveObjectLocators: { private_photo: [], private_voice_intro: [], identity_l3_media: [] }
+      }),
+      /privacy_recovery_physical_unrecognized_object_remains:private_photo/
+    );
+  } finally {
+    await rm(base, { recursive: true, force: true });
+  }
+});
