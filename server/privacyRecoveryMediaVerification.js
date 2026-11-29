@@ -244,6 +244,9 @@ export async function verifyPrivateMediaPrivacyRecovery({
            ON submission.id = job.submission_id AND submission.user_id = job.user_id
         WHERE job.status <> 'completed' AND submission.storage_object_key IS NOT NULL`
     );
+    const l3PendingJobs = await client.query(
+      "SELECT id FROM identity_l3_media_purge_jobs WHERE status <> 'completed'"
+    );
     await verifyPhysicalAbsence({
       obligations: obligationRows,
       storageRoots,
@@ -275,6 +278,10 @@ export async function verifyPrivateMediaPrivacyRecovery({
       if (queueDigests[obligation.queue_name]?.has(obligation.storage_path_sha256)) {
         throw new Error('privacy_recovery_verification_purge_still_queued');
       }
+    }
+    if ((photoQueue.rows || []).length || (voiceQueue.rows || []).length ||
+        (l3PendingJobs.rows || []).length) {
+      throw new Error('privacy_recovery_verification_purge_queue_not_empty');
     }
 
     await client.query('COMMIT');
