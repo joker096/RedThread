@@ -127,7 +127,7 @@ The payload contains a stable UUID, schema version, event type, HMAC pseudonym r
 
 The private one-shot worker (`npm run privacy-ledger:outbox-worker`) claims rows with `FOR UPDATE SKIP LOCKED`, a 60-second lease and a unique lease token. It sends only after claim commit, records a row as acknowledged only after validating the Ledger's accepted response and positive sequence, and uses bounded exponential retry. After 12 unsuccessful attempts, a row becomes `dead` and requires operator investigation; it is never silently deleted. Lease tokens prevent an expired worker from overwriting a newer worker's state.
 
-The worker must be run by a trusted private scheduler, not exposed as a public API. No scheduler is configured by this code change. The operations health report includes pending, processing, retrying and dead-letter counts for this outbox. Alert on any dead row, sustained backlog or missing Ledger configuration.
+The default Compose deployment now runs the private `privacy-recovery-outbox` service every 15 seconds. It waits for migrations, uses the shared writer-admission lock, has no published ports, and is attached only to the backend database network and outbound Ledger egress. The one-shot `npm run privacy-ledger:outbox-worker` command remains available for controlled operations. The operations health report includes pending, processing, retrying and dead-letter counts for this outbox. Alert on any dead row, sustained backlog or missing Ledger configuration.
 
 Before production use, apply migration 240, configure all three Ledger secrets through the deployment secret manager, and verify transaction rollback, retry, duplicate delivery, worker lease expiry, and dead-letter alerting against a staging Ledger.
 
