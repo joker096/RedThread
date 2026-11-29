@@ -131,7 +131,7 @@ test('backup artifact pair restores PostgreSQL and private media into isolated s
   const ledgerServer = createServer((request, response) => {
     const timestamp = request.headers['x-ledger-timestamp'];
     const signature = request.headers['x-ledger-signature'];
-    const signedPath = 'GET\\n' + request.url;
+    const signedPath = 'GET\n' + request.url;
     const expected = createHmac('sha256', ledgerSecret)
       .update(String(timestamp) + '.' + signedPath).digest('hex');
     if (request.method !== 'GET' || request.url?.startsWith('/v1/events?') !== true ||
