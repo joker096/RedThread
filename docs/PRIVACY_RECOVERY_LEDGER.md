@@ -50,18 +50,18 @@ For an erasure or consent withdrawal:
 
 This ordering deliberately prefers a conservative extra deletion/revocation over resurrecting data or consent. Event append must be idempotent so retries are safe. Domain-specific preconditions (for example, gift dispatch/payment safety and Paddle cancellation) must be checked before appending an event; do not turn the ledger into a bypass around those workflows.
 
-## Current backup consistency limitation
+## Backup consistency and Ledger export boundary
 
-The current `backup-bundle.sh` implementation creates two encrypted artifacts sequentially: a PostgreSQL dump and a private-media archive. A shared snapshot ID and checksums prove artifact pairing and integrity, but **do not prove that the database and media represent the same point in time**. The v2 manifest therefore declares `snapshot_consistency=best_effort_non_atomic`; legacy v1 bundles are treated as `legacy_unverified`. The restore command accepts both formats only into explicitly isolated staging targets and must never be interpreted as a release-ready recovery.
+New v3 bundles use the root-only `snapshot` admission mode. A trusted drain controller stops all long-lived cooperative writer services, the helper obtains the exclusive admission lock, and the PostgreSQL dump, private-media archive, and full encrypted Privacy Ledger export are captured before the resume controller starts writers again. If capture fails or the process is interrupted, the admission marker remains and writer services are not resumed. The v3 manifest binds all three encrypted artifacts to their SHA-256 digests and records the Ledger watermark and event count. Restore verifies the encrypted Ledger export and confirms its internal watermark matches the manifest before restoring either staging target.
 
-The bundle does not yet capture a PostgreSQL WAL/LSN recovery point, an immutable media snapshot/version ID, or a privacy-Ledger watermark coordinated with the database/outbox state. Do not populate those fields with operator-supplied estimates. A future atomic protocol must establish a write barrier shared by all relevant domain mutations, drain or explicitly account for privacy delivery/outbox work, capture the Ledger boundary, and obtain an immutable media snapshot/version before releasing the barrier. If any component cannot participate in that protocol, the bundle must remain explicitly non-atomic and recovery must fail closed until reconciliation and independent verification complete.
+This is a coordinated cooperative writer-quiescence boundary, not a provider-level atomic snapshot. Direct SQL sessions, external schedulers, or host-level writers that bypass the shared admission helper remain outside the guarantee and must be isolated separately. The manifest does not yet contain a PostgreSQL WAL/LSN recovery point or immutable media snapshot/version IDs. Do not populate those fields with operator-supplied estimates. Until those provider-level identifiers and the host isolation gate are independently established, the restored environment remains isolated and cannot be considered release-ready. v2 bundles retain their explicit `best_effort_non_atomic` declaration; legacy v1 bundles remain `legacy_unverified`.
 
 ## Restore protocol
 
-Every PostgreSQL backup manifest must record:
+Before a restore can be considered release-ready, its manifest must record:
 - snapshot creation time and PostgreSQL WAL/LSN recovery point;
 - private photo, voice and L3 media snapshot/version identifiers;
-- last acknowledged privacy-ledger sequence included in the snapshot.
+- the Privacy Ledger watermark included in the snapshot (v3 records this watermark and includes the encrypted export).
 
 A restored database and all restored private media remain isolated. Fetch every ledger event after the manifest watermark, verify signatures/schema/order, and replay idempotently before enabling API traffic, discovery, media serving, moderator playback, or user sessions. Treat erasure and withdrawal events as sticky deny instructions: a restored snapshot must never reinstate an earlier grant. If a user later re-granted a consent after the backup watermark, require a fresh explicit grant after restore rather than inferring it from the older snapshot. Replay must use the same domain deletion/withdrawal services and preserve billing, gift-safety, audit-retention and purge-queue invariants. Reconcile media separately: never mount a restored media volume into serving paths until all post-snapshot deletion events are applied and media objects are confirmed unavailable or queued for purge.
 
