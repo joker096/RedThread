@@ -24,7 +24,7 @@ The ledger accepts only a strict allowlist of versioned event types:
 - `identity_l3_consent_withdrawn`
 - `ad_consent_revoked`
 - `gift_order_consent_withdrawn`
-- `gift_address_draft_consent_withdrawn` (temporary encrypted address-draft consent; staged and mapped for inventory only, not approved for domain replay)
+- `gift_address_draft_consent_withdrawn` (temporary encrypted address-draft consent; mapped, replayed through the dedicated executor, and checked by the media verifier)
 
 Each event contains:
 - a caller-generated UUID `event_id` for idempotency;
@@ -71,7 +71,7 @@ Fail closed if the manifest, ledger, keys, media snapshot IDs, event pagination,
 
 - Deployable Worker source, D1 schema/migrations, local deterministic tests and a documented deployment command.
 - HMAC authentication, timestamp skew rejection, request-size/schema allowlists, idempotency, immutable rows, authenticated paginated export and watermark.
-- API integration for account erasure, voice-intro consent withdrawal and clip erasure, private-photo erasure, L3 withdrawal, ad-consent revocation, and gift-order consent withdrawal. The remote append must precede each PostgreSQL mutation and must be mandatory in Production.
+- API integration for account erasure, voice-intro consent withdrawal and clip erasure, private-photo erasure, L3 withdrawal, ad-consent revocation, gift-order consent withdrawal, and gift-address-draft consent withdrawal. The remote append must precede each PostgreSQL mutation and must be mandatory in Production.
 - Failure tests: remote unavailable, quota exceeded, invalid HMAC, stale timestamp, duplicate event, conflicting duplicate, DB rollback after remote acknowledgement, partial replay, replay retry, missing page, invalid sequence, wrong pseudonym key, and restore with post-snapshot erasure/withdrawal.
 - End-to-end restore drill: create snapshot, perform erasure and each consent withdrawal, restore the older snapshot in an isolated disposable database, replay ledger events, and prove deleted accounts remain inaccessible, consent remains withdrawn, media remains unavailable, and replay can be repeated safely.
 - Export the ledger to a separately controlled offsite destination and prove a restore from that export. Cloudflare D1 alone is not sufficient evidence of provider-independent disaster recovery.
@@ -102,7 +102,7 @@ This stage is deliberately non-destructive: it does not map pseudonymous referen
 - voice-introduction erasure → `profile_voice_intros.id`;
 - private-photo erasure → `photo_assets.id`;
 - gift-order consent withdrawal → `gift_delivery_orders.id`;
-- gift-address-draft consent withdrawal → `gift_delivery_orders.id` as a conservative order-level candidate only; this event remains blocked from domain replay until its dedicated executor and purge verification are implemented;
+- gift-address-draft consent withdrawal → `gift_delivery_orders.id`; the dedicated executor locks and revalidates the order, removes the draft, appends the withdrawal and records the replay receipt/effect transactionally;
 - account erasure, voice consent withdrawal, L3 consent withdrawal and ad-consent revocation → subject only.
 
 The function is read-only and accepts candidate rows supplied by a caller; it performs no SQL, filesystem or network operations. Every event is classified as matched, unmatched, ambiguous, or missing a required resource reference. It never guesses across entity types and returns null identifiers for unresolved matches. The pseudonym key must be the same key used when the event was appended. A wrong key therefore yields unmatched references and cannot silently select a different account.
@@ -121,7 +121,7 @@ This is still only a preflight inventory. A ready report is not permission to re
 
 ## Transactional delivery from the application database
 
-Application mutations do not call the external Ledger while a PostgreSQL transaction is open. Each supported operation writes a pseudonymized payload to `privacy_recovery_ledger_outbox` using the same transaction and connection as the domain change. A rollback therefore removes the outbox intent; a commit makes it visible to the delivery worker.
+Application mutations do not call the external Ledger while a PostgreSQL transaction is open. Explicit ACK-gated application operations persist their pseudonymized payload before the domain mutation and apply the mutation only after the remote Ledger acknowledgement. Database-enforced automatic gift-address-draft withdrawals use `privacy_recovery_ledger_intents`: the consent-history insert and intent are committed in the same PostgreSQL transaction. The outbox worker first converts these short-lived internal UUID references into HMAC-pseudonymized immutable outbox payloads and deletes the staging rows in the same transaction. It then delivers the outbox asynchronously using stable event IDs and retry-safe acknowledgements. Explicit recipient withdrawals are excluded from the trigger queue because they already use the ACK-gated path.
 
 The payload contains a stable UUID, schema version, event type, HMAC pseudonym references and occurrence timestamp. Raw user/resource identifiers are not persisted in the outbox payload. The same UUID and byte-equivalent JSON payload are reused for every delivery attempt, so the Ledger can safely deduplicate a request accepted remotely when the client lost the acknowledgement.
 
