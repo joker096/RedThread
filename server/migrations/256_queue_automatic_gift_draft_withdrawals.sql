@@ -11,6 +11,8 @@ CREATE TABLE IF NOT EXISTS privacy_recovery_ledger_intents (
   created_at TIMESTAMPTZ NOT NULL DEFAULT statement_timestamp()
 );
 
+REVOKE ALL ON TABLE privacy_recovery_ledger_intents FROM PUBLIC;
+
 CREATE INDEX IF NOT EXISTS privacy_recovery_ledger_intents_pending_idx
   ON privacy_recovery_ledger_intents (created_at, event_id);
 
