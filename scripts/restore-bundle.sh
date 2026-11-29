@@ -25,18 +25,32 @@ done
   exit 1
 }
 mapfile -t manifest_lines < "$BUNDLE_DIR/manifest.txt"
-if [[ "${#manifest_lines[@]}" -eq 7 && "${manifest_lines[0]}" == "format=vow-backup-bundle-v3" ]]; then
+LEDGER_ARCHIVE=""
+LEDGER_SHA256=""
+LEDGER_WATERMARK=""
+LEDGER_EVENT_COUNT=""
+if [[ "${#manifest_lines[@]}" -eq 11 && "${manifest_lines[0]}" == "format=vow-backup-bundle-v3" ]]; then
   SNAPSHOT_ID="${manifest_lines[1]#snapshot_id=}"
   SNAPSHOT_CONSISTENCY="${manifest_lines[2]#snapshot_consistency=}"
   POSTGRES_ARCHIVE="${manifest_lines[3]#postgres_archive=}"
   POSTGRES_SHA256="${manifest_lines[4]#postgres_sha256=}"
   MEDIA_ARCHIVE="${manifest_lines[5]#private_media_archive=}"
   MEDIA_SHA256="${manifest_lines[6]#private_media_sha256=}"
-  if [[ "${manifest_lines[2]}" != "snapshot_consistency=writer_quiesced" ]]; then
-    echo "backup bundle consistency declaration is invalid" >&2
+  LEDGER_ARCHIVE="${manifest_lines[7]#privacy_ledger_archive=}"
+  LEDGER_SHA256="${manifest_lines[8]#privacy_ledger_sha256=}"
+  LEDGER_WATERMARK="${manifest_lines[9]#privacy_ledger_watermark=}"
+  LEDGER_EVENT_COUNT="${manifest_lines[10]#privacy_ledger_event_count=}"
+  if [[ "${manifest_lines[2]}" != "snapshot_consistency=writer_quiesced" ||
+        "${manifest_lines[7]}" != "privacy_ledger_archive=$LEDGER_ARCHIVE" ||
+        ! "$LEDGER_ARCHIVE" =~ ^privacy-ledger/vow-privacy-ledger-[0-9TZ]+-seq-(0|[1-9][0-9]*)-[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89aAbB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}\\.ndjson\\.age$ ||
+        ! "$LEDGER_SHA256" =~ ^[[:xdigit:]]{64}$ ||
+        ! "$LEDGER_WATERMARK" =~ ^(0|[1-9][0-9]*)$ ||
+        ! "$LEDGER_EVENT_COUNT" =~ ^(0|[1-9][0-9]*)$ ||
+        "$LEDGER_EVENT_COUNT" != "$LEDGER_WATERMARK" ]]; then
+    echo "backup bundle consistency or Ledger export declaration is invalid" >&2
     exit 1
   fi
-elif [[ "${#manifest_lines[@]}" -eq 7 && "${manifest_lines[0]}" == "format=vow-backup-bundle-v2" ]]; then
+elif [[ "${#manifest_lines[@]}" -eq 7 && "${manifest_lines[0]}" == "format=vow-backup-bundle-v2" ]];
   SNAPSHOT_ID="${manifest_lines[1]#snapshot_id=}"
   SNAPSHOT_CONSISTENCY="${manifest_lines[2]#snapshot_consistency=}"
   POSTGRES_ARCHIVE="${manifest_lines[3]#postgres_archive=}"
@@ -82,6 +96,34 @@ actual_media_sha256="$(sha256sum "$MEDIA_FILE" | awk '{ print $1 }')"
 if [[ "$actual_postgres_sha256" != "$POSTGRES_SHA256" || "$actual_media_sha256" != "$MEDIA_SHA256" ]]; then
   echo "backup bundle artifact checksum does not match its manifest" >&2
   exit 1
+fi
+if [[ -n "$LEDGER_ARCHIVE" ]]; then
+  LEDGER_FILE="$BUNDLE_DIR/$LEDGER_ARCHIVE"
+  LEDGER_CHECKSUM_FILE="$LEDGER_FILE.sha256"
+  if [[ ! -f "$LEDGER_FILE" || -L "$LEDGER_FILE" ||
+        ! -f "$LEDGER_CHECKSUM_FILE" || -L "$LEDGER_CHECKSUM_FILE" ]]; then
+    echo "privacy Ledger archive or checksum is missing or not a regular file" >&2
+    exit 1
+  fi
+  actual_ledger_sha256="$(sha256sum "$LEDGER_FILE" | awk '{ print $1 }')"
+  if [[ "$actual_ledger_sha256" != "$LEDGER_SHA256" ]]; then
+    echo "privacy Ledger archive checksum does not match its bundle manifest" >&2
+    exit 1
+  fi
+  ledger_verification="$(
+    PRIVACY_LEDGER_AGE_IDENTITY_FILE="$AGE_IDENTITY_FILE" \
+      node "$SCRIPT_DIR/verify-privacy-ledger-export.mjs" "$LEDGER_FILE"
+  )"
+  mapfile -t verified_ledger_metadata < <(node -e '
+    const result = JSON.parse(process.argv[1]);
+    process.stdout.write([String(result.lastSequence), String(result.eventCount)].join("\n"));
+  ' "$ledger_verification")
+  if [[ "${#verified_ledger_metadata[@]}" -ne 2 ||
+        "${verified_ledger_metadata[0]}" != "$LEDGER_WATERMARK" ||
+        "${verified_ledger_metadata[1]}" != "$LEDGER_EVENT_COUNT" ]]; then
+    echo "privacy Ledger export contents do not match the bundle watermark" >&2
+    exit 1
+  fi
 fi
 ARCHIVE_FILE="$POSTGRES_FILE" AGE_IDENTITY_FILE="$AGE_IDENTITY_FILE" \
   RESTORE_DATABASE_URL="$RESTORE_DATABASE_URL" \
