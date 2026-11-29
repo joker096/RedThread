@@ -348,6 +348,60 @@ fi
     }
   });
 
+  await t.test('snapshot mode quiesces writers until both capture commands finish, then reopens admission', async () => {
+    const f = await fixture();
+    let snapshot;
+    let writer;
+    const snapshotReady = path.join(f.root, 'snapshot-ready');
+    const writerReady = path.join(f.root, 'writer-ready');
+    try {
+      const snapshotArgs = commandFor(f, 'snapshot', [
+        'bash', '-c', 'printf ready > "$SNAPSHOT_READY"; sleep 1'
+      ], { SNAPSHOT_READY: snapshotReady });
+      snapshot = spawn(snapshotArgs[0], snapshotArgs.slice(1), { stdio: 'ignore' });
+      await waitForPath(f.marker, 3000, true);
+      await waitForPath(snapshotReady, 3000, true);
+
+      const writerArgs = commandFor(f, 'writer', [
+        'bash', '-c', 'printf ready > "$WRITER_READY"'
+      ], { WRITER_READY: writerReady });
+      writer = spawn(writerArgs[0], writerArgs.slice(1), { stdio: 'ignore' });
+      await delay(100);
+      assert.equal(runRoot(['test', '-e', writerReady]).status, 1,
+        'a new writer must not enter while the exclusive snapshot lock is held');
+
+      await new Promise((resolve, reject) => {
+        snapshot.once('error', reject);
+        snapshot.once('exit', code => code === 0 ? resolve() : reject(new Error('snapshot exited with ' + code)));
+      });
+      await waitForPath(writerReady, 3000, true);
+      assert.equal(runRoot(['test', '-d', f.marker]).status, 1,
+        'successful snapshot must remove its marker before releasing the exclusive lock');
+      await new Promise((resolve, reject) => {
+        writer.once('error', reject);
+        writer.once('exit', code => code === 0 ? resolve() : reject(new Error('writer exited with ' + code)));
+      });
+    } finally {
+      if (snapshot && snapshot.exitCode === null) snapshot.kill('SIGKILL');
+      if (writer && writer.exitCode === null) writer.kill('SIGKILL');
+      await cleanup(f);
+    }
+  });
+
+  await t.test('failed snapshot preserves its marker and rejects subsequent writers', async () => {
+    const f = await fixture();
+    try {
+      const result = run(f, 'snapshot', ['bash', '-c', 'exit 44']);
+      assert.equal(result.status, 44, result.stderr);
+      assert.equal(runRoot(['test', '-d', f.marker]).status, 0,
+        'failed snapshot must leave admission closed for operator review');
+      const writer = run(f, 'writer', ['true']);
+      assert.equal(writer.status, 75, writer.stderr);
+    } finally {
+      await cleanup(f);
+    }
+  });
+
   await t.test('maintenance rejects writable, hard-linked and symlinked drain controllers', async () => {
     for (const scenario of ['writable', 'hardlink', 'symlink']) {
       const f = await fixture();
