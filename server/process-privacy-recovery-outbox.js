@@ -2,7 +2,7 @@ import { assertPrivacyRecoveryAdmission } from './privacyRecoveryAdmissionGuard.
 assertPrivacyRecoveryAdmission();
 import 'dotenv/config';
 import pg from 'pg';
-import { processPrivacyRecoveryOutboxBatch } from './privacyRecoveryOutbox.js';
+import { processPrivacyRecoveryOutboxBatch, stageAutomaticPrivacyRecoveryLedgerIntents } from './privacyRecoveryOutbox.js';
 
 const { Pool } = pg;
 if (!process.env.DATABASE_URL) {
@@ -16,8 +16,10 @@ const pool = new Pool({
   ssl: process.env.PGSSL === 'true' ? { rejectUnauthorized: true } : undefined
 });
 try {
+  const staged = await stageAutomaticPrivacyRecoveryLedgerIntents({ pool });
   const result = await processPrivacyRecoveryOutboxBatch({ pool });
   console.log(JSON.stringify({
+    staged: staged.queued,
     claimed: result.claimed,
     acknowledged: result.results.filter(item => item.acknowledged).length,
     failed: result.results.filter(item => !item.acknowledged).length
