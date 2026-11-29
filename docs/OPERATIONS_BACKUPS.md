@@ -314,7 +314,7 @@ BACKUP_DIR=/secure/backups/vow-bundles \
 sudo npm run backup:bundle
 ```
 
-The wrapper creates a new private directory per snapshot and refuses to overwrite an existing ID. If either backup fails, it removes the incomplete bundle directory and leaves writer admission closed. On success, it removes the marker only after both encrypted artifacts, checksum sidecars, `manifest.txt` and `manifest.sha256` are complete. Keep the complete directory together in off-site storage. The manifest records cooperative writer quiescence, not a provider-level atomic snapshot; host-level writers that bypass admission remain outside the guarantee.
+The wrapper creates a new private directory per snapshot and refuses to overwrite an existing ID. If either backup fails, it removes the incomplete bundle directory and leaves writer admission closed. On success, it removes the marker only after the encrypted PostgreSQL archive, private-media archive, full encrypted Privacy Ledger export through a pinned watermark, all checksum sidecars, `manifest.txt` and `manifest.sha256` are complete. The manifest records the Ledger watermark and event count, and restore verifies the encrypted export against both. Keep the complete directory together in off-site storage. The manifest records cooperative writer quiescence, not a provider-level atomic snapshot; host-level writers that bypass admission remain outside the guarantee.
 
 Restore both artifacts into isolated targets:
 
