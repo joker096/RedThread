@@ -55,6 +55,24 @@ function runAsWriter(command, args, env = {}, timeout = 150_000) {
   return result;
 }
 
+function runAsSnapshot(command, args, env = {}, timeout = 150_000) {
+  const vars = Object.entries({
+    ...env,
+    PATH: '/usr/lib/postgresql/16/bin:' + (process.env.PATH || ''),
+    PRIVACY_RECOVERY_WRITER_GID: String(sharedGid)
+  }).map(([key, value]) => `${key}=${value}`);
+  const argv = [...sudo, 'env', ...vars, command, ...args];
+  const result = spawnSync(argv[0], argv.slice(1), {
+    encoding: 'utf8',
+    timeout,
+    maxBuffer: 4 * 1024 * 1024,
+    env: { ...process.env, PATH: '/usr/lib/postgresql/16/bin:' + (process.env.PATH || '') }
+  });
+  assert.equal(result.status, 0,
+    result.stderr || result.stdout || (command + ' exited with ' + result.status + ' (signal ' + result.signal + ')'));
+  return result;
+}
+
 function databaseUrl(databaseName, roleName, password) {
   const url = new URL(process.env.DATABASE_URL);
   url.pathname = '/' + databaseName;
@@ -166,7 +184,7 @@ test('backup artifact pair restores PostgreSQL and private media into isolated s
     await source.end();
     source = undefined;
 
-    runAsWriter('bash', [admissionScript, 'writer', '--', 'bash', backupBundleScript], {
+    runAsSnapshot('bash', [admissionScript, 'snapshot', '--', 'bash', backupBundleScript], {
       DATABASE_URL: sourceUrl,
       PRIVATE_MEDIA_DIR: mediaRoot,
       BACKUP_AGE_RECIPIENT: recipient,
@@ -177,9 +195,11 @@ test('backup artifact pair restores PostgreSQL and private media into isolated s
     });
     const bundleDir = path.join(backupRoot, snapshotId);
     const manifest = await readFile(path.join(bundleDir, 'manifest.txt'), 'utf8');
-    assert.ok(manifest.includes('format=vow-backup-bundle-v2'));
+    assert.ok(manifest.includes('format=vow-backup-bundle-v3'));
     assert.ok(manifest.includes('snapshot_id=' + snapshotId));
-    assert.ok(manifest.includes('snapshot_consistency=best_effort_non_atomic'));
+    assert.ok(manifest.includes('snapshot_consistency=writer_quiesced'));
+    await assert.rejects(readFile(lockFile + '.maintenance'), { code: 'ENOENT' },
+      'successful snapshot capture must reopen writer admission only after both archives are complete');
     assert.ok(manifest.includes('postgres_archive=postgres/vow-postgres-' + snapshotId + '.dump.age'));
     assert.ok(manifest.includes('private_media_archive=private-media/vow-private-media-' + snapshotId + '.tar.age'));
     assert.ok((await readFile(path.join(bundleDir, 'manifest.sha256'), 'utf8')).includes('manifest.txt'));
