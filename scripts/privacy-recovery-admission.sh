@@ -129,10 +129,11 @@ if [[ "$mode" == "snapshot" ]]; then
     rmdir -- "$marker"
     sync -f "$lock_dir"
     exit 0
+  else
+    status=$?
+    echo "coordinated snapshot failed; writer admission remains closed" >&2
+    exit "$status"
   fi
-  status=$?
-  echo "coordinated snapshot failed; writer admission remains closed" >&2
-  exit "$status"
 fi
 
 # Root closes admission before draining existing readers. The marker is sticky:
