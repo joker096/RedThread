@@ -310,7 +310,12 @@ Create a bundle from a trusted root-capable backup runner (prefix with `sudo` wh
 DATABASE_URL='postgresql://backup_role@db-host/vow_app' \
 PRIVATE_MEDIA_DIR=/srv/vow/private-media \
 BACKUP_AGE_RECIPIENT='age1...' \
+PRIVACY_RECOVERY_LEDGER_URL='https://your-ledger.workers.dev' \
+PRIVACY_RECOVERY_LEDGER_HMAC_SECRET='...' \
+PRIVACY_LEDGER_AGE_RECIPIENT='age1...' \
 BACKUP_DIR=/secure/backups/vow-bundles \
+PRIVACY_RECOVERY_DRAIN_EXECUTABLE=/usr/local/sbin/vow-drain-writers \
+PRIVACY_RECOVERY_RESUME_EXECUTABLE=/usr/local/sbin/vow-resume-writers \
 sudo npm run backup:bundle
 ```
 
