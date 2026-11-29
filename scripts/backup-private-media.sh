@@ -2,7 +2,7 @@
 set -Eeuo pipefail
 umask 077
 
-# Backup is a private-media reader and must hold the same shared admission lock
+# Backup is a private-media reader and must hold the same admission lock
 # for the entire archive operation. Direct/manual invocation without the helper
 # is rejected; FD 9 must still refer to the configured lock inode and carry a
 # shared Linux flock. The helper checks the sticky marker while holding this lock.
@@ -18,11 +18,19 @@ if [[ "$fd_real" != "$lock_real" ]]; then
   exit 1
 fi
 if ! grep -Eq '^lock:[[:space:]]*[0-9]+:[[:space:]]+FLOCK[[:space:]]+ADVISORY[[:space:]]+READ[[:space:]]' /proc/self/fdinfo/9; then
-  echo "private-media backup requires a live shared flock on FD 9" >&2
+  echo "private-media backup requires a live shared or exclusive flock on FD 9" >&2
   exit 1
 fi
 if [[ -e "$PRIVACY_RECOVERY_WRITER_LOCK_FILE.maintenance" || -L "$PRIVACY_RECOVERY_WRITER_LOCK_FILE.maintenance" ]]; then
-  echo "private-media backup admission is closed for privacy-recovery maintenance" >&2
+  if [[ "${PRIVACY_RECOVERY_ADMISSION_MODE:-}" != "snapshot" ]] ||
+     ! grep -Eq '^lock:[[:space:]]*[0-9]+:[[:space:]]+FLOCK[[:space:]]+ADVISORY[[:space:]]+WRITE[[:space:]]' /proc/self/fdinfo/9; then
+    echo "private-media backup admission is closed for privacy-recovery maintenance" >&2
+    exit 75
+  fi
+fi
+if [[ "${PRIVACY_RECOVERY_ADMISSION_MODE:-}" == "snapshot" ]] &&
+   [[ ! -d "$PRIVACY_RECOVERY_WRITER_LOCK_FILE.maintenance" || -L "$PRIVACY_RECOVERY_WRITER_LOCK_FILE.maintenance" ]]; then
+  echo "private-media backup requires the active exclusive snapshot marker" >&2
   exit 75
 fi
 
