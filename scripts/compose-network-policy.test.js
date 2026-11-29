@@ -28,6 +28,20 @@ test('Docker database network is isolated from the public web proxy container', 
   assert.deepEqual(networksFor('ad-event-retention'), ['backend']);
   assert.deepEqual(networksFor('female-profile-exposure-retention'), ['backend']);
   assert.deepEqual(networksFor('account-reuse-retention'), ['backend']);
+  assert.deepEqual(networksFor('privacy-recovery-outbox'), ['backend', 'egress']);
+  const privacyRecoveryWorker = serviceBlock('privacy-recovery-outbox');
+  assert.match(privacyRecoveryWorker, /cap_drop: \[ALL\]/);
+  assert.match(privacyRecoveryWorker, /no-new-privileges:true/);
+  assert.match(privacyRecoveryWorker, /read_only: true/);
+  assert.match(privacyRecoveryWorker, /PRIVACY_RECOVERY_LEDGER_URL/);
+  assert.match(privacyRecoveryWorker, /PRIVACY_RECOVERY_LEDGER_HMAC_SECRET/);
+  assert.match(privacyRecoveryWorker, /PRIVACY_RECOVERY_LEDGER_PSEUDONYM_KEY/);
+  assert.match(privacyRecoveryWorker, /PRIVACY_RECOVERY_LEDGER_REQUIRED/);
+  assert.match(privacyRecoveryWorker, /process-privacy-recovery-outbox.js/);
+  assert.match(privacyRecoveryWorker, /sleep 15/);
+  assert.match(privacyRecoveryWorker, /migrate:\\n        condition: service_completed_successfully/);
+  assert.doesNotMatch(privacyRecoveryWorker, /^    ports:/m,
+    'the privacy Ledger worker must not publish a host port');
   const accountReuseWorker = serviceBlock('account-reuse-retention');
   assert.match(accountReuseWorker, /cap_drop: \[ALL\]/);
   assert.match(accountReuseWorker, /no-new-privileges:true/);
@@ -91,7 +105,7 @@ test('Docker database network is isolated from the public web proxy container', 
 
   const admissionServices = [
     'migrate', 'ad-event-retention', 'female-profile-exposure-retention',
-    'account-reuse-retention', 'gift-request-expiry', 'identity-l3-worker',
+    'account-reuse-retention', 'privacy-recovery-outbox', 'gift-request-expiry', 'identity-l3-worker',
     'identity-l3-purge-worker', 'identity-l3-expiry', 'private-photo-purge',
     'private-voice-intro-purge', 'voice-intro-migration', 'api'
   ];
