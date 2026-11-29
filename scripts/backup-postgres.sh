@@ -14,7 +14,7 @@ fi
 lock_real="$(realpath -e -- "$PRIVACY_RECOVERY_WRITER_LOCK_FILE")"
 fd_real="$(readlink -f -- /proc/self/fd/9)"
 if [[ "$fd_real" != "$lock_real" ]] ||
-   ! grep -Eq '^lock:[[:space:]]*[0-9]+:[[:space:]]+FLOCK[[:space:]]+ADVISORY[[:space:]]+READ[[:space:]]' /proc/self/fdinfo/9; then
+   ! grep -Eq '^lock:[[:space:]]*[0-9]+:[[:space:]]+FLOCK[[:space:]]+ADVISORY[[:space:]]+(READ|WRITE)[[:space:]]' /proc/self/fdinfo/9; then
   echo "PostgreSQL backup requires the configured live admission lock on FD 9" >&2
   exit 1
 fi
