@@ -353,7 +353,7 @@ fi
     let snapshot;
     let writer;
     const snapshotReady = path.join(f.root, 'snapshot-ready');
-    const writerReady = path.join(f.root, 'writer-ready');
+    const writerReady = f.root + '.writer-ready';
     try {
       const snapshotArgs = commandFor(f, 'snapshot', [
         'bash', '-c', 'printf ready > "$SNAPSHOT_READY"; sleep 1'
@@ -384,6 +384,7 @@ fi
     } finally {
       if (snapshot && snapshot.exitCode === null) snapshot.kill('SIGKILL');
       if (writer && writer.exitCode === null) writer.kill('SIGKILL');
+      runRoot(['rm', '-f', '--', writerReady]);
       await cleanup(f);
     }
   });
