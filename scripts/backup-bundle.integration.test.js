@@ -194,6 +194,8 @@ test('backup artifact pair restores PostgreSQL and private media into isolated s
       PRIVACY_RECOVERY_WRITER_LOCK_FILE: lockFile
     });
     const bundleDir = path.join(backupRoot, snapshotId);
+    const bundleOwner = rootRun(['chown', '-R', `${writerUid}:${sharedGid}`, bundleDir]);
+    assert.equal(bundleOwner.status, 0, bundleOwner.stderr);
     const manifest = await readFile(path.join(bundleDir, 'manifest.txt'), 'utf8');
     assert.ok(manifest.includes('format=vow-backup-bundle-v3'));
     assert.ok(manifest.includes('snapshot_id=' + snapshotId));
