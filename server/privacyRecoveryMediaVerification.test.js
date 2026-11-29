@@ -173,6 +173,21 @@ test('verification refuses activation while a purge obligation remains in the op
   assert.equal(calls.includes('COMMIT'), false);
 });
 
+test('verification refuses activation while any unrelated private-media purge queue remains pending', async () => {
+  const { pool, calls } = makePool({ queuePaths: ['/tmp/' + '123e4567-e89b-42d3-a456-426614174099' + '.jpg'] });
+  await assert.rejects(
+    verifyPrivateMediaPrivacyRecovery({
+      pool, env: isolatedEnv,
+      storageRoots: { private_photo: '/tmp', private_voice_intro: '/tmp', identity_l3_media: '/tmp', identity_l3_temp: '/tmp' },
+      verifyPhysicalAbsence: noPhysicalFilesystem,
+      snapshotLedgerSequence: 6, throughSequence: 7
+    }),
+    /privacy_recovery_verification_purge_queue_not_empty/
+  );
+  assert.equal(calls.includes('ROLLBACK'), true);
+  assert.equal(calls.includes('COMMIT'), false);
+});
+
 test('verification rejects a missing receipt or changed event digest', async () => {
   const missingReceipt = { ...event, event_digest: null, receipt_event_type: null, outcome_code: null };
   const { pool } = makePool({ receiptRows: [missingReceipt] });
