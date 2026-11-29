@@ -115,6 +115,7 @@ test('backup artifact pair restores PostgreSQL and private media into isolated s
   const lockDir = path.join(temporaryRoot, 'admission');
   const lockFile = path.join(lockDir, 'writers.lock');
   const drainFile = path.join(temporaryRoot, 'drain');
+  const resumeFile = path.join(temporaryRoot, 'resume');
   const admin = new Client({ connectionString: process.env.DATABASE_URL });
   let adminConnected = false;
   let sourceCreated = false;
@@ -133,6 +134,8 @@ test('backup artifact pair restores PostgreSQL and private media into isolated s
 
     await writeFile(drainFile, '#!/usr/bin/env bash\nset -eu\nexit 0\n');
     await chmod(drainFile, 0o700);
+    await writeFile(resumeFile, '#!/usr/bin/env bash\nset -eu\nexit 0\n');
+    await chmod(resumeFile, 0o700);
     await mkdir(backupRoot, { mode: 0o700 });
     await mkdir(mediaRoot, { mode: 0o700 });
     await mkdir(path.join(mediaRoot, 'voice'), { recursive: true, mode: 0o700 });
@@ -145,6 +148,10 @@ test('backup artifact pair restores PostgreSQL and private media into isolated s
     assert.equal(drainOwner.status, 0, drainOwner.stderr);
     const drainMode = rootRun(['chmod', '0755', drainFile]);
     assert.equal(drainMode.status, 0, drainMode.stderr);
+    const resumeOwner = rootRun(['chown', '0:0', resumeFile]);
+    assert.equal(resumeOwner.status, 0, resumeOwner.stderr);
+    const resumeMode = rootRun(['chmod', '0755', resumeFile]);
+    assert.equal(resumeMode.status, 0, resumeMode.stderr);
     if (process.getuid?.() === 0) {
       const rootMode = rootRun(['chmod', '0711', temporaryRoot]);
       assert.equal(rootMode.status, 0, rootMode.stderr);
@@ -191,7 +198,9 @@ test('backup artifact pair restores PostgreSQL and private media into isolated s
       BACKUP_DIR: backupRoot,
       BACKUP_SNAPSHOT_ID: snapshotId,
       BACKUP_RETENTION_DAYS: '30',
-      PRIVACY_RECOVERY_WRITER_LOCK_FILE: lockFile
+      PRIVACY_RECOVERY_WRITER_LOCK_FILE: lockFile,
+      PRIVACY_RECOVERY_DRAIN_EXECUTABLE: drainFile,
+      PRIVACY_RECOVERY_RESUME_EXECUTABLE: resumeFile
     });
     const bundleDir = path.join(backupRoot, snapshotId);
     const bundleOwner = rootRun(['chown', '-R', `${writerUid}:${sharedGid}`, bundleDir]);
