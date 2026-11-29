@@ -232,10 +232,32 @@ export async function verifyPrivateMediaPrivacyRecovery({
     if (typeof verifyPhysicalAbsence !== 'function') {
       throw new TypeError('privacy_recovery_verification_physical_adapter_invalid');
     }
-    await verifyPhysicalAbsence({ obligations: obligationRows, storageRoots });
+    const photoAssets = await client.query('SELECT storage_path FROM photo_assets');
+    const voiceIntros = await client.query('SELECT storage_path FROM profile_voice_intros');
     const photoQueue = await client.query('SELECT storage_path FROM private_photo_purge_queue');
     const voiceQueue = await client.query('SELECT storage_path FROM private_voice_intro_purge_queue');
     const l3Objects = await client.query('SELECT storage_object_key FROM identity_l3_submissions WHERE storage_object_key IS NOT NULL');
+    const l3QueuedObjects = await client.query(
+      `SELECT submission.storage_object_key
+         FROM identity_l3_media_purge_jobs job
+         JOIN identity_l3_submissions submission
+           ON submission.id = job.submission_id AND submission.user_id = job.user_id
+        WHERE job.status <> 'completed' AND submission.storage_object_key IS NOT NULL`
+    );
+    await verifyPhysicalAbsence({
+      obligations: obligationRows,
+      storageRoots,
+      liveObjectLocators: {
+        private_photo: (photoAssets.rows || []).map(row => row.storage_path),
+        private_voice_intro: (voiceIntros.rows || []).map(row => row.storage_path),
+        identity_l3_media: (l3Objects.rows || []).map(row => row.storage_object_key)
+      },
+      queuedObjectLocators: {
+        private_photo: (photoQueue.rows || []).map(row => row.storage_path),
+        private_voice_intro: (voiceQueue.rows || []).map(row => row.storage_path),
+        identity_l3_media: (l3QueuedObjects.rows || []).map(row => row.storage_object_key)
+      }
+    });
     const queueDigests = {
       private_photo: new Set((photoQueue.rows || []).map(row => sha256(row.storage_path))),
       private_voice_intro: new Set((voiceQueue.rows || []).map(row => sha256(row.storage_path))),
