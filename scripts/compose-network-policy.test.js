@@ -39,7 +39,7 @@ test('Docker database network is isolated from the public web proxy container', 
   assert.match(privacyRecoveryWorker, /PRIVACY_RECOVERY_LEDGER_REQUIRED/);
   assert.match(privacyRecoveryWorker, /process-privacy-recovery-outbox.js/);
   assert.match(privacyRecoveryWorker, /sleep 15/);
-  assert.match(privacyRecoveryWorker, /migrate:\\n        condition: service_completed_successfully/);
+  assert.match(privacyRecoveryWorker, /migrate:\n        condition: service_completed_successfully/);
   assert.doesNotMatch(privacyRecoveryWorker, /^    ports:/m,
     'the privacy Ledger worker must not publish a host port');
   const accountReuseWorker = serviceBlock('account-reuse-retention');
