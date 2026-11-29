@@ -20,16 +20,24 @@ function runRoot(args, options = {}) {
   return spawnSync(...(sudo.length ? ['sudo', ['-n', ...args]] : [args[0], args.slice(1)]), { encoding: 'utf8', ...options });
 }
 
-async function fixture({ drain = `#!/usr/bin/env bash
+async function fixture({
+  drain = `#!/usr/bin/env bash
 set -eu
 exit 0
-` } = {}) {
+`,
+  resume = `#!/usr/bin/env bash
+set -eu
+exit 0
+`
+} = {}) {
   const root = await mkdtemp(path.join(os.tmpdir(), 'vow-privacy-admission-'));
   const admissionDir = path.join(root, 'admission');
   const lock = path.join(admissionDir, 'writers.lock');
   const drainPath = path.join(root, 'drain');
+  const resumePath = path.join(root, 'resume');
   const marker = lock + '.maintenance';
   await writeFile(drainPath, drain);
+  await writeFile(resumePath, resume);
   const rootOwner = runRoot(['chown', `0:${writerGid}`, root]);
   assert.equal(rootOwner.status, 0, rootOwner.stderr);
   const rootMode = runRoot(['chmod', '2750', root]);
@@ -42,7 +50,11 @@ exit 0
   assert.equal(drainOwner.status, 0, drainOwner.stderr);
   const drainMode = runRoot(['chmod', '0755', drainPath]);
   assert.equal(drainMode.status, 0, drainMode.stderr);
-  return { root, lock, drainPath, marker };
+  const resumeOwner = runRoot(['chown', '0:0', resumePath]);
+  assert.equal(resumeOwner.status, 0, resumeOwner.stderr);
+  const resumeMode = runRoot(['chmod', '0755', resumePath]);
+  assert.equal(resumeMode.status, 0, resumeMode.stderr);
+  return { root, lock, drainPath, resumePath, marker };
 }
 
 function commandFor(f, mode, command, extra = {}) {
@@ -50,6 +62,7 @@ function commandFor(f, mode, command, extra = {}) {
     PRIVACY_RECOVERY_WRITER_LOCK_FILE: f.lock,
     PRIVACY_RECOVERY_WRITER_GID: String(writerGid),
     PRIVACY_RECOVERY_DRAIN_EXECUTABLE: f.drainPath,
+    PRIVACY_RECOVERY_RESUME_EXECUTABLE: f.resumePath,
     PRIVACY_RECOVERY_LOCK_TIMEOUT_SECONDS: '1',
     ...extra
   };
