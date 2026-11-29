@@ -5,7 +5,7 @@ umask 077
 # A bundle is captured only under the exclusive snapshot admission lock. The
 # helper creates a sticky marker, drains cooperative writers, and removes the
 # marker only after this complete DB+media capture succeeds.
-: "${PRIVACY_RECOVERY_WRITER_LOCK_FILE:?Run through privacy-recovery-admission.sh writer}"
+: "${PRIVACY_RECOVERY_WRITER_LOCK_FILE:?Run through privacy-recovery-admission.sh snapshot}"
 if [[ ! -e /proc/self/fd/9 || ! -r /proc/self/fdinfo/9 ]]; then
   echo "backup bundle requires the inherited admission lock on FD 9" >&2
   exit 1
@@ -14,7 +14,7 @@ lock_real="$(realpath -e -- "$PRIVACY_RECOVERY_WRITER_LOCK_FILE")"
 fd_real="$(readlink -f -- /proc/self/fd/9)"
 if [[ "$fd_real" != "$lock_real" ]] ||
    ! grep -Eq '^lock:[[:space:]]*[0-9]+:[[:space:]]+FLOCK[[:space:]]+ADVISORY[[:space:]]+WRITE[[:space:]]' /proc/self/fdinfo/9 ||
-   "${PRIVACY_RECOVERY_ADMISSION_MODE:-}" != "snapshot"; then
+   [[ "${PRIVACY_RECOVERY_ADMISSION_MODE:-}" != "snapshot" ]]; then
   echo "backup bundle requires the configured exclusive snapshot admission lock on FD 9" >&2
   exit 1
 fi
