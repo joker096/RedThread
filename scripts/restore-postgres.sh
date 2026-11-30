@@ -98,7 +98,8 @@ WITH target AS (
 ), owner_role AS (
   SELECT r.*, d.datdba = r.oid AS owns_database,
          has_database_privilege(r.oid, d.oid, 'CREATE') AS can_create_database,
-         has_schema_privilege(r.oid, 'public', 'CREATE') AS can_create_public
+         has_schema_privilege(r.oid, 'public', 'CREATE') AS can_create_public,
+         (SELECT count(*) FROM pg_auth_members m WHERE m.member = r.oid) AS membership_count
     FROM pg_roles r CROSS JOIN pg_database d
    WHERE r.rolname = :'owner_role' AND d.datname = current_database()
 ), restore_login AS (
