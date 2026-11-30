@@ -228,11 +228,12 @@ test('executor replays gift order consent withdrawal, clears vault access and pr
       }] };
       if (sql.includes('FROM privacy_recovery_replay_receipts')) return { rowCount: 0, rows: [] };
       if (sql.includes('FROM privacy_recovery_events')) return { rowCount: 1, rows: [giftEvent] };
-      if (sql.includes('FROM gift_delivery_orders') && sql.includes('sender_id, recipient_id') && !sql.includes('FOR UPDATE')) {
+      if (sql.includes('FROM gift_delivery_orders') && sql.includes('sender_id, recipient_id') &&
+          !sql.includes('status, payment_status')) {
         return { rowCount: 1, rows: [{ sender_id: senderId, recipient_id: recipientId }] };
       }
       if (sql === 'SELECT id FROM users WHERE id = $1') return { rowCount: 1, rows: [{ id: recipientId }] };
-      if (sql.includes('FROM gift_delivery_orders') && sql.includes('FOR UPDATE')) {
+      if (sql.includes('FROM gift_delivery_orders') && sql.includes('status, payment_status')) {
         return { rowCount: 1, rows: [{
           id: orderId, sender_id: senderId, recipient_id: recipientId,
           status: 'address_verified', payment_status: 'voided',
