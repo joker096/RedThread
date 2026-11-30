@@ -24,8 +24,13 @@ GRANT USAGE ON SCHEMA public TO :"replay_role";
 -- disposable staging database; otherwise the replay target guard must reject
 -- the role even when no explicit grant was made to it.
 SELECT format(
-  'REVOKE EXECUTE ON FUNCTION %s FROM PUBLIC, %I',
-  p.oid::regprocedure,
+  CASE WHEN p.prokind = 'p'
+       THEN 'REVOKE EXECUTE ON PROCEDURE %I.%I(%s) FROM PUBLIC, %I'
+       ELSE 'REVOKE EXECUTE ON FUNCTION %I.%I(%s) FROM PUBLIC, %I'
+  END,
+  n.nspname,
+  p.proname,
+  pg_get_function_identity_arguments(p.oid),
   :'replay_role'
 )
   FROM pg_proc p
