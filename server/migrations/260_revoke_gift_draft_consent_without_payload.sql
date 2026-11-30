@@ -7,6 +7,14 @@ RETURNS void LANGUAGE plpgsql AS $draft_scope_revoke$
 DECLARE
   active_consent RECORD;
 BEGIN
+  -- Match the row lock taken by the draft INSERT scope guard. Stable order
+  -- prevents overlapping multi-order safety transitions from deadlocking.
+  PERFORM o.id
+    FROM gift_delivery_orders o
+   WHERE o.id = ANY(COALESCE(p_order_ids, ARRAY[]::UUID[]))
+   ORDER BY o.id
+   FOR UPDATE OF o;
+
   DELETE FROM gift_address_drafts
    WHERE order_id = ANY(COALESCE(p_order_ids, ARRAY[]::UUID[]));
 
