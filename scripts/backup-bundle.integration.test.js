@@ -125,6 +125,17 @@ function commandAvailable(command) {
   return spawnSync('bash', ['-lc', 'command -v ' + command], { encoding: 'utf8' }).status === 0;
 }
 
+test('PostgreSQL backup and restore never replay source tablespace assignments', async () => {
+  const [backup, restore] = await Promise.all([
+    readFile(path.join(scriptsDir, 'backup-postgres.sh'), 'utf8'),
+    readFile(path.join(scriptsDir, 'restore-postgres.sh'), 'utf8')
+  ]);
+  assert.match(backup, /pg_dump[^\\n]*--no-tablespaces/,
+    'the archive must not retain source tablespace locations');
+  assert.match(restore, /pg_restore[^\\n]*--no-tablespaces/,
+    'restore must independently suppress tablespace creation/selection');
+});
+
 test('backup artifact pair restores PostgreSQL and private media into isolated staging', {
   skip: !process.env.DATABASE_URL ? 'DATABASE_URL is not configured'
     : (!commandAvailable('age') || !commandAvailable('age-keygen') || !commandAvailable('tar')
