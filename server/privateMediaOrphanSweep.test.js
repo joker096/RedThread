@@ -47,7 +47,7 @@ function makePool({
             return { rows: [{
               live: photoLive.includes(values[0]),
               queued: photoQueued.includes(values[0]),
-              visible: photoVisible.includes(values[1])
+              visible: photoVisible.some(url => url.toLowerCase() === String(values[1]).toLowerCase())
             }] };
           }
           if (sql.includes('FROM profile_voice_intros')) {
@@ -120,7 +120,7 @@ test('orphan sweep preserves photo files still referenced by profile visibility 
     const photoPath = path.join(f.photoRoot, photoId + '.jpg');
     await writeFile(photoPath, 'profile-visible photo');
     await ageFile(photoPath);
-    const pool = makePool({ photoVisible: ['/api/photos/' + photoId] });
+    const pool = makePool({ photoVisible: ['/api/photos/' + photoId.toUpperCase()] });
     const result = await sweepPrivateMediaOrphans(pool, {
       photoStorageRoot: f.photoRoot,
       voiceIntroStorageRoot: f.voiceRoot
