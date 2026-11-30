@@ -446,6 +446,33 @@ exit 44
     }
   });
 
+  await t.test('safe snapshot preflight abort resumes writers and reopens admission without creating a backup', async () => {
+    const resumeReady = path.join(os.tmpdir(), 'vow-safe-preflight-resume-' + process.pid);
+    const f = await fixture({
+      resume: `#!/usr/bin/env bash
+set -eu
+[[ -d "$PRIVACY_RECOVERY_WRITER_LOCK_FILE.maintenance" ]]
+if flock -n -s "$PRIVACY_RECOVERY_WRITER_LOCK_FILE" -c true; then
+  echo "resume controller ran after exclusive lock release" >&2
+  exit 44
+fi
+printf ready > "${resumeReady}"
+`
+    });
+    try {
+      const result = run(f, 'snapshot', ['bash', '-c', 'exit 78']);
+      assert.equal(result.status, 78, result.stderr);
+      assert.equal(runRoot(['test', '-d', f.marker]).status, 1,
+        'safe preflight abort must remove the maintenance marker after successful resume');
+      await waitForPath(resumeReady, 3000, true);
+      const writer = run(f, 'writer', ['true']);
+      assert.equal(writer.status, 0, writer.stderr);
+    } finally {
+      runRoot(['rm', '-f', '--', resumeReady]);
+      await cleanup(f);
+    }
+  });
+
   await t.test('maintenance rejects writable, hard-linked and symlinked drain controllers', async () => {
     for (const scenario of ['writable', 'hardlink', 'symlink']) {
       const f = await fixture();
