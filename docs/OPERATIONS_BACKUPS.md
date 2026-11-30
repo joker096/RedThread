@@ -66,7 +66,7 @@ REVOKE TEMPORARY ON DATABASE vow_restore_dst_example FROM PUBLIC;
 The database owner role receives its database/schema ownership capabilities; the restore LOGIN does not inherit them. Do not grant the verifier membership in either role. After restore, provision a separate verifier with direct read-only grants to the restored public schema (including the Ledger outbox, automatic intent and ACK-gated operation tables), and validate it through an independent connection before any inventory/replay operation:
 
 ```sql
-CREATE ROLE vow_restore_verify_example LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;
+CREATE ROLE vow_restore_verify_example LOGIN PASSWORD '<secret>' NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;
 GRANT CONNECT ON DATABASE vow_restore_dst_example TO vow_restore_verify_example;
 GRANT USAGE ON SCHEMA public TO vow_restore_verify_example;
 GRANT SELECT ON ALL TABLES IN SCHEMA public TO vow_restore_verify_example;
@@ -122,7 +122,9 @@ Healthchecks.io's Hobbyist plan is $0 and includes 20 monitored jobs, but the pr
 Set `OPS_BACKUP_BUNDLE_DIR` and `BACKUP_MANIFEST_HMAC_SECRET` in the protected scheduler environment. Keep `OPS_REQUIRE_BACKUPS=true` so a missing or unauthenticated complete bundle is critical. Example protected cron schedule (15-minute cadence):
 
 ```cron
-*/15 * * * * cd /srv/vow && DATABASE_URL='...' OPS_REQUIRE_BACKUPS=true OPS_BACKUP_BUNDLE_DIR=/secure/backups/vow-bundles BACKUP_MANIFEST_HMAC_SECRET='...' OPS_HEALTHCHECKS_PING_URL='https://hc-ping.com/...' npm run ops:health
+# /etc/vow/ops.env (mode 0600) contains DATABASE_URL, OPS_BACKUP_BUNDLE_DIR,
+# BACKUP_MANIFEST_HMAC_SECRET, OPS_HEALTHCHECKS_PING_URL and OPS_REQUIRE_BACKUPS=true
+*/15 * * * * cd /srv/vow && set -a && . /etc/vow/ops.env && set +a && npm run ops:health
 ```
 
 Configure the Healthchecks check for a 15-minute schedule with a suitable grace period. Do not put the ping URL or database credentials in the repository or command history; use a protected environment file or secret manager. The ping is outbound, so no inbound port or public PostgreSQL access is required.
