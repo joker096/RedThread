@@ -77,8 +77,12 @@ async function sweepKind(pool, {
         ? await client.query(
           `SELECT
              EXISTS (SELECT 1 FROM photo_assets WHERE storage_path = $1) AS live,
-             EXISTS (SELECT 1 FROM private_photo_purge_queue WHERE storage_path = $1) AS queued`,
-          [target]
+             EXISTS (SELECT 1 FROM private_photo_purge_queue WHERE storage_path = $1) AS queued,
+             EXISTS (
+               SELECT 1 FROM profiles
+                WHERE $2 = ANY(COALESCE(photo_urls, ARRAY[]::text[]))
+             ) AS visible`,
+          [target, '/api/photos/' + objectId]
         )
         : await client.query(
           `SELECT
@@ -92,7 +96,7 @@ async function sweepKind(pool, {
           [target]
         );
       const row = references.rows?.[0] || {};
-      if (row.live || row.queued || row.migration) {
+      if (row.live || row.queued || row.migration || row.visible) {
         summary.skipped += 1;
         continue;
       }
