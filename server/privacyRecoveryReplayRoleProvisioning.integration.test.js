@@ -155,6 +155,7 @@ test('replay grant script provisions only the reviewed PostgreSQL table and sequ
     await replay.query('SELECT user_id, consumed_at, revoked_at FROM public.identity_l3_upload_tokens');
     await replay.query('SELECT order_id, recipient_user_id, vault_ref FROM public.gift_address_vault_entries');
     await replay.query('SELECT user_id, event_type, consent_version, occurred_at, recorded_txid FROM public.profile_voice_intro_consent_events');
+    await replay.query('SELECT user_id, actor_user_id, event_type, consent_version, occurred_at, recorded_txid FROM public.identity_l3_consent_events');
     await assert.rejects(
       replay.query('SELECT token_hash FROM public.identity_l3_upload_tokens'),
       /permission denied/
