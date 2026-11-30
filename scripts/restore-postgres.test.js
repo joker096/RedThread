@@ -27,6 +27,11 @@ async function fixture() {
   await writeFile(age, `#!/usr/bin/env bash
 set -Eeuo pipefail
 if [[ "\${FAIL_AGE:-0}" == "1" ]]; then exit 23; fi
+if [[ "\${1:-}" != "--decrypt" || "\${2:-}" != "--identity" || ! -r "\${3:-}" ]]; then
+  echo "age identity descriptor was not inherited" >&2
+  exit 25
+fi
+cat "\${3}" >/dev/null
 printf 'RESTORED-PLAINTEXT-DUMP-FIXTURE'
 `);
   await writeFile(psql, `#!/usr/bin/env bash
