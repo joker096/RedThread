@@ -765,3 +765,104 @@ test('gift-order withdrawal replay context suppresses only its nested draft-with
     await pool.end();
   }
 });
+
+
+test('account and match safety transitions revoke draft consent even without ciphertext', {
+  skip: !process.env.DATABASE_URL,
+  timeout: 15_000
+}, async () => {
+  const pool = new Pool({ connectionString: process.env.DATABASE_URL, max: 1 });
+  const client = await pool.connect();
+  await client.query('SELECT pg_advisory_lock(434236)');
+  const accountSenderId = randomUUID();
+  const accountRecipientId = randomUUID();
+  const accountMatchId = randomUUID();
+  const accountOrderId = randomUUID();
+  const matchSenderId = randomUUID();
+  const matchRecipientId = randomUUID();
+  const matchId = randomUUID();
+  const matchOrderId = randomUUID();
+  try {
+    await client.query('BEGIN');
+    await client.query(
+      `INSERT INTO users (id, email, role, status, email_verified_at)
+       VALUES ($1, $2, 'member', 'active', NOW()),
+              ($3, $4, 'member', 'active', NOW()),
+              ($5, $6, 'member', 'active', NOW()),
+              ($7, $8, 'member', 'active', NOW())`,
+      [
+        accountSenderId, `account-sender-${accountSenderId}@example.invalid`,
+        accountRecipientId, `account-recipient-${accountRecipientId}@example.invalid`,
+        matchSenderId, `match-sender-${matchSenderId}@example.invalid`,
+        matchRecipientId, `match-recipient-${matchRecipientId}@example.invalid`
+      ]
+    );
+    await client.query(
+      `INSERT INTO matches (id, user_a_id, user_b_id, status, created_at)
+       VALUES
+         ($1, LEAST($2::uuid, $3::uuid), GREATEST($2::uuid, $3::uuid), 'active', NOW()),
+         ($4, LEAST($5::uuid, $6::uuid), GREATEST($5::uuid, $6::uuid), 'active', NOW())`,
+      [accountMatchId, accountSenderId, accountRecipientId, matchId, matchSenderId, matchRecipientId]
+    );
+    for (const [orderId, parentMatchId, senderId, recipientId] of [
+      [accountOrderId, accountMatchId, accountSenderId, accountRecipientId],
+      [matchOrderId, matchId, matchSenderId, matchRecipientId]
+    ]) {
+      await client.query(
+        `INSERT INTO gift_delivery_orders
+           (id, match_id, sender_id, recipient_id, product_name_snapshot, product_category,
+            total_minor_units, currency, idempotency_key, status, payment_status,
+            recipient_consent_at, recipient_consent_version)
+         VALUES ($1, $2, $3, $4, 'Safety consent test', 'chocolate',
+                 1000, 'GEL', $5, 'recipient_accepted', 'not_started', NOW(), 1)`,
+        [orderId, parentMatchId, senderId, recipientId, 'safety-consent-' + orderId]
+      );
+      await client.query(
+        `INSERT INTO gift_address_draft_consent_events
+           (order_id, recipient_user_id, consent_version, action, actor_user_id)
+         VALUES ($1, $2, 1, 'granted', $2)`,
+        [orderId, recipientId]
+      );
+    }
+
+    await client.query(
+      "UPDATE users SET status = 'suspended' WHERE id = $1",
+      [accountRecipientId]
+    );
+    const accountConsent = await client.query(
+      `SELECT action FROM gift_address_draft_consent_events
+        WHERE order_id = $1 ORDER BY id DESC LIMIT 1`,
+      [accountOrderId]
+    );
+    assert.equal(accountConsent.rows[0].action, 'withdrawn');
+    const accountIntent = await client.query(
+      'SELECT event_type FROM privacy_recovery_ledger_intents WHERE resource_id = $1',
+      [accountOrderId]
+    );
+    assert.equal(accountIntent.rowCount, 1);
+
+    await client.query(
+      "UPDATE matches SET status = 'closed' WHERE id = $1",
+      [matchId]
+    );
+    const matchConsent = await client.query(
+      `SELECT action FROM gift_address_draft_consent_events
+        WHERE order_id = $1 ORDER BY id DESC LIMIT 1`,
+      [matchOrderId]
+    );
+    assert.equal(matchConsent.rows[0].action, 'withdrawn');
+    const matchIntent = await client.query(
+      'SELECT event_type FROM privacy_recovery_ledger_intents WHERE resource_id = $1',
+      [matchOrderId]
+    );
+    assert.equal(matchIntent.rowCount, 1);
+    await client.query('ROLLBACK');
+  } catch (error) {
+    await client.query('ROLLBACK').catch(() => {});
+    throw error;
+  } finally {
+    await client.query('SELECT pg_advisory_unlock(434236)').catch(() => {});
+    client.release();
+    await pool.end();
+  }
+});
