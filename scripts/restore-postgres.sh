@@ -67,6 +67,15 @@ WITH target AS (
          + (SELECT count(*) FROM pg_foreign_data_wrapper)
          + (SELECT count(*) FROM pg_foreign_server)
          + (SELECT count(*) FROM pg_default_acl)
+         + (SELECT count(*) FROM pg_event_trigger)
+         + (SELECT count(*) FROM pg_transform)
+         + (SELECT count(*) FROM pg_user_mapping)
+         + (SELECT count(*) FROM pg_subscription)
+         + (SELECT count(*) FROM pg_replication_origin)
+         + (SELECT count(*) FROM pg_parameter_acl)
+         + (SELECT count(*) FROM pg_seclabel)
+         + (SELECT count(*) FROM pg_am
+              WHERE amname NOT IN ('heap', 'btree', 'hash', 'gist', 'gin', 'spgist', 'brin'))
          + (SELECT count(*) FROM pg_db_role_setting
               WHERE setdatabase = (SELECT oid FROM pg_database WHERE datname = current_database()))
          + (SELECT count(*) FROM pg_language
