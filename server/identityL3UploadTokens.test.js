@@ -232,7 +232,7 @@ test('L3 upload retains its published encrypted object when COMMIT outcome is am
   assert.match(failurePath, /Never unlink here/);
   assert.match(failurePath, /orphan sweeper waits its age grace period/);
   assert.equal(
-    /\\b(?:unlink|deleteIdentityL3Object)\\s*\\(/.test(failurePath),
+    /\b(?:unlink|deleteIdentityL3Object)\s*\(/.test(failurePath),
     false,
     'the upload failure path must never delete an object after an ambiguous COMMIT'
   );
