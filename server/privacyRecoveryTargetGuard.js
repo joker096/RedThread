@@ -145,7 +145,7 @@ export async function assertPrivacyRecoveryReplayTarget(client, env = process.en
                WHERE n.nspname <> 'information_schema'
                  AND n.nspname NOT LIKE 'pg_%'
                  AND c.relkind IN ('r', 'p', 'v', 'm', 'f')
-                 AND c.relname <> ALL($1::text[])
+                 AND (n.nspname <> 'public' OR c.relname <> ALL($1::text[]))
                  AND (
                    has_table_privilege(current_user, c.oid, 'INSERT') OR
                    has_table_privilege(current_user, c.oid, 'UPDATE') OR
@@ -163,7 +163,8 @@ export async function assertPrivacyRecoveryReplayTarget(client, env = process.en
                  AND (
                    has_table_privilege(current_user, c.oid, 'TRUNCATE') OR
                    has_table_privilege(current_user, c.oid, 'REFERENCES') OR
-                   has_table_privilege(current_user, c.oid, 'TRIGGER')
+                   has_table_privilege(current_user, c.oid, 'TRIGGER') OR
+                   has_any_column_privilege(current_user, c.oid, 'REFERENCES')
                  )
             ) AS has_unsafe_relation_privileges,
             EXISTS (
@@ -173,7 +174,7 @@ export async function assertPrivacyRecoveryReplayTarget(client, env = process.en
                WHERE n.nspname <> 'information_schema'
                  AND n.nspname NOT LIKE 'pg_%'
                  AND c.relkind = 'S'
-                 AND c.relname <> ALL($2::text[])
+                 AND (n.nspname <> 'public' OR c.relname <> ALL($2::text[]))
                  AND has_sequence_privilege(current_user, c.oid, 'USAGE')
             ) AS has_sequence_write_outside_allowlist,
             EXISTS (
