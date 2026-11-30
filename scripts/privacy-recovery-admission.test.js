@@ -473,6 +473,24 @@ printf ready > "${resumeReady}"
     }
   });
 
+  await t.test('safe snapshot preflight abort keeps admission closed if writer resume fails', async () => {
+    const f = await fixture({
+      resume: `#!/usr/bin/env bash
+exit 44
+`
+    });
+    try {
+      const result = run(f, 'snapshot', ['bash', '-c', 'exit 78']);
+      assert.equal(result.status, 1, result.stderr);
+      assert.match(result.stderr, /writer resume failed after safe preflight abort/);
+      assert.equal(runRoot(['test', '-d', f.marker]).status, 0);
+      const writer = run(f, 'writer', ['true']);
+      assert.equal(writer.status, 75, writer.stderr);
+    } finally {
+      await cleanup(f);
+    }
+  });
+
   await t.test('maintenance rejects writable, hard-linked and symlinked drain controllers', async () => {
     for (const scenario of ['writable', 'hardlink', 'symlink']) {
       const f = await fixture();
