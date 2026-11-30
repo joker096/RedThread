@@ -29,6 +29,19 @@ test('Docker database network is isolated from the public web proxy container', 
   assert.deepEqual(networksFor('female-profile-exposure-retention'), ['backend']);
   assert.deepEqual(networksFor('account-reuse-retention'), ['backend']);
   assert.deepEqual(networksFor('privacy-recovery-outbox'), ['backend', 'egress']);
+  assert.deepEqual(networksFor('private-media-orphan-sweep'), ['backend']);
+  const mediaOrphanWorker = serviceBlock('private-media-orphan-sweep');
+  assert.match(mediaOrphanWorker, /cap_drop: \\[ALL\\]/);
+  assert.match(mediaOrphanWorker, /no-new-privileges:true/);
+  assert.match(mediaOrphanWorker, /read_only: true/);
+  assert.match(mediaOrphanWorker, /PHOTO_STORAGE_DIR/);
+  assert.match(mediaOrphanWorker, /VOICE_INTRO_STORAGE_DIR/);
+  assert.match(mediaOrphanWorker, /process-private-media-orphan-sweep.js/);
+  assert.match(mediaOrphanWorker, /sleep 3600/);
+  assert.match(mediaOrphanWorker, /private_photos:\/app\/uploads\/private-photos/);
+  assert.match(mediaOrphanWorker, /private_voice_intros:\/app\/uploads\/private-voice-intros/);
+  assert.doesNotMatch(mediaOrphanWorker, /ports:/);
+
   const privacyRecoveryWorker = serviceBlock('privacy-recovery-outbox');
   assert.match(privacyRecoveryWorker, /cap_drop: \[ALL\]/);
   assert.match(privacyRecoveryWorker, /no-new-privileges:true/);
