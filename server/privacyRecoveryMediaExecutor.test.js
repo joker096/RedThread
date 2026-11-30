@@ -130,7 +130,9 @@ test('executor replays gift address draft consent withdrawal under recipient and
       if (sql.includes('FROM pg_roles r')) return { rowCount: 1, rows: [{
         rolsuper: false, rolcreatedb: false, rolcreaterole: false, rolreplication: false,
         rolbypassrls: false, rolcanlogin: true, has_role_memberships: false,
-        has_relation_write_privileges: false, has_column_write_privileges: false,
+        has_relation_write_outside_allowlist: false, has_unsafe_relation_privileges: false,
+        has_sequence_write_outside_allowlist: false, has_sequence_update_privileges: false,
+        owns_relations: false, has_relation_write_privileges: false, has_column_write_privileges: false,
         has_sequence_write_privileges: false, has_schema_create_privileges: false, has_security_definer_execute_privileges: false,
         has_database_create_privilege: false, has_database_temp_privilege: false, has_existing_temp_schema: false
       }] };
@@ -218,7 +220,9 @@ test('executor replays gift order consent withdrawal, clears vault access and pr
       if (sql.includes('FROM pg_roles r')) return { rowCount: 1, rows: [{
         rolsuper: false, rolcreatedb: false, rolcreaterole: false, rolreplication: false,
         rolbypassrls: false, rolcanlogin: true, has_role_memberships: false,
-        has_relation_write_privileges: false, has_column_write_privileges: false,
+        has_relation_write_outside_allowlist: false, has_unsafe_relation_privileges: false,
+        has_sequence_write_outside_allowlist: false, has_sequence_update_privileges: false,
+        owns_relations: false, has_relation_write_privileges: false, has_column_write_privileges: false,
         has_sequence_write_privileges: false, has_schema_create_privileges: false, has_security_definer_execute_privileges: false,
         has_database_create_privilege: false, has_database_temp_privilege: false, has_existing_temp_schema: false
       }] };
@@ -298,7 +302,9 @@ test('executor refuses gift order consent replay when payment is active or uncer
       if (sql.includes('FROM pg_roles r')) return { rowCount: 1, rows: [{
         rolsuper: false, rolcreatedb: false, rolcreaterole: false, rolreplication: false,
         rolbypassrls: false, rolcanlogin: true, has_role_memberships: false,
-        has_relation_write_privileges: false, has_column_write_privileges: false,
+        has_relation_write_outside_allowlist: false, has_unsafe_relation_privileges: false,
+        has_sequence_write_outside_allowlist: false, has_sequence_update_privileges: false,
+        owns_relations: false, has_relation_write_privileges: false, has_column_write_privileges: false,
         has_sequence_write_privileges: false, has_schema_create_privileges: false, has_security_definer_execute_privileges: false,
         has_database_create_privilege: false, has_database_temp_privilege: false, has_existing_temp_schema: false
       }] };
@@ -369,7 +375,9 @@ test('executor accepts an already-withdrawn gift draft event after enclosing ord
       if (sql.includes('FROM pg_roles r')) return { rowCount: 1, rows: [{
         rolsuper: false, rolcreatedb: false, rolcreaterole: false, rolreplication: false,
         rolbypassrls: false, rolcanlogin: true, has_role_memberships: false,
-        has_relation_write_privileges: false, has_column_write_privileges: false,
+        has_relation_write_outside_allowlist: false, has_unsafe_relation_privileges: false,
+        has_sequence_write_outside_allowlist: false, has_sequence_update_privileges: false,
+        owns_relations: false, has_relation_write_privileges: false, has_column_write_privileges: false,
         has_sequence_write_privileges: false, has_schema_create_privileges: false, has_security_definer_execute_privileges: false,
         has_database_create_privilege: false, has_database_temp_privilege: false, has_existing_temp_schema: false
       }] };
@@ -434,7 +442,9 @@ test('executor replays ad consent revocation as a complete opt-out with immutabl
       if (sql.includes('FROM pg_roles r')) return { rowCount: 1, rows: [{
         rolsuper: false, rolcreatedb: false, rolcreaterole: false, rolreplication: false,
         rolbypassrls: false, rolcanlogin: true, has_role_memberships: false,
-        has_relation_write_privileges: false, has_column_write_privileges: false,
+        has_relation_write_outside_allowlist: false, has_unsafe_relation_privileges: false,
+        has_sequence_write_outside_allowlist: false, has_sequence_update_privileges: false,
+        owns_relations: false, has_relation_write_privileges: false, has_column_write_privileges: false,
         has_sequence_write_privileges: false, has_schema_create_privileges: false, has_security_definer_execute_privileges: false,
         has_database_create_privilege: false, has_database_temp_privilege: false, has_existing_temp_schema: false
       }] };
@@ -504,7 +514,9 @@ test('executor rejects subject-only ad consent events carrying a resource refere
       if (sql.includes('FROM pg_roles r')) return { rowCount: 1, rows: [{
         rolsuper: false, rolcreatedb: false, rolcreaterole: false, rolreplication: false,
         rolbypassrls: false, rolcanlogin: true, has_role_memberships: false,
-        has_relation_write_privileges: false, has_column_write_privileges: false,
+        has_relation_write_outside_allowlist: false, has_unsafe_relation_privileges: false,
+        has_sequence_write_outside_allowlist: false, has_sequence_update_privileges: false,
+        owns_relations: false, has_relation_write_privileges: false, has_column_write_privileges: false,
         has_sequence_write_privileges: false, has_schema_create_privileges: false, has_security_definer_execute_privileges: false,
         has_database_create_privilege: false, has_database_temp_privilege: false, has_existing_temp_schema: false
       }] };
