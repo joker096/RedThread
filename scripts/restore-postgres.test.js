@@ -98,7 +98,7 @@ test('PostgreSQL restore preflight counts database-scoped objects outside ordina
       assert.match(sql, new RegExp('FROM ' + catalog + '\\b'),
         'restore preflight must count ' + catalog + ' objects');
     }
-    assert.match(sql, /FROM pg_am[\\s\\S]+amname NOT IN/);
+    assert.match(sql, /FROM pg_am[\s\S]+amname NOT IN/);
   } finally {
     await rm(f.root, { recursive: true, force: true });
   }
