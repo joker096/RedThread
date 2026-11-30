@@ -1,17 +1,17 @@
-\\set ON_ERROR_STOP on
-\\if :{?replay_role}
-\\else
-  \\echo 'Set replay_role to a pre-created vow_restore_replay_* LOGIN role'
-  \\quit 2
-\\endif
+\set ON_ERROR_STOP on
+\if :{?replay_role}
+\else
+  \echo 'Set replay_role to a pre-created vow_restore_replay_* LOGIN role'
+  \quit 2
+\endif
 
 SELECT :'replay_role' ~ '^vow_restore_replay_[a-z0-9_]{1,48}$' AS replay_role_valid
-\\gset
-\\if :replay_role_valid
-\\else
-  \\echo 'Replay role must use the dedicated vow_restore_replay_ prefix'
-  \\quit 2
-\\endif
+\gset
+\if :replay_role_valid
+\else
+  \echo 'Replay role must use the dedicated vow_restore_replay_ prefix'
+  \quit 2
+\endif
 
 -- Run after restoring and migrating the disposable staging database, connected
 -- as its NOLOGIN owner role (SET ROLE vow_restore_owner_*). The replay login
@@ -102,6 +102,6 @@ SELECT format('GRANT USAGE ON SEQUENCE %s TO %I', sequence_name, :'replay_role')
       ) AS sequence_tables(table_name)
   ) AS sequences
  WHERE sequence_name IS NOT NULL
-\\gexec
+\gexec
 
-\\echo 'Granted allowlisted privacy-recovery replay privileges.'
+\echo 'Granted allowlisted privacy-recovery replay privileges.'
