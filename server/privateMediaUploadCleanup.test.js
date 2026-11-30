@@ -5,7 +5,7 @@ import { cleanupPrivateMediaUploadAfterFailure } from './privateMediaUploadClean
 test('published media is retained when COMMIT outcome is unknown', async () => {
   let unlinkCalls = 0;
   const result = await cleanupPrivateMediaUploadAfterFailure({
-    fileWriteAttempted: true,
+    fileWriteCompleted: true,
     commitAttempted: true,
     filePath: '/private/media/object.enc',
     unlinkFile: async () => { unlinkCalls += 1; }
@@ -17,7 +17,7 @@ test('published media is retained when COMMIT outcome is unknown', async () => {
 test('published media is removed when failure happens before COMMIT is attempted', async () => {
   const removed = [];
   const result = await cleanupPrivateMediaUploadAfterFailure({
-    fileWriteAttempted: true,
+    fileWriteCompleted: true,
     commitAttempted: false,
     filePath: '/private/media/object.enc',
     unlinkFile: async filePath => removed.push(filePath)
@@ -29,11 +29,11 @@ test('published media is removed when failure happens before COMMIT is attempted
 test('cleanup tolerates an already absent file and reports other unlink failures', async () => {
   const missing = Object.assign(new Error('missing'), { code: 'ENOENT' });
   assert.equal(await cleanupPrivateMediaUploadAfterFailure({
-    fileWriteAttempted: true, commitAttempted: false, filePath: '/private/media/missing',
+    fileWriteCompleted: true, commitAttempted: false, filePath: '/private/media/missing',
     unlinkFile: async () => { throw missing; }
   }), 'already_absent');
   assert.equal(await cleanupPrivateMediaUploadAfterFailure({
-    fileWriteAttempted: true, commitAttempted: false, filePath: '/private/media/blocked',
+    fileWriteCompleted: true, commitAttempted: false, filePath: '/private/media/blocked',
     unlinkFile: async () => { throw Object.assign(new Error('denied'), { code: 'EACCES' }); }
   }), 'cleanup_failed');
 });
@@ -41,7 +41,7 @@ test('cleanup tolerates an already absent file and reports other unlink failures
 test('cleanup does nothing when no file was published', async () => {
   let unlinkCalls = 0;
   assert.equal(await cleanupPrivateMediaUploadAfterFailure({
-    fileWriteAttempted: false,
+    fileWriteCompleted: false,
     commitAttempted: false,
     filePath: '/private/media/object.enc',
     unlinkFile: async () => { unlinkCalls += 1; }
