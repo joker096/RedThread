@@ -194,13 +194,9 @@ export async function verifyPhysicalPurgeAbsence({
     const root = roots[queueName];
     const liveLocators = liveObjectLocators[queueName] ?? [];
     const queuedLocators = queuedObjectLocators[queueName] ?? [];
-    // Live/queued references require a real root even when this event batch
-    // has no purge obligations, so restored objects cannot escape inventory.
-    if (expectedDigests.size === 0 && liveLocators.length === 0 &&
-        queuedLocators.length === 0 && (typeof root !== 'string' || !root.trim())) {
-      continue;
-    }
-
+    // Every private-media root is mandatory, even when this event batch has
+    // no obligations or DB references. Otherwise a missing mount could hide
+    // arbitrary orphaned files while the verifier incorrectly reports success.
     const storageScan = await readPrivateRoot(root, queueName);
     const entries = storageScan.entries;
     const fileStats = storageScan.fileStats;
