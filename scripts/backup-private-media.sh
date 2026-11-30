@@ -89,7 +89,7 @@ tar --create --file=- --directory="$MEDIA_ROOT" --one-file-system --numeric-owne
   | age --encrypt --recipient "$BACKUP_AGE_RECIPIENT" --output "$temporary_file"
 chmod 600 "$temporary_file"
 mv -- "$temporary_file" "$backup_file"
-sha256sum "$backup_file" > "$backup_file.sha256"
+(cd -- "$BACKUP_DIR" && sha256sum "$(basename "$backup_file")" > "$(basename "$backup_file").sha256")
 chmod 600 "$backup_file.sha256"
 find "$BACKUP_ROOT" -maxdepth 1 -type f -name 'vow-private-media-*.tar.age*' -mtime "+$RETENTION_DAYS" -delete
 
