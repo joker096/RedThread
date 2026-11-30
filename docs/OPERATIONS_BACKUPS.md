@@ -36,13 +36,11 @@ The npm entrypoint invokes `privacy-recovery-admission.sh writer`; the backup sc
 
 The script streams pg_dump directly into age, so plaintext database contents are not written to disk. It creates a custom-format encrypted backup, restricts local permissions, writes a SHA-256 checksum and removes encrypted local backups past the configured retention. It refuses to run without age and a recipient. A local backup is not a disaster-recovery plan: copy the encrypted artifact to off-site/object storage with restricted access and lifecycle policies.
 
-## Separate Compose media volumes — required coverage
+## Separate Compose media volumes — complete v4 bundle coverage
 
-The Compose stack stores private photos, voice introductions and encrypted Identity L3 documents in three separate named volumes: `private_photos`, `private_voice_intros` and `private_identity_l3`. The current `backup:private-media` and `backup:bundle` scripts accept one `PRIVATE_MEDIA_DIR`; they do **not** discover or combine those three Docker volumes automatically. A bundle created from only one mount is therefore not a complete Vow private-media backup.
+The Compose stack stores private photos, voice introductions and encrypted Identity L3 documents in three separate named volumes: `private_photos`, `private_voice_intros` and `private_identity_l3`. The v4 `backup:bundle` format captures all three separately under one exclusive writer-admission barrier. Supply their mounted paths as `PHOTO_STORAGE_DIR`, `VOICE_INTRO_STORAGE_DIR` and `IDENTITY_L3_STORAGE_DIR`; all three must be real, non-overlapping directories. The manifest authenticates the three independent encrypted archives together with PostgreSQL and the full encrypted Privacy Ledger export.
 
-Until a reviewed multi-volume bundle format is implemented, back up each volume separately by mounting it read-only on the trusted backup host and running `backup:private-media` once per root, with a distinct `BACKUP_DIR` for each root. Configure the corresponding photo, voice and L3 backup directories in `backup:verify` / `ops:health`; a missing directory must remain `not_configured` or critical when `OPS_REQUIRE_BACKUPS=true`, never be treated as covered. Preserve the same shared writer-admission lock for every capture. Do not infer that the database+single-media v2 bundle covers all three volumes.
-
-The three captures and the PostgreSQL dump are separate artifacts and are not an atomic cross-volume snapshot. Keep the restore isolated, replay the privacy Ledger and run the physical verifier against all three restored roots plus the separate empty L3 scratch root before any activation. This procedure does not prove erasure from historical backups, off-site replicas or storage-provider version history; backup retention and deletion obligations require a separately defined policy.
+A v4 restore creates one isolated staging root with `private-photo/`, `private-voice-intro/` and `identity-l3/` children. Each child and the root receive a `.vow-restore-pending` marker. Keep the whole root isolated, map each child to its corresponding staging volume, and run the privacy replay and physical verifier against all three roots plus a separate empty L3 scratch root before any activation. Standalone `backup:private-media` remains available for an individual volume, but it must not be represented as a complete Vow backup. This procedure does not prove erasure from historical backups, off-site replicas or storage-provider version history; backup retention and deletion obligations require a separately defined policy.
 
 ## Restore drill
 
@@ -302,13 +300,15 @@ Regression tests cover symlink and hardlink members, parent traversal, checksum 
 
 ## Coordinated PostgreSQL + private-media backup bundles
 
-Use the bundle wrapper when a database snapshot and its private-media archive must be retained and restored as one named recovery point. It must run with root privileges because it acquires the exclusive snapshot admission lock. It invokes the existing encrypted streaming backup scripts with one shared snapshot ID while cooperative writers are blocked, then writes a v3 manifest that binds both archive paths and SHA-256 digests and declares `snapshot_consistency=writer_quiesced`. Existing standalone backup commands remain supported and retain their shared-lock semantics.
+Use the bundle wrapper when a database snapshot and its private-media archive must be retained and restored as one named recovery point. It must run with root privileges because it acquires the exclusive snapshot admission lock. It invokes the existing encrypted streaming backup scripts with one shared snapshot ID while cooperative writers are blocked, then writes a v4 manifest that binds the PostgreSQL archive, all three private-media volume archives and the encrypted Privacy Ledger export to their SHA-256 digests and declares `snapshot_consistency=writer_quiesced`. Existing standalone backup commands remain supported and retain their shared-lock semantics.
 
 Create a bundle from a trusted root-capable backup runner (prefix with `sudo` when the operator is not already root):
 
 ```bash
 DATABASE_URL='postgresql://backup_role@db-host/vow_app' \
-PRIVATE_MEDIA_DIR=/srv/vow/private-media \
+PHOTO_STORAGE_DIR=/srv/vow/private-photos \
+VOICE_INTRO_STORAGE_DIR=/srv/vow/private-voice-intros \
+IDENTITY_L3_STORAGE_DIR=/srv/vow/private-identity-l3 \
 BACKUP_AGE_RECIPIENT='age1...' \
 BACKUP_MANIFEST_HMAC_SECRET='...' \
 PRIVACY_RECOVERY_LEDGER_URL='https://your-ledger.workers.dev' \
@@ -322,7 +322,7 @@ sudo npm run backup:bundle
 
 The wrapper creates a new private directory per snapshot and refuses to overwrite an existing ID. If any capture fails, it removes the incomplete bundle directory and leaves writer admission closed. The v3 manifest is HMAC-authenticated with `BACKUP_MANIFEST_HMAC_SECRET`; keep this secret separate from the Ledger request HMAC secret and supply the same secret from the trusted restore secret store. Restore verifies the HMAC before trusting any manifest field, then verifies the encrypted PostgreSQL, private-media and full Privacy Ledger exports, including the pinned Ledger watermark and event count. The wrapper publishes `manifest.txt`, `manifest.hmac` and their checksums before the snapshot admission marker can be removed. Keep the complete directory together in off-site storage. The manifest records cooperative writer quiescence, not a provider-level atomic snapshot; host-level writers that bypass admission remain outside the guarantee.
 
-Restore both artifacts into isolated targets:
+Restore PostgreSQL and all three media volumes into isolated staging targets:
 
 ```bash
 BACKUP_BUNDLE_DIR=/secure/backups/vow-bundles/<snapshot-id> \
@@ -335,7 +335,7 @@ RESTORE_DESTINATION=/srv/vow/restore-staging/private-media \
 npm run restore:bundle
 ```
 
-The restore wrapper verifies the authenticated v3 manifest and all three archive digests before invoking the existing PostgreSQL and media restore guards. Legacy v1/v2 bundles remain explicitly unauthenticated/less consistent and are never release-ready. If one restore succeeds and the other fails, keep the successful target isolated and reconcile it manually; the wrapper never drops a database or deletes a partially restored target. The media directory receives `.vow-restore-pending` and must not be activated until the privacy-ledger replay and verification gate is satisfied. The integration test uses disposable PostgreSQL databases, synthetic files, and a temporary age identity; it does not access live user data or activate a backup schedule.
+The restore wrapper verifies the authenticated v4 manifest and all five artifact digests (PostgreSQL, photo, voice, L3 and Ledger) before invoking the existing PostgreSQL and media restore guards. Legacy v1/v2 bundles remain explicitly unauthenticated/less consistent; v3 bundles contain one media archive only. None of these legacy formats proves coverage of all three Compose media volumes. If one restore succeeds and the other fails, keep the successful target isolated and reconcile it manually; the wrapper never drops a database or deletes a partially restored target. The media directory receives `.vow-restore-pending` and must not be activated until the privacy-ledger replay and verification gate is satisfied. The integration test uses disposable PostgreSQL databases, synthetic files, and a temporary age identity; it does not access live user data or activate a backup schedule.
 
 
 ## Transactional privacy recovery Ledger outbox
