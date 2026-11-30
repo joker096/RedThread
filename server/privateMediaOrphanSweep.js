@@ -77,7 +77,8 @@ async function sweepKind(pool, {
              EXISTS (SELECT 1 FROM private_voice_intro_purge_queue WHERE storage_path = $1) AS queued,
              EXISTS (
                SELECT 1 FROM voice_intro_migration_journal
-                WHERE source_path = $1 OR staged_path = $1
+                WHERE state NOT IN ('completed', 'rolled_back')
+                  AND (source_path = $1 OR staged_path = $1)
              ) AS migration`,
           [target]
         );
