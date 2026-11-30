@@ -25,6 +25,7 @@ import { resumePendingPrivacyRecoveryLedgerAcks } from './privacyRecoveryAckResu
 import { consumeIdentityL3UploadCapability, IDENTITY_L3_CONSENT_NOTICE, IDENTITY_L3_CONSENT_VERSION, IdentityL3UploadTokenError, issueIdentityL3UploadCapability } from './identityL3UploadTokens.js';
 import { assertIdentityL3StorageReady, assertIdentityL3TemporaryStorageReady, clearIdentityL3TemporaryFiles, deleteIdentityL3Object, IDENTITY_L3_MAX_MEDIA_BYTES, IdentityL3StorageError, openIdentityL3Stream, parseIdentityL3EncryptionKey, storeIdentityL3Stream } from './identityL3Storage.js';
 import { sanitizeProfileImage } from './photoSecurity.js';
+import { cleanupPrivateMediaUploadAfterFailure } from './privateMediaUploadCleanup.js';
 import { moderateProfilePhoto } from './photoModeration.js';
 import { createDiditSession, DiditSessionNotCreatedError, isDiditConfigured, isDiditStatus, projectDiditStatus, shouldApplyDiditStatusUpdate, verifyDiditWebhook, isDiditUuid } from './diditIdentity.js';
 import { canInteract as canIdentityInteract } from './identityAccessPolicy.js';
@@ -2776,7 +2777,7 @@ app.post('/api/photos', validateRequestOrigin, requireSession, profileActionLimi
     }
     return res.status(422).json({ error: 'photo_rejected_by_automated_review' });
   }
-  let client, fileWritten=false;
+  let client, fileWritten=false, commitAttempted=false;
   try {
     client=await pool.connect(); await client.query('BEGIN');
     // Serialize uploads with account deletion and reject requests authenticated
@@ -2796,11 +2797,19 @@ app.post('/api/photos', validateRequestOrigin, requireSession, profileActionLimi
     await client.query('INSERT INTO photo_assets (id,user_id,storage_path,mime_type,byte_size,width,height,review_status) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)',[id,req.authUser.id,filePath,clean.mimeType,clean.buffer.length,clean.width,clean.height,moderation.status]);
     if (moderation.status === 'approved') await client.query('INSERT INTO moderation_audit_log (action,target_type,target_id,reason,details) VALUES ($1,$2,$3,$4,$5::jsonb)', ['photo_ai_approved', 'photo', id, moderation.reason, JSON.stringify({ userId: req.authUser.id, engine: moderation.engine, confidence: moderation.confidence, flags: moderation.flags })]);
     await client.query("UPDATE profiles SET photo_urls=COALESCE(photo_urls,'{}') || ARRAY[$2]::text[],updated_at=statement_timestamp() WHERE user_id=$1",[req.authUser.id,photoUrl]);
+    commitAttempted = true;
     await client.query('COMMIT');
     return res.status(201).json({photoUrl,mimeType:clean.mimeType,width:clean.width,height:clean.height,reviewStatus:moderation.status,moderationEngine:moderation.engine});
   } catch(error) {
     if (client && !await rollbackPooledTransaction(client)) client = null;
-    if(fileWritten) await unlink(filePath).catch(()=>{});
+    const cleanup = await cleanupPrivateMediaUploadAfterFailure({
+      fileWritten, commitAttempted, filePath, unlinkFile: unlink
+    });
+    if (cleanup === 'retained_commit_outcome_unknown') {
+      console.warn('Photo upload file retained for delayed orphan reconciliation');
+    } else if (cleanup === 'cleanup_failed') {
+      console.error('Photo upload rollback cleanup failed');
+    }
     console.error('Photo upload failed:',error?.message||'unknown error');
     return res.status(500).json({error:'photo_upload_failed'});
   } finally { client?.release(); }
@@ -2829,6 +2838,7 @@ app.put('/api/profiles/me/voice-intro', validateRequestOrigin, requireSession, p
     const encrypted = encryptVoiceIntro(req.body, key);
     let client;
     let fileWritten = false;
+    let commitAttempted = false;
     try {
       client = await pool.connect();
       await client.query('BEGIN');
@@ -2881,11 +2891,19 @@ app.put('/api/profiles/me/voice-intro', validateRequestOrigin, requireSession, p
            created_at = statement_timestamp(), updated_at = statement_timestamp()`,
         [id, req.authUser.id, filePath, media.mimeType, media.byteSize, media.durationMs]
       );
+      commitAttempted = true;
       await client.query('COMMIT');
       return res.status(201).json({ voiceIntro: { id, status: 'pending', durationMs: media.durationMs } });
     } catch (error) {
       if (client && !await rollbackPooledTransaction(client)) client = null;
-      if (fileWritten) await unlink(filePath).catch(() => {});
+      const cleanup = await cleanupPrivateMediaUploadAfterFailure({
+        fileWritten, commitAttempted, filePath, unlinkFile: unlink
+      });
+      if (cleanup === 'retained_commit_outcome_unknown') {
+        console.warn('Voice intro upload file retained for delayed orphan reconciliation');
+      } else if (cleanup === 'cleanup_failed') {
+        console.error('Voice intro upload rollback cleanup failed');
+      }
       console.error('Voice intro upload failed:', error?.message || 'unknown error');
       return res.status(500).json({ error: 'voice_intro_upload_failed' });
     } finally {
