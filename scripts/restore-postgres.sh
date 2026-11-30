@@ -50,7 +50,27 @@ WITH target AS (
          + (SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = 'public')
          + (SELECT count(*) FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace WHERE n.nspname = 'public')
          + (SELECT count(*) FROM pg_type t JOIN pg_namespace n ON n.oid = t.typnamespace
-              WHERE n.nspname = 'public' AND t.typtype <> 'p' AND t.typcategory <> 'A') AS object_count
+              WHERE n.nspname = 'public' AND t.typtype <> 'p' AND t.typcategory <> 'A')
+         + (SELECT count(*) FROM pg_operator o JOIN pg_namespace n ON n.oid = o.oprnamespace WHERE n.nspname = 'public')
+         + (SELECT count(*) FROM pg_collation c JOIN pg_namespace n ON n.oid = c.collnamespace WHERE n.nspname = 'public')
+         + (SELECT count(*) FROM pg_conversion c JOIN pg_namespace n ON n.oid = c.connamespace WHERE n.nspname = 'public')
+         + (SELECT count(*) FROM pg_opclass c JOIN pg_namespace n ON n.oid = c.opcnamespace WHERE n.nspname = 'public')
+         + (SELECT count(*) FROM pg_opfamily f JOIN pg_namespace n ON n.oid = f.opfnamespace WHERE n.nspname = 'public')
+         + (SELECT count(*) FROM pg_ts_config c JOIN pg_namespace n ON n.oid = c.cfgnamespace WHERE n.nspname = 'public')
+         + (SELECT count(*) FROM pg_ts_dict d JOIN pg_namespace n ON n.oid = d.dictnamespace WHERE n.nspname = 'public')
+         + (SELECT count(*) FROM pg_ts_parser p JOIN pg_namespace n ON n.oid = p.prsnamespace WHERE n.nspname = 'public')
+         + (SELECT count(*) FROM pg_ts_template t JOIN pg_namespace n ON n.oid = t.tmplnamespace WHERE n.nspname = 'public')
+         + (SELECT count(*) FROM pg_statistic_ext s JOIN pg_namespace n ON n.oid = s.stxnamespace WHERE n.nspname = 'public')
+         + (SELECT count(*) FROM pg_extension WHERE extname <> 'plpgsql')
+         + (SELECT count(*) FROM pg_largeobject_metadata)
+         + (SELECT count(*) FROM pg_publication)
+         + (SELECT count(*) FROM pg_foreign_data_wrapper)
+         + (SELECT count(*) FROM pg_foreign_server)
+         + (SELECT count(*) FROM pg_default_acl)
+         + (SELECT count(*) FROM pg_db_role_setting
+              WHERE setdatabase = (SELECT oid FROM pg_database WHERE datname = current_database()))
+         + (SELECT count(*) FROM pg_language
+              WHERE lanname NOT IN ('internal', 'c', 'sql', 'plpgsql')) AS object_count
 ), owner_role AS (
   SELECT r.*, d.datdba = r.oid AS owns_database,
          has_database_privilege(r.oid, d.oid, 'CREATE') AS can_create_database,
