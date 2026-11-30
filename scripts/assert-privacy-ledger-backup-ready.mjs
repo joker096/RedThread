@@ -11,19 +11,21 @@ export async function assertPrivacyLedgerBackupReady(pool) {
     `SELECT
        (SELECT COUNT(*) FROM privacy_recovery_ledger_intents)::bigint AS pending_intents,
        (SELECT COUNT(*) FROM privacy_recovery_ledger_outbox WHERE status <> 'acknowledged')::bigint AS undelivered_outbox,
-       (SELECT COUNT(*) FROM privacy_recovery_operations WHERE status <> 'applied')::bigint AS unapplied_operations`
+       (SELECT COUNT(*) FROM privacy_recovery_operations WHERE status <> 'applied')::bigint AS unapplied_operations,
+       (SELECT COUNT(*) FROM gift_address_drafts WHERE expires_at <= statement_timestamp())::bigint AS expired_gift_drafts`
   );
   const row = result.rows?.[0];
   if (!row) throw new Error('privacy_ledger_backup_preflight_result_missing');
   const counts = {
     pendingIntents: Number(row.pending_intents),
     undeliveredOutbox: Number(row.undelivered_outbox),
-    unappliedOperations: Number(row.unapplied_operations)
+    unappliedOperations: Number(row.unapplied_operations),
+    expiredGiftDrafts: Number(row.expired_gift_drafts)
   };
   if (Object.values(counts).some(value => !Number.isSafeInteger(value) || value < 0)) {
     throw new Error('privacy_ledger_backup_preflight_count_invalid');
   }
-  if (counts.pendingIntents || counts.undeliveredOutbox || counts.unappliedOperations) {
+  if (counts.pendingIntents || counts.undeliveredOutbox || counts.unappliedOperations || counts.expiredGiftDrafts) {
     const error = new Error('privacy_ledger_backup_boundary_not_drained');
     error.counts = counts;
     throw error;
