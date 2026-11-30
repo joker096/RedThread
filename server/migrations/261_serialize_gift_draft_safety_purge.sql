@@ -10,57 +10,32 @@ CREATE OR REPLACE FUNCTION purge_gift_address_drafts_for_safety_scope(
 )
 RETURNS void LANGUAGE plpgsql AS $draft_safety_scope$
 BEGIN
-  -- Use the same row lock that enforce_gift_address_draft_scope() takes.
-  -- Stable ordering prevents two overlapping account/pair safety transitions
-  -- from deadlocking while they purge several orders.
-  PERFORM o.id
-    FROM gift_delivery_orders o
-   WHERE
-     (
-       p_other_user_id IS NULL
-       AND (o.sender_id = p_user_id OR o.recipient_id = p_user_id)
-     )
-     OR
-     (
-       p_other_user_id IS NOT NULL
-       AND (
-         (o.sender_id = p_user_id AND o.recipient_id = p_other_user_id)
-         OR (o.sender_id = p_other_user_id AND o.recipient_id = p_user_id)
+  DECLARE
+    affected_order_ids UUID[];
+  BEGIN
+    SELECT COALESCE(array_agg(o.id ORDER BY o.id), ARRAY[]::UUID[])
+      INTO affected_order_ids
+      FROM gift_delivery_orders o
+     WHERE
+       (
+         p_other_user_id IS NULL
+         AND (o.sender_id = p_user_id OR o.recipient_id = p_user_id)
        )
-     )
-   ORDER BY o.id
-   FOR UPDATE OF o;
-
-  WITH removed AS (
-    DELETE FROM gift_address_drafts d
-     USING gift_delivery_orders o
-     WHERE d.order_id = o.id
-       AND (
-         (p_other_user_id IS NULL AND (o.sender_id = p_user_id OR o.recipient_id = p_user_id))
-         OR
-         (p_other_user_id IS NOT NULL AND (
+       OR
+       (
+         p_other_user_id IS NOT NULL
+         AND (
            (o.sender_id = p_user_id AND o.recipient_id = p_other_user_id)
            OR (o.sender_id = p_other_user_id AND o.recipient_id = p_user_id)
-         ))
-       )
-     RETURNING d.order_id, d.recipient_user_id
-  ), revoked AS (
-    SELECT r.order_id, r.recipient_user_id, latest.consent_version
-      FROM removed r
-      JOIN LATERAL (
-        SELECT action, consent_version
-          FROM gift_address_draft_consent_events
-         WHERE order_id = r.order_id
-           AND recipient_user_id = r.recipient_user_id
-         ORDER BY id DESC LIMIT 1
-      ) latest ON latest.action = 'granted'
-  )
-  INSERT INTO gift_address_draft_consent_events
-    (order_id, recipient_user_id, consent_version, action, actor_user_id)
-  SELECT order_id, recipient_user_id, consent_version, 'withdrawn', NULL
-    FROM revoked;
+         )
+       );
+
+    -- The shared helper takes stable order-row locks before deleting payloads
+    -- and revoking active consent, including orders with no current draft row.
+    PERFORM revoke_gift_address_draft_consents_for_orders(affected_order_ids);
+  END;
 END;
 $draft_safety_scope$;
 
 COMMENT ON FUNCTION purge_gift_address_drafts_for_safety_scope(UUID, UUID) IS
-  'Locks all affected gift orders in stable UUID order before deleting temporary ciphertext and appending withdrawal events. Serializes account/match/block/report/screening safety transitions with the draft INSERT scope guard.';
+  'Locks all affected gift orders in stable UUID order before deleting temporary ciphertext and appending withdrawal events. Uses the shared no-payload-safe consent revocation helper so block/report/high-risk transitions cannot leave a stale grant.';
