@@ -84,6 +84,11 @@ for source, destination, max_size in pairs:
             os.close(destination_fd)
 PY
 
+# Keep the key pinned by an inherited descriptor, then unlink its temporary
+# directory entry before invoking age. A SIGKILL cannot leave a copied key on disk.
+exec 7< "$identity_snapshot"
+rm -- "$identity_snapshot"
+
 expected_checksum="$(awk 'NR == 1 { print $1 }' "$checksum_snapshot")"
 if ! [[ "$expected_checksum" =~ ^[[:xdigit:]]{64}$ ]]; then
   echo "backup checksum file is malformed" >&2
@@ -224,8 +229,10 @@ fi
 
 # Decrypted bytes stay in the pipe. pg_restore explicitly SET ROLEs to the
 # dedicated NOLOGIN owner; the restore login never owns restored objects.
-age --decrypt --identity "$identity_snapshot" "$archive_snapshot" \
+age --decrypt --identity /proc/self/fd/7 "$archive_snapshot" \
   | pg_restore --dbname="$RESTORE_DATABASE_URL" --role="$RESTORE_OWNER_ROLE" --exit-on-error --single-transaction --no-owner --no-acl --no-tablespaces
+
+exec 7<&-
 
 printf 'Restored encrypted PostgreSQL backup into the verified empty staging database under NOLOGIN owner role %s.\n' "$RESTORE_OWNER_ROLE"
 printf 'Run application integrity checks and reconcile deletion/consent state before exposing the environment.\n'
