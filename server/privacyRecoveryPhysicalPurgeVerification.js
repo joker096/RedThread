@@ -221,6 +221,7 @@ export async function verifyPhysicalPurgeAbsence({
       const objectPath = path.join(path.resolve(root), entry.name);
       const locator = queueName === 'identity_l3_media' ? entry.name : objectPath;
       const objectDigest = digest(locator);
+      presentDigests.add(objectDigest);
       if (expectedDigests.has(objectDigest)) {
         throw new Error('privacy_recovery_physical_object_still_exists:' + queueName);
       }
