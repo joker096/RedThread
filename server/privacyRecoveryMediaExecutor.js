@@ -391,9 +391,9 @@ export async function applyPrivateMediaPrivacyRecoveryEvent({
       );
       await client.query(
         `INSERT INTO ad_consent_history
-           (user_id, consent_version, preferences, recorded_at)
-         VALUES ($1, $2, $3::jsonb, $4)`,
-        [mapping.subjectUserId, AD_CONSENT_VERSION, JSON.stringify(allOff), staged.occurred_at]
+           (user_id, consent_version, preferences)
+         VALUES ($1, $2, $3::jsonb)`,
+        [mapping.subjectUserId, AD_CONSENT_VERSION, JSON.stringify(allOff)]
       );
     } else if (kind === 'gift_order_consent') {
       const selected = await client.query(
