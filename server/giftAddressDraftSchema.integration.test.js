@@ -952,6 +952,9 @@ test('safety cleanup locks an order before a concurrent draft insert can commit'
          (order_id, recipient_user_id, key_version, nonce, auth_tag, ciphertext, expires_at)
        VALUES ($1, $2, 'draft-v1', $3, $4, $5, NOW() + INTERVAL '1 hour')`,
       [orderId, recipientId, Buffer.alloc(12, 41), Buffer.alloc(16, 42), Buffer.from('encrypted-draft')]
+    ).then(
+      () => ({ error: null }),
+      error => ({ error })
     ).finally(() => { insertSettled = true; });
 
     let blockedByOrderLock = false;
@@ -970,9 +973,9 @@ test('safety cleanup locks an order before a concurrent draft insert can commit'
     assert.equal(insertSettled, false, 'draft insert must not commit while cleanup holds the order lock');
 
     await cleanupClient.query('COMMIT');
-    await assert.rejects(insertPromise, error =>
-      error.code === '23514' && /gift address draft is not authorized/.test(error.message)
-    );
+    const insertResult = await insertPromise;
+    assert.equal(insertResult.error?.code, '23514');
+    assert.match(insertResult.error?.message || '', /gift address draft is not authorized/);
     await insertClient.query('ROLLBACK');
     const draft = await cleanupClient.query(
       'SELECT order_id FROM gift_address_drafts WHERE order_id = $1',
