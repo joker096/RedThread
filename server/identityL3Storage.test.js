@@ -339,16 +339,26 @@ test('L3 orphan sweep preserves referenced objects and removes only aged unrefer
     const referencedKey = '123e4567-e89b-42d3-a456-426614174001';
     const orphanKey = '123e4567-e89b-42d3-a456-426614174002';
     const temporaryKey = '.tmp-123e4567-e89b-42d3-a456-426614174003';
+    const recentlyPublishedKey = '123e4567-e89b-42d3-a456-426614174004';
     const referencedPath = path.join(root, referencedKey);
     const orphanPath = path.join(root, orphanKey);
     const temporaryPath = path.join(root, temporaryKey);
+    const recentlyPublishedTempPath = path.join(root, '.tmp-' + recentlyPublishedKey);
+    const recentlyPublishedPath = path.join(root, recentlyPublishedKey);
     await Promise.all([
       writeFile(referencedPath, 'referenced encrypted object', { mode: 0o600 }),
       writeFile(orphanPath, 'orphan encrypted object', { mode: 0o600 }),
-      writeFile(temporaryPath, 'abandoned encrypted upload', { mode: 0o600 })
+      writeFile(temporaryPath, 'abandoned encrypted upload', { mode: 0o600 }),
+      writeFile(recentlyPublishedTempPath, 'slow upload published after long transfer', { mode: 0o600 })
     ]);
     const old = new Date(Date.now() - 2 * 60 * 60 * 1000);
-    await Promise.all([utimes(referencedPath, old, old), utimes(orphanPath, old, old), utimes(temporaryPath, old, old)]);
+    await Promise.all([
+      utimes(referencedPath, old, old), utimes(orphanPath, old, old),
+      utimes(temporaryPath, old, old), utimes(recentlyPublishedTempPath, old, old)
+    ]);
+    // Atomic publication renames the old-mtime temp file into its UUID key.
+    // The rename refreshes ctime and must restart the orphan grace period.
+    await rename(recentlyPublishedTempPath, recentlyPublishedPath);
 
     const result = await sweepIdentityL3OrphanObjects({
       root,
@@ -357,7 +367,7 @@ test('L3 orphan sweep preserves referenced objects and removes only aged unrefer
       now: Date.now() + 2 * 60 * 60 * 1000
     });
     assert.equal(result.deletedCount, 2);
-    assert.deepEqual(await readdir(root), [referencedKey]);
+    assert.deepEqual((await readdir(root)).sort(), [recentlyPublishedKey, referencedKey].sort());
   });
 });
 
