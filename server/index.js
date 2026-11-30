@@ -7319,21 +7319,12 @@ app.post('/api/identity/l3/upload', validateRequestOrigin, requireSession, ident
       uploadedAt: uploaded.uploaded_at
     });
   } catch (error) {
-    // The transaction helper rolls back token consumption and submission metadata.
-    // Delete any atomically published encrypted object unless the database actually
-    // committed its reference (the commit result can be ambiguous after a connection loss).
+    // A failed COMMIT has an ambiguous outcome: a separate pooled SELECT can
+    // race the original transaction and report no reference before it commits.
+    // Never unlink here. The hourly orphan sweeper waits its age grace period and
+    // removes this encrypted object only after confirming no submission references it.
     if (storedObject && !committed) {
-      try {
-        const reference = await pool.query(
-          'SELECT 1 FROM identity_l3_submissions WHERE user_id = $1 AND storage_object_key = $2 LIMIT 1',
-          [req.authUser.id, storedObject.objectKey]
-        );
-        if (!reference.rowCount) {
-          await deleteIdentityL3Object({ objectKey: storedObject.objectKey, root: storageRoot });
-        }
-      } catch (cleanupError) {
-        console.error('L3 upload orphan cleanup deferred:', cleanupError?.code || 'storage_cleanup_failed');
-      }
+      console.warn('L3 upload object retained for delayed orphan verification');
     }
     if (error instanceof IdentityL3UploadTokenError) {
       return res.status(error.code === 'l3_consent_required' ? 403
