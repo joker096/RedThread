@@ -104,7 +104,7 @@ BACKUP_MANIFEST_HMAC_SECRET='...' \
 npm run ops:health
 ```
 
-The report covers the private-photo, private-voice-introduction, identity-L3, gift-address TTL and Privacy Ledger outbox queues. It returns pending/due/retrying/failed counts, oldest outstanding work and maximum attempts without exposing user IDs or storage paths. It also requires the v4 bundle root, authenticates the latest manifest with `BACKUP_MANIFEST_HMAC_SECRET`, verifies checksums for PostgreSQL, photo, voice, L3 and Ledger archives, and measures the completed snapshot age. Legacy per-volume backup directories remain optional supplemental checks.
+The report covers private-photo and voice purge queues, identity-L3 purge jobs, automatic gift-address Ledger intents, Ledger outbox delivery, ACK-gated privacy operations and gift-address TTL. It returns pending/due/retrying/failed counts, oldest outstanding work and maximum attempts without exposing user IDs or storage paths. It also requires the v4 bundle root, authenticates the latest manifest with `BACKUP_MANIFEST_HMAC_SECRET`, verifies checksums for PostgreSQL, photo, voice, L3 and Ledger archives, and measures the completed snapshot age. Legacy per-volume backup directories remain optional supplemental checks.
 
 Exit codes are suitable for cron/monitoring integration: `0` healthy, `1` warning, `2` critical or report failure. Defaults warn when a queue has more than 100 pending jobs or its oldest job is at least 60 minutes old; failed L3 purge jobs and work older than 24 hours are critical. Backup age warns at 26 hours and becomes critical at 48 hours. Thresholds are configurable in `scripts/ops-health-report.js`.
 
