@@ -19,6 +19,24 @@ SELECT :'replay_role' ~ '^vow_restore_replay_[a-z0-9_]{1,48}$' AS replay_role_va
 -- and have no privileges other than these grants and ordinary SELECT access.
 GRANT USAGE ON SCHEMA public TO :"replay_role";
 
+-- PostgreSQL grants EXECUTE on new functions to PUBLIC by default. Remove
+-- that inherited capability from every SECURITY DEFINER function in the
+-- disposable staging database; otherwise the replay target guard must reject
+-- the role even when no explicit grant was made to it.
+SELECT format(
+  'REVOKE EXECUTE ON FUNCTION %s FROM PUBLIC, %I',
+  p.oid::regprocedure,
+  :'replay_role'
+)
+  FROM pg_proc p
+  JOIN pg_namespace n ON n.oid = p.pronamespace
+ WHERE n.nspname <> 'information_schema'
+   AND n.nspname NOT LIKE 'pg_%'
+   AND p.prosecdef
+   AND p.prokind IN ('f', 'p')
+   AND p.prorettype NOT IN ('trigger'::regtype, 'event_trigger'::regtype)
+\gexec
+
 GRANT SELECT ON TABLE
   public.privacy_recovery_events,
   public.privacy_recovery_ledger_intents,
