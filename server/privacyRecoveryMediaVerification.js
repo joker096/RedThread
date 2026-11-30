@@ -284,6 +284,29 @@ export async function verifyPrivateMediaPrivacyRecovery({
       throw new Error('privacy_recovery_verification_purge_queue_not_empty');
     }
 
+    // The restored DB may contain transactional Ledger work captured before
+    // the external export watermark. Do not declare recovery complete until
+    // automatic intents are staged, every outbox event is acknowledged, and
+    // every ACK-gated domain operation has reached its applied state.
+    const pendingIntents = await client.query(
+      'SELECT event_id FROM privacy_recovery_ledger_intents LIMIT 1'
+    );
+    if ((pendingIntents.rows || []).length) {
+      throw new Error('privacy_recovery_verification_ledger_intents_pending');
+    }
+    const undeliveredOutbox = await client.query(
+      "SELECT event_id FROM privacy_recovery_ledger_outbox WHERE status <> 'acknowledged' LIMIT 1"
+    );
+    if ((undeliveredOutbox.rows || []).length) {
+      throw new Error('privacy_recovery_verification_ledger_outbox_pending');
+    }
+    const unappliedOperations = await client.query(
+      "SELECT operation_id FROM privacy_recovery_operations WHERE status <> 'applied' LIMIT 1"
+    );
+    if ((unappliedOperations.rows || []).length) {
+      throw new Error('privacy_recovery_verification_ack_gated_operations_pending');
+    }
+
     await client.query('COMMIT');
     open = false;
     return {
@@ -295,6 +318,9 @@ export async function verifyPrivateMediaPrivacyRecovery({
       verifiedGiftAddressDraftWithdrawalCount: giftDraftEffects.length,
       verifiedPurgeObligationCount: obligationRows.length,
       verifiedPurgeCompletionCount: completionRows.length,
+      verifiedPendingLedgerIntentCount: 0,
+      verifiedUndeliveredOutboxCount: 0,
+      verifiedUnappliedOperationCount: 0,
       throughSequence
     };
   } catch (error) {
