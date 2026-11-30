@@ -331,24 +331,35 @@ export async function applyPrivateMediaPrivacyRecoveryEvent({
           ORDER BY id DESC LIMIT 1`,
         [mapping.resourceId, mapping.subjectUserId]
       );
-      if (current.rowCount !== 1 || current.rows[0].action !== 'granted' ||
-          Number(current.rows[0].consent_version) !== GIFT_ADDRESS_DRAFT_CONSENT_VERSION) {
+      if (current.rowCount !== 1 ||
+          Number(current.rows[0].consent_version) !== GIFT_ADDRESS_DRAFT_CONSENT_VERSION ||
+          !['granted', 'withdrawn'].includes(current.rows[0].action)) {
         throw new Error('privacy_recovery_gift_address_draft_consent_state_conflict');
       }
-      await client.query(
-        `SELECT
-           set_config('app.privacy_recovery_replay_event_id', $1, true),
-           set_config('app.privacy_recovery_replay_subject_user_id', $2, true),
-           set_config('app.privacy_recovery_replay_resource_id', $3, true)`,
-        [mapping.eventId, mapping.subjectUserId, mapping.resourceId]
-      );
-      const withdrawn = await withdrawGiftAddressDraft(client, {
-        orderId: mapping.resourceId,
-        recipientUserId: mapping.subjectUserId,
-        actorUserId: null,
-        consentVersion: GIFT_ADDRESS_DRAFT_CONSENT_VERSION
-      });
-      if (!withdrawn.withdrawn) throw new Error('privacy_recovery_gift_address_draft_withdrawal_conflict');
+      if (current.rows[0].action === 'granted') {
+        await client.query(
+          `SELECT
+             set_config('app.privacy_recovery_replay_event_id', $1, true),
+             set_config('app.privacy_recovery_replay_subject_user_id', $2, true),
+             set_config('app.privacy_recovery_replay_resource_id', $3, true)`,
+          [mapping.eventId, mapping.subjectUserId, mapping.resourceId]
+        );
+        const withdrawn = await withdrawGiftAddressDraft(client, {
+          orderId: mapping.resourceId,
+          recipientUserId: mapping.subjectUserId,
+          actorUserId: null,
+          consentVersion: GIFT_ADDRESS_DRAFT_CONSENT_VERSION
+        });
+        if (!withdrawn.withdrawn) throw new Error('privacy_recovery_gift_address_draft_withdrawal_conflict');
+      } else {
+        const remainingDraft = await client.query(
+          'SELECT order_id FROM gift_address_drafts WHERE order_id = $1 AND recipient_user_id = $2',
+          [mapping.resourceId, mapping.subjectUserId]
+        );
+        if (remainingDraft.rowCount !== 0) {
+          throw new Error('privacy_recovery_gift_address_draft_withdrawal_conflict');
+        }
+      }
       replayEffectResourceId = mapping.resourceId;
     } else if (kind === 'gift_order_consent') {
       const selected = await client.query(
@@ -367,6 +378,16 @@ export async function applyPrivateMediaPrivacyRecoveryEvent({
           !['not_started', 'failed', 'voided'].includes(order.payment_status)) {
         throw new Error('privacy_recovery_gift_order_consent_state_conflict');
       }
+      // The order withdrawal can cascade to temporary address-draft consent.
+      // Bind that trigger-generated event to this already imported Ledger event
+      // so replay does not enqueue a duplicate outbound event.
+      await client.query(
+        `SELECT
+           set_config('app.privacy_recovery_replay_event_id', $1, true),
+           set_config('app.privacy_recovery_replay_subject_user_id', $2, true),
+           set_config('app.privacy_recovery_replay_resource_id', $3, true)`,
+        [mapping.eventId, mapping.subjectUserId, mapping.resourceId]
+      );
       const updated = await client.query(
         `UPDATE gift_delivery_orders
             SET status = 'cancelled',
