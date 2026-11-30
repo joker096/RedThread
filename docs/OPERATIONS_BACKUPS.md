@@ -305,19 +305,21 @@ Use the bundle wrapper when a database snapshot and its private-media archive mu
 Create a bundle from a trusted root-capable backup runner (prefix with `sudo` when the operator is not already root):
 
 ```bash
-DATABASE_URL='postgresql://backup_role@db-host/vow_app' \
-PHOTO_STORAGE_DIR=/srv/vow/private-photos \
-VOICE_INTRO_STORAGE_DIR=/srv/vow/private-voice-intros \
-IDENTITY_L3_STORAGE_DIR=/srv/vow/private-identity-l3 \
-BACKUP_AGE_RECIPIENT='age1...' \
-BACKUP_MANIFEST_HMAC_SECRET='...' \
-PRIVACY_RECOVERY_LEDGER_URL='https://your-ledger.workers.dev' \
-PRIVACY_RECOVERY_LEDGER_HMAC_SECRET='...' \
-PRIVACY_LEDGER_AGE_RECIPIENT='age1...' \
-BACKUP_DIR=/secure/backups/vow-bundles \
-PRIVACY_RECOVERY_DRAIN_EXECUTABLE=/usr/local/sbin/vow-drain-writers \
-PRIVACY_RECOVERY_RESUME_EXECUTABLE=/usr/local/sbin/vow-resume-writers \
-sudo npm run backup:bundle
+export DATABASE_URL='postgresql://backup_role@db-host/vow_app'
+export PHOTO_STORAGE_DIR=/srv/vow/private-photos
+export VOICE_INTRO_STORAGE_DIR=/srv/vow/private-voice-intros
+export IDENTITY_L3_STORAGE_DIR=/srv/vow/private-identity-l3
+export BACKUP_AGE_RECIPIENT='age1...'
+export BACKUP_MANIFEST_HMAC_SECRET='...'
+export PRIVACY_RECOVERY_LEDGER_URL='https://your-ledger.workers.dev'
+export PRIVACY_RECOVERY_LEDGER_HMAC_SECRET='...'
+export PRIVACY_LEDGER_AGE_RECIPIENT='age1...'
+export BACKUP_DIR=/secure/backups/vow-bundles
+export PRIVACY_RECOVERY_WRITER_LOCK_FILE=/run/vow-privacy/writers.lock
+export PRIVACY_RECOVERY_WRITER_GID=1234
+export PRIVACY_RECOVERY_DRAIN_EXECUTABLE=/usr/local/sbin/vow-drain-writers
+export PRIVACY_RECOVERY_RESUME_EXECUTABLE=/usr/local/sbin/vow-resume-writers
+sudo --preserve-env=DATABASE_URL,PHOTO_STORAGE_DIR,VOICE_INTRO_STORAGE_DIR,IDENTITY_L3_STORAGE_DIR,BACKUP_AGE_RECIPIENT,BACKUP_MANIFEST_HMAC_SECRET,PRIVACY_RECOVERY_LEDGER_URL,PRIVACY_RECOVERY_LEDGER_HMAC_SECRET,PRIVACY_LEDGER_AGE_RECIPIENT,BACKUP_DIR,PRIVACY_RECOVERY_WRITER_LOCK_FILE,PRIVACY_RECOVERY_WRITER_GID,PRIVACY_RECOVERY_DRAIN_EXECUTABLE,PRIVACY_RECOVERY_RESUME_EXECUTABLE npm run backup:bundle
 ```
 
 The wrapper creates a new private directory per snapshot and refuses to overwrite an existing ID. If any capture fails, it removes the incomplete bundle directory and leaves writer admission closed. The v4 manifest is HMAC-authenticated with `BACKUP_MANIFEST_HMAC_SECRET`; keep this secret separate from the Ledger request HMAC secret and supply the same secret from the trusted restore secret store. Restore verifies the HMAC before trusting any manifest field, then verifies the encrypted PostgreSQL, photo, voice, L3 and full Privacy Ledger exports, including the pinned Ledger watermark and event count. The wrapper publishes `manifest.txt`, `manifest.hmac` and their checksums before the snapshot admission marker can be removed. Keep the complete directory together in off-site storage. The manifest records cooperative writer quiescence, not a provider-level atomic snapshot; host-level writers that bypass admission remain outside the guarantee.
