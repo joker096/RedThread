@@ -72,14 +72,19 @@ GRANT SELECT ON TABLE
   public.profile_voice_intro_consents,
   public.identity_l3_consents,
   public.identity_l3_submissions,
-  public.identity_l3_upload_tokens,
   public.identity_l3_media_purge_jobs,
   public.gift_delivery_orders,
   public.gift_address_draft_consent_events,
   public.gift_address_drafts,
-  public.gift_address_vault_entries,
   public.ad_consent_preferences
 TO :"replay_role";
+
+-- Do not expose verification token hashes or encrypted gift-address payloads.
+-- The replay executor needs only predicate/returning columns to revoke them.
+GRANT SELECT (user_id, consumed_at, revoked_at)
+  ON TABLE public.identity_l3_upload_tokens TO :"replay_role";
+GRANT SELECT (order_id, recipient_user_id, vault_ref)
+  ON TABLE public.gift_address_vault_entries TO :"replay_role";
 
 GRANT INSERT ON TABLE
   public.privacy_recovery_replay_receipts,
