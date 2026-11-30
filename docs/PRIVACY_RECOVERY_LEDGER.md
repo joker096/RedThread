@@ -110,6 +110,25 @@ The function is read-only and accepts candidate rows supplied by a caller; it pe
 This mapping function remains read-only: it does not modify restored records or invoke purge workers. The separate replay coordinator/executor supports exactly the seven implemented event types and validates the entire ordered range before its first write. If any event is unsupported or unresolved, the range is blocked and no supported prefix is partially applied. L3 media cleanup remains a subject-level workflow: the executor locates every retained L3 submission for the mapped user and enqueues its purge jobs rather than assuming the event identifies one submission.
 
 
+## Separate read-only inventory and replay database roles
+
+The inventory and domain executor must not share a PostgreSQL role. The inventory uses a dedicated read-only login and `assertPrivacyRecoveryRestoreTarget`. The replay coordinator/executor uses a separate `vow_restore_replay_*` login and `assertPrivacyRecoveryReplayTarget`; the earlier read-only guard must never be used for a mutating replay transaction.
+
+Provision the replay login through the database administrator on the disposable staging cluster. It must be a direct login role with no memberships, no superuser/CREATEDB/CREATEROLE/REPLICATION/BYPASSRLS attributes, no database TEMP or CREATE privileges, and no ownership of restored objects. Grant it CONNECT to the staging database only. Do not grant the replay role to any other role.
+
+After migrations have completed, connect to the staging database through the dedicated restore login, switch to the NOLOGIN database owner, and grant the reviewed table/sequence scope:
+
+```sh
+psql "$RESTORE_DATABASE_URL" -X -v ON_ERROR_STOP=1 \
+  -c 'SET ROLE "vow_restore_owner_<suffix>"' \
+  -v replay_role="vow_restore_replay_<suffix>" \
+  -f scripts/grant-privacy-recovery-replay-role.sql
+```
+
+The SQL file grants SELECT only on the rows/tables needed for mapping and trigger validation, and INSERT/UPDATE/DELETE only on the replay executor's explicit allowlist. It grants USAGE (not UPDATE/setval) on the corresponding audit/purge sequences. It grants no TRUNCATE, REFERENCES, TRIGGER, DDL, database creation, TEMP or SECURITY DEFINER execution privileges. The runtime replay guard checks the effective grants, rejects writes outside the public-schema allowlist, rejects relation ownership and fails closed if any forbidden privilege is present.
+
+For the replay command, `DATABASE_URL` must authenticate as that dedicated replay login and `PRIVACY_RECOVERY_RESTORE_DATABASE_ROLE` must name the same `vow_restore_replay_*` role. For inventory, use a separate read-only login and set the same variable to that read-only role in the inventory process environment. Never point either role at Production. A role name or environment flag alone is not isolation: verify the actual database/user identity and the independent host-level isolation prerequisites before replay.
+
 ## Isolated read-only recovery inventory
 
 The command `npm run privacy-recovery:inventory` produces a mapping-readiness report from an already restored, isolated PostgreSQL staging database. It requires all of the following: `PRIVACY_RECOVERY_RESTORE_ISOLATED=true`, a non-production `NODE_ENV`, `DATABASE_URL`, and the original `PRIVACY_RECOVERY_LEDGER_PSEUDONYM_KEY`. It opens a repeatable-read, read-only transaction and reads only IDs from users, voice intros, photos and gift orders plus staged privacy events.
