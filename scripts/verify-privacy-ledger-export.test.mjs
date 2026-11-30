@@ -140,6 +140,44 @@ test('rejects a tampered ciphertext before invoking age', async () => {
   }
 });
 
+test('rejects oversized or permissively accessible Ledger restore inputs before invoking age', async () => {
+  const directory = await mkdtemp(path.join(os.tmpdir(), 'vow-ledger-input-limits-'));
+  const archivePath = path.join(directory, 'ledger.ndjson.age');
+  const identityFile = path.join(directory, 'identity.txt');
+  const checksumPath = archivePath + '.sha256';
+  const digest = createHash('sha256').update('ciphertext').digest('hex');
+  let invoked = false;
+  const spawnImpl = () => { invoked = true; throw new Error('age must not run for unsafe inputs'); };
+  try {
+    await writeFile(archivePath, 'ciphertext', { mode: 0o600 });
+    await writeFile(identityFile, 'AGE-SECRET-KEY-1TEST', { mode: 0o600 });
+    await writeFile(checksumPath, digest + '  ledger.ndjson.age\\n', { mode: 0o600 });
+
+    await writeFile(identityFile, Buffer.alloc(65537, 65), { mode: 0o600 });
+    await assert.rejects(
+      verifyEncryptedLedgerExport({ archivePath, identityFile, spawnImpl }),
+      /privacy_ledger_verify_input_invalid/
+    );
+    await writeFile(identityFile, 'AGE-SECRET-KEY-1TEST', { mode: 0o600 });
+
+    await writeFile(checksumPath, Buffer.alloc(4097, 65), { mode: 0o600 });
+    await assert.rejects(
+      verifyEncryptedLedgerExport({ archivePath, identityFile, spawnImpl }),
+      /privacy_ledger_verify_input_invalid/
+    );
+    await writeFile(checksumPath, digest + '  ledger.ndjson.age\\n', { mode: 0o600 });
+
+    await chmod(identityFile, 0o644);
+    await assert.rejects(
+      verifyEncryptedLedgerExport({ archivePath, identityFile, spawnImpl }),
+      /privacy_ledger_verify_input_invalid/
+    );
+    assert.equal(invoked, false);
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
 test('accepts address-draft consent withdrawal in encrypted ledger archives', async () => {
   const result = await verifyLedgerExportStream(streamOf(
     manifest(1),
