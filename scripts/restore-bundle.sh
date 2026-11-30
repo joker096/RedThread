@@ -273,13 +273,8 @@ ARCHIVE_FILE="$POSTGRES_FILE" AGE_IDENTITY_FILE="$AGE_IDENTITY_FILE" \
   bash "$SCRIPT_DIR/restore-postgres.sh"
 
 if [[ "$FORMAT" == "format=vow-backup-bundle-v4" ]]; then
-  media_staging_temp="$(mktemp -d "$destination_parent/.$destination_name.restore.XXXXXX")"
-  chmod 700 -- "$media_staging_temp"
-  : > "$media_staging_temp/.vow-restore-pending"
-  chmod 600 -- "$media_staging_temp/.vow-restore-pending"
-  mv -T -- "$media_staging_temp" "$RESTORE_DESTINATION"
   media_staging_temp=""
-  media_root_created=1
+  media_root_created=0
   media_restore_complete=0
   cleanup_media_root() {
     status=$?
@@ -292,6 +287,13 @@ if [[ "$FORMAT" == "format=vow-backup-bundle-v4" ]]; then
     return "$status"
   }
   trap cleanup_media_root EXIT
+  media_staging_temp="$(mktemp -d "$destination_parent/.$destination_name.restore.XXXXXX")"
+  chmod 700 -- "$media_staging_temp"
+  : > "$media_staging_temp/.vow-restore-pending"
+  chmod 600 -- "$media_staging_temp/.vow-restore-pending"
+  mv -T -- "$media_staging_temp" "$RESTORE_DESTINATION"
+  media_staging_temp=""
+  media_root_created=1
   restore_volume() {
     local archive_file="$1"
     local destination="$2"
