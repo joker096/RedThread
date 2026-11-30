@@ -26,6 +26,7 @@ import { consumeIdentityL3UploadCapability, IDENTITY_L3_CONSENT_NOTICE, IDENTITY
 import { assertIdentityL3StorageReady, assertIdentityL3TemporaryStorageReady, clearIdentityL3TemporaryFiles, deleteIdentityL3Object, IDENTITY_L3_MAX_MEDIA_BYTES, IdentityL3StorageError, openIdentityL3Stream, parseIdentityL3EncryptionKey, storeIdentityL3Stream } from './identityL3Storage.js';
 import { sanitizeProfileImage } from './photoSecurity.js';
 import { cleanupPrivateMediaUploadAfterFailure } from './privateMediaUploadCleanup.js';
+import { acquirePrivateMediaObjectLock, releasePrivateMediaObjectLock } from './privateMediaObjectLock.js';
 import { moderateProfilePhoto } from './photoModeration.js';
 import { createDiditSession, DiditSessionNotCreatedError, isDiditConfigured, isDiditStatus, projectDiditStatus, shouldApplyDiditStatusUpdate, verifyDiditWebhook, isDiditUuid } from './diditIdentity.js';
 import { canInteract as canIdentityInteract } from './identityAccessPolicy.js';
@@ -2777,9 +2778,13 @@ app.post('/api/photos', validateRequestOrigin, requireSession, profileActionLimi
     }
     return res.status(422).json({ error: 'photo_rejected_by_automated_review' });
   }
-  let client, fileWriteAttempted=false, commitAttempted=false;
+  let client, fileWriteAttempted=false, commitAttempted=false, uploadLockHeld=false;
+  const uploadLockKey = 'private-media-upload:private_photo:' + id;
   try {
-    client=await pool.connect(); await client.query('BEGIN');
+    client=await pool.connect();
+    await acquirePrivateMediaObjectLock(client, 'private_photo', id);
+    uploadLockHeld = true;
+    await client.query('BEGIN');
     // Serialize uploads with account deletion and reject requests authenticated
     // before deletion that only reach this transaction after the account closes.
     await acquireGiftSafetyUserLocks(client, req.authUser.id);
@@ -2813,7 +2818,13 @@ app.post('/api/photos', validateRequestOrigin, requireSession, profileActionLimi
     }
     console.error('Photo upload failed:',error?.message||'unknown error');
     return res.status(500).json({error:'photo_upload_failed'});
-  } finally { client?.release(); }
+  } finally {
+    if (client && uploadLockHeld) {
+      try { await releasePrivateMediaObjectLock(client, uploadLockKey); }
+      catch (error) { client.release(error); client = null; }
+    }
+    client?.release();
+  }
 });
 
 app.put('/api/profiles/me/voice-intro', validateRequestOrigin, requireSession, profileActionLimiter,
@@ -2840,8 +2851,12 @@ app.put('/api/profiles/me/voice-intro', validateRequestOrigin, requireSession, p
     let client;
     let fileWriteAttempted = false;
     let commitAttempted = false;
+    let uploadLockHeld = false;
+    const uploadLockKey = 'private-media-upload:private_voice_intro:' + id;
     try {
       client = await pool.connect();
+      await acquirePrivateMediaObjectLock(client, 'private_voice_intro', id);
+      uploadLockHeld = true;
       await client.query('BEGIN');
       await acquireGiftSafetyUserLocks(client, req.authUser.id);
       const profile = await client.query(
@@ -2908,6 +2923,10 @@ app.put('/api/profiles/me/voice-intro', validateRequestOrigin, requireSession, p
       console.error('Voice intro upload failed:', error?.message || 'unknown error');
       return res.status(500).json({ error: 'voice_intro_upload_failed' });
     } finally {
+      if (client && uploadLockHeld) {
+        try { await releasePrivateMediaObjectLock(client, uploadLockKey); }
+        catch (error) { client.release(error); client = null; }
+      }
       client?.release();
     }
   });
