@@ -73,7 +73,7 @@ GRANT SELECT ON ALL TABLES IN SCHEMA public TO vow_restore_verify_example;
 REVOKE TEMPORARY ON DATABASE vow_restore_dst_example FROM vow_restore_verify_example;
 ```
 
-The verifier must have no role memberships, schema/database CREATE, TEMP, table/column writes or sequence write privileges. The all-table SELECT grant is intentional: the restore gate checks the full privacy state, including `privacy_recovery_ledger_intents`, `privacy_recovery_ledger_outbox` and `privacy_recovery_operations`, and fails if any intent/outbox delivery or ACK-gated operation remains incomplete.
+The verifier must have no role memberships, schema/database CREATE, TEMP, table/column writes or sequence write privileges, and no EXECUTE access to user-defined SECURITY DEFINER functions or procedures. The all-table SELECT grant is intentional: the restore gate checks the full privacy state, including `privacy_recovery_ledger_intents`, `privacy_recovery_ledger_outbox` and `privacy_recovery_operations`, and fails if any intent/outbox delivery or ACK-gated operation remains incomplete.
 
 Keep the age identity out of the application host and shell history. Supply it through a protected secret file and use a separate `RESTORE_DATABASE_URL` so the restore target cannot be confused with the application's `DATABASE_URL`:
 
