@@ -133,10 +133,12 @@ test('replay target accepts only a dedicated role with writes confined to the ex
   };
   const safeReplayRole = {
     ...readonlyRole,
+    has_relation_read_outside_allowlist: false,
     has_relation_write_outside_allowlist: false,
     has_unsafe_relation_privileges: false,
     has_sequence_write_outside_allowlist: false,
     has_sequence_update_privileges: false,
+    has_sequence_select_privileges: false,
     owns_database_objects: false,
     has_role_grantees: false
   };
@@ -170,10 +172,12 @@ test('replay target rejects any write privilege outside the allowlist or any dan
     { rolbypassrls: true },
     { rolcanlogin: false },
     { has_role_memberships: true },
+    { has_relation_read_outside_allowlist: true },
     { has_relation_write_outside_allowlist: true },
     { has_unsafe_relation_privileges: true },
     { has_sequence_write_outside_allowlist: true },
     { has_sequence_update_privileges: true },
+    { has_sequence_select_privileges: true },
     { owns_database_objects: true },
     { has_schema_create_privileges: true },
     { has_security_definer_execute_privileges: true },
