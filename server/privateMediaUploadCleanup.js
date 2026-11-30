@@ -4,12 +4,12 @@
  * an aborted transaction from a successful commit whose response was lost.
  */
 export async function cleanupPrivateMediaUploadAfterFailure({
-  fileWritten,
+  fileWriteAttempted,
   commitAttempted,
   filePath,
   unlinkFile
 } = {}) {
-  if (fileWritten !== true) return 'not_written';
+  if (fileWriteAttempted !== true) return 'not_written';
   if (commitAttempted === true) return 'retained_commit_outcome_unknown';
   if (typeof filePath !== 'string' || !filePath || typeof unlinkFile !== 'function') {
     throw new TypeError('private_media_upload_cleanup_input_invalid');
