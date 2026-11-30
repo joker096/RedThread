@@ -27,6 +27,7 @@ test('temporary gift address drafts are isolated, consent-bound, and purged on s
         to_regclass('gift_address_drafts') IS NOT NULL AS drafts,
         to_regclass('gift_address_draft_consent_events') IS NOT NULL AS consents,
         EXISTS (SELECT 1 FROM pg_trigger WHERE tgname = 'gift_address_draft_scope_guard' AND NOT tgisinternal) AS scope_guard,
+        EXISTS (SELECT 1 FROM pg_trigger WHERE tgname = 'gift_address_drafts_require_terminal_consent' AND NOT tgisinternal) AS draft_delete_guard,
         EXISTS (SELECT 1 FROM pg_trigger WHERE tgname = 'gift_orders_purge_temporary_address_draft' AND NOT tgisinternal) AS order_purge,
         EXISTS (SELECT 1 FROM pg_trigger WHERE tgname = 'users_purge_inactive_gift_address_drafts' AND NOT tgisinternal) AS account_purge,
         EXISTS (SELECT 1 FROM pg_trigger WHERE tgname = 'matches_purge_inactive_gift_address_drafts' AND NOT tgisinternal) AS match_purge,
@@ -38,7 +39,7 @@ test('temporary gift address drafts are isolated, consent-bound, and purged on s
         EXISTS (SELECT 1 FROM pg_trigger WHERE tgname = 'gift_draft_auto_withdrawal_ledger_intent' AND NOT tgisinternal) AS ledger_intent_trigger
     `);
     assert.deepEqual(installed.rows[0], {
-      drafts: true, consents: true, scope_guard: true, order_purge: true,
+      drafts: true, consents: true, scope_guard: true, draft_delete_guard: true, order_purge: true,
       account_purge: true, match_purge: true, block_purge: true,
       report_purge: true, screening_purge: true, safety_scope_order_lock: true,
       ledger_intents: true, ledger_intent_trigger: true
