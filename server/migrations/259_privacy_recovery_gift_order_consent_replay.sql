@@ -1,8 +1,7 @@
--- Register gift-order consent withdrawal in the immutable replay evidence schema.
--- Migration 187 already admits this event in the imported Ledger staging table,
--- but migration 252 narrowed receipt/effect constraints to the media executor's
--- earlier event set. The gift-order executor now applies the full domain transition
--- and records a zero-purge receipt/effect just like the other consent-only events.
+-- Register gift-order and ad-consent revocation in immutable replay evidence.
+-- Migration 187 already admits both event types in the imported Ledger staging
+-- table, but migration 252 narrowed receipt/effect constraints to an earlier set.
+-- The domain executor now applies both transitions and records zero-purge evidence.
 ALTER TABLE privacy_recovery_replay_receipts
   DROP CONSTRAINT IF EXISTS privacy_recovery_replay_receipts_event_type_check;
 ALTER TABLE privacy_recovery_replay_receipts
