@@ -4,6 +4,7 @@ import path from 'node:path';
 import { acquireGiftSafetyPairLock, acquireGiftSafetyUserLocks } from './giftOrderCreationService.js';
 import { withdrawGiftAddressDraft } from './giftAddressDraftService.js';
 import { revokeGiftAddressVaultEntry } from './giftAddressVault.js';
+import { AD_CONSENT_VERSION } from './adConsentPreferences.js';
 import { GIFT_ADDRESS_DRAFT_CONSENT_VERSION } from './giftAddressDraft.js';
 import { assertPrivacyRecoveryRestoreTarget, assertPrivacyRecoveryRestoreTargetConfig } from './privacyRecoveryTargetGuard.js';
 import { resolvePrivatePhotoPath, queuePrivatePhotoPurges } from './photoPurge.js';
@@ -20,7 +21,8 @@ const EVENT_OUTCOMES = Object.freeze({
   voice_intro_consent_withdrawn: ['voice_intro_consent_withdrawn', 'voice_consent'],
   identity_l3_consent_withdrawn: ['identity_l3_consent_withdrawn', 'identity_l3_consent'],
   gift_address_draft_consent_withdrawn: ['gift_address_draft_consent_withdrawn', 'gift_address_draft'],
-  gift_order_consent_withdrawn: ['gift_order_consent_withdrawn', 'gift_order_consent']
+  gift_order_consent_withdrawn: ['gift_order_consent_withdrawn', 'gift_order_consent'],
+  ad_consent_revoked: ['ad_consent_revoked', 'ad_consent']
 });
 
 function canonicalEvent(row) {
@@ -46,7 +48,7 @@ function assertMapping(row, mapping, pseudonymKey) {
   assertUuid(mapping.subjectUserId, 'privacy_recovery_subject_mapping_invalid');
   const subjectRef = createHmac('sha256', pseudonymKey).update(mapping.subjectUserId, 'utf8').digest('hex');
   if (subjectRef !== String(row.subject_ref).toLowerCase()) throw new Error('privacy_recovery_subject_mapping_mismatch');
-  if (!['voice_intro_consent_withdrawn', 'identity_l3_consent_withdrawn'].includes(row.event_type)) {
+  if (!['voice_intro_consent_withdrawn', 'identity_l3_consent_withdrawn', 'ad_consent_revoked'].includes(row.event_type)) {
     assertUuid(mapping.resourceId, 'privacy_recovery_resource_mapping_invalid');
     const resourceRef = createHmac('sha256', pseudonymKey).update(mapping.resourceId, 'utf8').digest('hex');
     if (resourceRef !== String(row.resource_ref || '').toLowerCase()) throw new Error('privacy_recovery_resource_mapping_mismatch');
@@ -361,6 +363,38 @@ export async function applyPrivateMediaPrivacyRecoveryEvent({
         }
       }
       replayEffectResourceId = mapping.resourceId;
+    } else if (kind === 'ad_consent') {
+      const allOff = {
+        adsConsent: false,
+        dateOffersConsent: false,
+        weddingOffersConsent: false,
+        marriagePlanningOptIn: false,
+        categoryConsents: {}
+      };
+      // The Ledger records that at least one purpose was revoked, not which
+      // purpose. Conservatively revoke every ad purpose on restore; a fresh
+      // explicit grant after restore is required before any ad purpose returns.
+      await client.query(
+        `INSERT INTO ad_consent_preferences
+           (user_id, ads_consent, date_offers_consent, wedding_offers_consent,
+            marriage_planning_opt_in, category_consents, consent_version, updated_at)
+         VALUES ($1, FALSE, FALSE, FALSE, FALSE, '{}'::jsonb, $2, statement_timestamp())
+         ON CONFLICT (user_id) DO UPDATE SET
+           ads_consent = FALSE,
+           date_offers_consent = FALSE,
+           wedding_offers_consent = FALSE,
+           marriage_planning_opt_in = FALSE,
+           category_consents = '{}'::jsonb,
+           consent_version = EXCLUDED.consent_version,
+           updated_at = statement_timestamp()`,
+        [mapping.subjectUserId, AD_CONSENT_VERSION]
+      );
+      await client.query(
+        `INSERT INTO ad_consent_history
+           (user_id, consent_version, preferences, recorded_at)
+         VALUES ($1, $2, $3::jsonb, $4)`,
+        [mapping.subjectUserId, AD_CONSENT_VERSION, JSON.stringify(allOff), staged.occurred_at]
+      );
     } else if (kind === 'gift_order_consent') {
       const selected = await client.query(
         `SELECT id, sender_id, recipient_id, status, payment_status,
