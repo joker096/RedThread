@@ -176,6 +176,23 @@ if [[ "$mode" == "snapshot" ]]; then
     exit 1
   else
     status=$?
+    if [[ "$status" -eq 78 ]]; then
+      # Exit 78 is reserved for the backup-boundary preflight, which runs
+      # before any archive is created. It is safe to resume writers so the
+      # outbox/ACK-gated work can drain, then retry the snapshot.
+      echo "snapshot preflight rejected the boundary before capture; attempting safe writer resume" >&2
+      if bash /proc/self/fd/7; then
+        rmdir -- "$marker"
+        sync -f "$lock_dir"
+        flock -u 9
+        exit 78
+      fi
+      echo "writer resume failed after safe preflight abort; attempting to drain again" >&2
+      if ! bash /proc/self/fd/8; then
+        echo "writer drain controller also failed; admission marker remains closed and exclusive lock is retained" >&2
+      fi
+      exit 1
+    fi
     echo "coordinated snapshot failed; writer admission remains closed" >&2
     exit "$status"
   fi
