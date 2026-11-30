@@ -31,7 +31,7 @@ Each event contains:
 - `schema_version`;
 - an allowlisted `event_type`;
 - `subject_ref`: HMAC-SHA-256 of the internal user UUID using a dedicated stable ledger pseudonym key;
-- optional `resource_ref`: HMAC-SHA-256 of an internal resource UUID for per-order events;
+- `resource_ref`: HMAC-SHA-256 of an internal resource UUID; it is mandatory for both `gift_order_consent_withdrawn` and `gift_address_draft_consent_withdrawn`, and absent for subject-only events;
 - caller-supplied UTC `occurred_at` and a server-recorded UTC `received_at`.
 
 Never store raw UUIDs or the HMAC key in D1. The pseudonym key is separate from the request-authentication secret and must be escrowed separately. Losing either key makes reliable replay/matching impossible. Key rotation requires a versioned key identifier and dual-key lookup/replay window; do not silently replace a key.
