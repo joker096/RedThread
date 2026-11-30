@@ -4,7 +4,7 @@ import { applyPrivateMediaPrivacyRecoveryEvent } from './privacyRecoveryMediaExe
 import { assertPrivacyRecoveryRestoreTarget, assertPrivacyRecoveryRestoreTargetConfig } from './privacyRecoveryTargetGuard.js';
 
 const { Pool } = pg;
-const SUPPORTED_MEDIA_EVENTS = new Set([
+const SUPPORTED_PRIVACY_EVENTS = new Set([
   'private_photo_erasure_requested',
   'voice_intro_erasure_requested',
   'voice_intro_consent_withdrawn',
@@ -102,7 +102,7 @@ export async function runPrivateMediaPrivacyRecovery({
   // Validate the entire ordered range before the first write. A supported
   // media event followed by an unsupported domain event must not partially
   // replay the prefix of a batch whose full domain semantics are unavailable.
-  const firstUnsupported = mappings.find(mapping => !SUPPORTED_MEDIA_EVENTS.has(mapping.eventType));
+  const firstUnsupported = mappings.find(mapping => !SUPPORTED_PRIVACY_EVENTS.has(mapping.eventType));
   if (firstUnsupported) {
     return {
       complete: false,
