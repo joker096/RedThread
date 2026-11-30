@@ -111,6 +111,7 @@ export async function assertPrivacyRecoveryRestoreTarget(client, env = process.e
 }
 
 
+const REPLAY_READ_TABLES = Object.freeze(["privacy_recovery_events","privacy_recovery_replay_receipts","users","profiles","photo_assets","profile_voice_intros","profile_voice_intro_consents","identity_l3_consents","identity_l3_submissions","identity_l3_upload_tokens","identity_l3_media_purge_jobs","gift_delivery_orders","gift_address_draft_consent_events","gift_address_drafts","gift_address_vault_entries","ad_consent_preferences"]);
 const REPLAY_WRITE_TABLES = Object.freeze(["privacy_recovery_replay_receipts","privacy_recovery_replay_effects","privacy_recovery_replay_purge_obligations","gift_delivery_orders","gift_delivery_order_events","gift_address_draft_consent_events","gift_address_drafts","gift_address_vault_entries","gift_address_vault_access_events","ad_consent_preferences","ad_consent_history","identity_l3_consents","identity_l3_consent_events","identity_l3_upload_tokens","identity_l3_submissions","identity_l3_media_purge_jobs","profiles","photo_assets","profile_voice_intros","profile_voice_intro_consents","profile_voice_intro_consent_events","private_photo_purge_queue","private_voice_intro_purge_queue"]);
 const REPLAY_SEQUENCE_NAMES = Object.freeze(["gift_delivery_order_events_id_seq","gift_address_draft_consent_events_id_seq","gift_address_vault_access_events_id_seq","ad_consent_history_id_seq","identity_l3_consent_events_id_seq","profile_voice_intro_consent_events_id_seq","private_photo_purge_queue_id_seq","private_voice_intro_purge_queue_id_seq"]);
 
@@ -151,6 +152,19 @@ export async function assertPrivacyRecoveryReplayTarget(client, env = process.en
                WHERE n.nspname <> 'information_schema'
                  AND n.nspname NOT LIKE 'pg_%'
                  AND c.relkind IN ('r', 'p', 'v', 'm', 'f')
+                 AND (n.nspname <> 'public' OR c.relname <> ALL($2::text[]))
+                 AND (
+                   has_table_privilege(current_user, c.oid, 'SELECT') OR
+                   has_any_column_privilege(current_user, c.oid, 'SELECT')
+                 )
+            ) AS has_relation_read_outside_allowlist,
+            EXISTS (
+              SELECT 1
+                FROM pg_class c
+                JOIN pg_namespace n ON n.oid = c.relnamespace
+               WHERE n.nspname <> 'information_schema'
+                 AND n.nspname NOT LIKE 'pg_%'
+                 AND c.relkind IN ('r', 'p', 'v', 'm', 'f')
                  AND (n.nspname <> 'public' OR c.relname <> ALL($1::text[]))
                  AND (
                    has_table_privilege(current_user, c.oid, 'INSERT') OR
@@ -180,7 +194,7 @@ export async function assertPrivacyRecoveryReplayTarget(client, env = process.en
                WHERE n.nspname <> 'information_schema'
                  AND n.nspname NOT LIKE 'pg_%'
                  AND c.relkind = 'S'
-                 AND (n.nspname <> 'public' OR c.relname <> ALL($2::text[]))
+                 AND (n.nspname <> 'public' OR c.relname <> ALL($3::text[]))
                  AND has_sequence_privilege(current_user, c.oid, 'USAGE')
             ) AS has_sequence_write_outside_allowlist,
             EXISTS (
@@ -192,6 +206,15 @@ export async function assertPrivacyRecoveryReplayTarget(client, env = process.en
                  AND c.relkind = 'S'
                  AND has_sequence_privilege(current_user, c.oid, 'UPDATE')
             ) AS has_sequence_update_privileges,
+            EXISTS (
+              SELECT 1
+                FROM pg_class c
+                JOIN pg_namespace n ON n.oid = c.relnamespace
+               WHERE n.nspname <> 'information_schema'
+                 AND n.nspname NOT LIKE 'pg_%'
+                 AND c.relkind = 'S'
+                 AND has_sequence_privilege(current_user, c.oid, 'SELECT')
+            ) AS has_sequence_select_privileges,
             (
               EXISTS (
                 SELECT 1
@@ -250,14 +273,14 @@ export async function assertPrivacyRecoveryReplayTarget(client, env = process.en
             (pg_my_temp_schema() <> 0) AS has_existing_temp_schema
        FROM pg_roles r
       WHERE r.rolname = current_user`,
-    [REPLAY_WRITE_TABLES, REPLAY_SEQUENCE_NAMES]
+    [REPLAY_READ_TABLES, REPLAY_WRITE_TABLES, REPLAY_SEQUENCE_NAMES]
   );
   const role = privileges.rows?.[0];
   if (!role ||
       role.rolsuper || role.rolcreatedb || role.rolcreaterole || role.rolreplication ||
       role.rolbypassrls || !role.rolcanlogin || role.has_role_memberships || role.has_role_grantees ||
-      role.has_relation_write_outside_allowlist || role.has_unsafe_relation_privileges ||
-      role.has_sequence_write_outside_allowlist || role.has_sequence_update_privileges ||
+      role.has_relation_read_outside_allowlist || role.has_relation_write_outside_allowlist || role.has_unsafe_relation_privileges ||
+      role.has_sequence_write_outside_allowlist || role.has_sequence_update_privileges || role.has_sequence_select_privileges ||
       role.owns_database_objects || role.has_schema_create_privileges ||
       role.has_security_definer_execute_privileges || role.has_database_create_privilege ||
       role.has_database_temp_privilege || role.has_existing_temp_schema) {
