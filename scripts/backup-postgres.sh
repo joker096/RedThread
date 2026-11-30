@@ -62,7 +62,7 @@ cleanup() {
 trap cleanup EXIT
 
 # Stream pg_dump directly into age: plaintext database contents never touch disk.
-pg_dump --dbname="$DATABASE_URL" --format=custom --no-owner --no-acl \
+pg_dump --dbname="$DATABASE_URL" --format=custom --no-owner --no-acl --no-tablespaces \
   | age --encrypt --recipient "$BACKUP_AGE_RECIPIENT" --output "$temporary_file"
 chmod 600 "$temporary_file"
 mv -- "$temporary_file" "$backup_file"
