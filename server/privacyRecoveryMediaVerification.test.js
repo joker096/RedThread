@@ -58,7 +58,7 @@ function makePool({ receiptRows = [event], obligations = [{
       if (sql.includes('FROM ad_consent_history')) return { rows: adConsentHistoryRows, rowCount: adConsentHistoryRows.length };
       if (sql.includes('FROM gift_address_vault_entries')) return { rows: giftVaultRows, rowCount: giftVaultRows.length };
       if (sql.includes('FROM gift_delivery_order_events')) return { rows: giftAuditRows, rowCount: giftAuditRows.length };
-      if (sql.includes('FROM gift_address_drafts')) return { rows: [] };
+      if (sql.includes('FROM gift_address_drafts')) return { rows: [], rowCount: 0 };
       if (sql.includes('FROM privacy_recovery_ledger_intents')) return { rows: pendingLedgerIntentRows };
       if (sql.includes('FROM privacy_recovery_ledger_outbox')) return { rows: undeliveredOutboxRows };
       if (sql.includes('FROM privacy_recovery_operations')) return { rows: unappliedOperationRows };
