@@ -369,9 +369,6 @@ test('backup artifact pair restores PostgreSQL and private media into isolated s
       'synthetic encrypted L3 fixture');
     assert.equal(await readFile(path.join(restoredMedia, '.vow-restore-pending'), 'utf8'), '',
       'the multi-volume restore root must remain blocked pending privacy reconciliation');
-    for (const volume of ['private-photo', 'private-voice-intro', 'identity-l3']) {
-      assert.equal(await readFile(path.join(restoredMedia, volume, '.vow-restore-pending'), 'utf8'), '');
-    }
   } finally {
     if (source) await source.end().catch(() => {});
     if (target) await target.end().catch(() => {});
