@@ -333,10 +333,14 @@ export async function applyPrivateMediaPrivacyRecoveryEvent({
           Number(current.rows[0].consent_version) !== GIFT_ADDRESS_DRAFT_CONSENT_VERSION) {
         throw new Error('privacy_recovery_gift_address_draft_consent_state_conflict');
       }
+      await client.query(
+        "SELECT set_config('app.privacy_recovery_replay_event_id', $1, true)",
+        [mapping.eventId]
+      );
       const withdrawn = await withdrawGiftAddressDraft(client, {
         orderId: mapping.resourceId,
         recipientUserId: mapping.subjectUserId,
-        actorUserId: mapping.subjectUserId,
+        actorUserId: null,
         consentVersion: GIFT_ADDRESS_DRAFT_CONSENT_VERSION
       });
       if (!withdrawn.withdrawn) throw new Error('privacy_recovery_gift_address_draft_withdrawal_conflict');
