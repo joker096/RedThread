@@ -75,6 +75,17 @@ export async function assertPrivacyRecoveryRestoreTarget(client, env = process.e
                  AND n.nspname NOT LIKE 'pg_%'
                  AND has_schema_privilege(current_user, n.oid, 'CREATE')
             ) AS has_schema_create_privileges,
+            EXISTS (
+              SELECT 1
+                FROM pg_proc p
+                JOIN pg_namespace n ON n.oid = p.pronamespace
+               WHERE n.nspname <> 'information_schema'
+                 AND n.nspname NOT LIKE 'pg_%'
+                 AND p.prosecdef
+                 AND p.prokind IN ('f', 'p')
+                 AND p.prorettype NOT IN ('trigger'::regtype, 'event_trigger'::regtype)
+                 AND has_function_privilege(current_user, p.oid, 'EXECUTE')
+            ) AS has_security_definer_execute_privileges,
             has_database_privilege(current_user, current_database(), 'CREATE')
               AS has_database_create_privilege,
             has_database_privilege(current_user, current_database(), 'TEMP')
@@ -88,7 +99,8 @@ export async function assertPrivacyRecoveryRestoreTarget(client, env = process.e
       role.rolsuper || role.rolcreatedb || role.rolcreaterole || role.rolreplication ||
       role.rolbypassrls || !role.rolcanlogin || role.has_role_memberships ||
       role.has_relation_write_privileges || role.has_column_write_privileges || role.has_sequence_write_privileges ||
-      role.has_schema_create_privileges || role.has_database_create_privilege ||
+      role.has_schema_create_privileges || role.has_security_definer_execute_privileges ||
+      role.has_database_create_privilege ||
       role.has_database_temp_privilege || role.has_existing_temp_schema) {
     throw new Error('privacy_recovery_restore_database_role_not_read_only');
   }
