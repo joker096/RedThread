@@ -75,8 +75,8 @@ for source, destination, max_size in pairs:
     destination_fd = None
     try:
         metadata = os.fstat(source_fd)
-        if not stat.S_ISREG(metadata.st_mode):
-            raise ValueError("restore inputs must be regular files")
+        if not stat.S_ISREG(metadata.st_mode) or metadata.st_mode & 0o077:
+            raise ValueError("restore inputs must be private regular files")
         if max_size is not None and metadata.st_size > max_size:
             raise ValueError("encrypted restore archive exceeds the configured size limit")
         destination_fd = os.open(destination, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
