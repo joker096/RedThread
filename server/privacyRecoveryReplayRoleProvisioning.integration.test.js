@@ -121,7 +121,7 @@ test('replay grant script provisions only the reviewed PostgreSQL table and sequ
       const idType = sequenceTables.has(tableName) ? 'bigserial' : 'integer';
       await adminTarget.query(
         'CREATE TABLE public.' + quoteIdentifier(tableName) +
-        ' (id ' + idType + ' PRIMARY KEY, user_id uuid, actor_user_id uuid, consumed_at timestamptz, revoked_at timestamptz, ' +
+        ' (id ' + idType + ' PRIMARY KEY, user_id uuid, actor_user_id uuid, token_hash text, consumed_at timestamptz, revoked_at timestamptz, ' +
         'order_id uuid, recipient_user_id uuid, vault_ref text, ciphertext text, event_type text, ' +
         'consent_version integer, occurred_at timestamptz, recorded_txid bigint)'
       );
