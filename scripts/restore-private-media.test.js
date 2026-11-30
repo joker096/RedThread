@@ -235,6 +235,42 @@ test('private media restore rejects an encrypted archive above the configured te
   }
 });
 
+test('private media restore rejects archives exceeding the unpacked byte budget', async () => {
+  const f = await fixture();
+  try {
+    const result = run(f, { RESTORE_MAX_UNPACKED_MEDIA_BYTES: '1' });
+    assert.notEqual(result.status, 0);
+    assert.match(result.stderr, /configured unpacked media size limit/);
+    await assert.rejects(lstat(f.destination), { code: 'ENOENT' });
+  } finally {
+    await rm(f.root, { recursive: true, force: true });
+  }
+});
+
+test('private media restore rejects archives exceeding the filesystem entry budget', async () => {
+  const f = await fixture();
+  try {
+    const result = run(f, { RESTORE_MAX_MEDIA_ENTRIES: '1' });
+    assert.notEqual(result.status, 0);
+    assert.match(result.stderr, /too many filesystem entries/);
+    await assert.rejects(lstat(f.destination), { code: 'ENOENT' });
+  } finally {
+    await rm(f.root, { recursive: true, force: true });
+  }
+});
+
+test('private media restore rejects invalid expansion limits', async () => {
+  const f = await fixture();
+  try {
+    const result = run(f, { RESTORE_MAX_UNPACKED_MEDIA_BYTES: '0' });
+    assert.notEqual(result.status, 0);
+    assert.match(result.stderr, /RESTORE_MAX_UNPACKED_MEDIA_BYTES/);
+    await assert.rejects(lstat(f.destination), { code: 'ENOENT' });
+  } finally {
+    await rm(f.root, { recursive: true, force: true });
+  }
+});
+
 test('private media restore rejects invalid encrypted archive size limits', async () => {
   const f = await fixture();
   try {
