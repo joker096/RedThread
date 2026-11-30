@@ -8,6 +8,7 @@ import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
 import { Client } from 'pg';
 import { fileURLToPath } from 'node:url';
+import { verifyEncryptedBackupBundleDirectory } from './verify-encrypted-backups.js';
 
 const scriptsDir = path.dirname(fileURLToPath(import.meta.url));
 const backupBundleScript = path.join(scriptsDir, 'backup-bundle.sh');
@@ -313,6 +314,12 @@ test('backup artifact pair restores PostgreSQL and private media into isolated s
     assert.ok(manifest.includes('private_voice_intro_archive=private-voice-intro/vow-private-media-' + snapshotId + '.tar.age'));
     assert.ok(manifest.includes('identity_l3_archive=identity-l3/vow-private-media-' + snapshotId + '.tar.age'));
     assert.ok((await readFile(path.join(bundleDir, 'manifest.sha256'), 'utf8')).includes('manifest.txt'));
+    const bundleVerification = await verifyEncryptedBackupBundleDirectory(backupRoot, {
+      manifestHmacSecret: manifestSecret
+    });
+    assert.equal(bundleVerification.status, 'verified', bundleVerification.failures?.join(', '));
+    assert.equal(bundleVerification.checked, 5,
+      'the bundle verifier must validate portable checksum sidecars for all five artifacts');
 
     run('bash', [restoreBundleScript], {
       BACKUP_BUNDLE_DIR: bundleDir,
