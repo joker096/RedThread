@@ -41,6 +41,21 @@ function fakePool({ events = [], users = [], voiceIntros = [], photos = [], gift
   };
 }
 
+test('empty but valid Ledger export is ready for domain replay', async () => {
+  const pool = fakePool();
+  const report = await runPrivacyRecoveryInventory({ pool, env });
+  assert.equal(report.eventCount, 0);
+  assert.equal(report.matchedCount, 0);
+  assert.equal(report.unresolvedCount, 0);
+  assert.equal(report.unsupportedEventCount, 0);
+  assert.equal(report.firstSequence, null);
+  assert.equal(report.lastSequence, null);
+  assert.equal(report.readyForDomainReplay, true,
+    'an authenticated zero-event export has no domain work to replay');
+  assert.ok(pool.calls[0].includes('READ ONLY'));
+  assert.equal(pool.calls.at(-2), 'COMMIT');
+});
+
 test('read-only inventory maps staged event and emits counts without identifiers', async () => {
   const pool = fakePool({
     events: [{
