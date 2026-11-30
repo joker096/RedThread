@@ -6,7 +6,7 @@ import { withdrawGiftAddressDraft } from './giftAddressDraftService.js';
 import { revokeGiftAddressVaultEntry } from './giftAddressVault.js';
 import { AD_CONSENT_VERSION } from './adConsentPreferences.js';
 import { GIFT_ADDRESS_DRAFT_CONSENT_VERSION } from './giftAddressDraft.js';
-import { assertPrivacyRecoveryRestoreTarget, assertPrivacyRecoveryRestoreTargetConfig } from './privacyRecoveryTargetGuard.js';
+import { assertPrivacyRecoveryReplayTarget, assertPrivacyRecoveryRestoreTargetConfig } from './privacyRecoveryTargetGuard.js';
 import { resolvePrivatePhotoPath, queuePrivatePhotoPurges } from './photoPurge.js';
 import {
   ensurePrivateVoiceIntroStorageRoot,
@@ -117,7 +117,7 @@ export async function applyPrivateMediaPrivacyRecoveryEvent({
   try {
     await client.query('BEGIN');
     transactionOpen = true;
-    await assertPrivacyRecoveryRestoreTarget(client, env);
+    await assertPrivacyRecoveryReplayTarget(client, env);
 
     // Serialize retries by immutable event identity and sequence. Evidence
     // rows are append-only; row UPDATE locks would require write grants on them.
