@@ -41,7 +41,7 @@ async function main() {
   });
   try {
     const counts = await assertPrivacyLedgerBackupReady(pool);
-    process.stdout.write('Privacy Ledger backup boundary ready: ' + JSON.stringify(counts) + '\\n');
+    process.stdout.write('Privacy Ledger backup boundary ready: ' + JSON.stringify(counts) + '\n');
   } finally {
     await pool.end();
   }
@@ -52,7 +52,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     process.stderr.write(
       'Privacy Ledger backup preflight failed: ' +
       (error?.message || 'unknown error') +
-      (error?.counts ? ' ' + JSON.stringify(error.counts) : '') + '\\n'
+      (error?.counts ? ' ' + JSON.stringify(error.counts) : '') + '\n'
     );
     process.exitCode = 1;
   });
