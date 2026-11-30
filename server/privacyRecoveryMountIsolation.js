@@ -45,6 +45,15 @@ export function assertPrivateMediaRootsReadOnly({ mountInfo, storageRoots }) {
     if (!covering || !covering.mountOptions.has('ro')) {
       throw new Error('privacy_recovery_storage_mount_not_read_only:' + queue);
     }
+    // A read-only mount at the root does not make nested bind/submounts
+    // read-only. Reject any writable descendant mount that could mask a
+    // generated object during the physical inventory scan.
+    const writableDescendant = mounts.find(mount =>
+      isWithin(absoluteRoot, mount.mountPoint) && !mount.mountOptions.has('ro')
+    );
+    if (writableDescendant) {
+      throw new Error('privacy_recovery_storage_descendant_mount_not_read_only:' + queue);
+    }
   }
   return { verifiedReadOnlyMountCount: Object.keys(storageRoots).length };
 }
