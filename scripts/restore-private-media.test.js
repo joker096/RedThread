@@ -21,6 +21,11 @@ async function fixture() {
   const age = path.join(bin, 'age');
   await writeFile(age, `#!/usr/bin/env bash
 set -Eeuo pipefail
+if [[ "\${2:-}" != "--identity" || ! -r "\${3:-}" ]]; then
+  echo "age identity descriptor was not inherited" >&2
+  exit 25
+fi
+cat -- "\${3}" >/dev/null
 archive="\${!#}"
 if [[ "\${FAIL_AGE:-0}" == "1" ]]; then exit 23; fi
 if [[ "\${PARTIAL_AGE:-0}" == "1" ]]; then
