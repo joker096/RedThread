@@ -48,6 +48,7 @@ function makePool({ receiptRows = [event], obligations = [{
       if (sql.includes('AS urls(photo_url)')) return { rows: danglingProfilePhotoUrls };
       if (sql.includes('SELECT storage_path FROM photo_assets')) return { rows: livePhotoPaths.map(storage_path => ({ storage_path })) };
       if (sql.includes('FROM photo_assets')) return { rows: remainingPhotos };
+      if (sql.includes('LEFT JOIN profile_voice_intro_consents')) return { rows: withdrawnVoiceMediaRows };
       if (sql.includes('FROM profile_voice_intros')) return { rows: liveVoicePaths.map(storage_path => ({ storage_path })) };
       if (sql.includes('FROM profiles')) return { rows: profiles, rowCount: profiles.length };
       if (sql.includes('expires_at <= statement_timestamp()') && sql.includes('FROM gift_address_drafts')) return { rows: expiredGiftDraftRows };
@@ -59,7 +60,6 @@ function makePool({ receiptRows = [event], obligations = [{
       if (sql.includes('FROM privacy_recovery_replay_purge_completions')) return { rows: completionRows };
       if (sql.includes('FROM private_photo_purge_queue')) return { rows: queuePaths.map(storage_path => ({ storage_path })) };
       if (sql.includes('FROM private_voice_intro_purge_queue')) return { rows: voiceQueuePaths.map(storage_path => ({ storage_path })) };
-      if (sql.includes('LEFT JOIN profile_voice_intro_consents')) return { rows: withdrawnVoiceMediaRows };
       if (sql.includes('FROM identity_l3_submissions submission')) return { rows: withdrawnL3MediaRows };
       if (sql.includes('FROM identity_l3_upload_tokens token')) return { rows: withdrawnL3TokenRows };
       if (sql.includes('FROM identity_l3_consents')) return { rows: l3ConsentRows, rowCount: l3ConsentRows.length };
