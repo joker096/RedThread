@@ -334,8 +334,11 @@ export async function applyPrivateMediaPrivacyRecoveryEvent({
         throw new Error('privacy_recovery_gift_address_draft_consent_state_conflict');
       }
       await client.query(
-        "SELECT set_config('app.privacy_recovery_replay_event_id', $1, true)",
-        [mapping.eventId]
+        `SELECT
+           set_config('app.privacy_recovery_replay_event_id', $1, true),
+           set_config('app.privacy_recovery_replay_subject_user_id', $2, true),
+           set_config('app.privacy_recovery_replay_resource_id', $3, true)`,
+        [mapping.eventId, mapping.subjectUserId, mapping.resourceId]
       );
       const withdrawn = await withdrawGiftAddressDraft(client, {
         orderId: mapping.resourceId,
