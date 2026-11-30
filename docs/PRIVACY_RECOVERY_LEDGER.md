@@ -124,6 +124,8 @@ CREATE ROLE vow_restore_replay_<suffix>
   NOREPLICATION NOBYPASSRLS PASSWORD '<staging-secret>';
 GRANT CONNECT ON DATABASE vow_restore_dst_<suffix>
   TO vow_restore_replay_<suffix>;
+REVOKE TEMPORARY ON DATABASE vow_restore_dst_<suffix> FROM PUBLIC;
+GRANT USAGE ON SCHEMA public TO vow_restore_replay_<suffix>;
 ```
 
 
