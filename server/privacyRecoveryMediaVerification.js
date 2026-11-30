@@ -423,6 +423,7 @@ export async function verifyPrivateMediaPrivacyRecovery({
       verifiedVoiceErasureCount: voiceIds.length,
       verifiedVoiceConsentWithdrawalCount: consentEffects.length,
       verifiedGiftAddressDraftWithdrawalCount: giftDraftEffects.length,
+      verifiedGiftOrderConsentWithdrawalCount: giftOrderConsentEffects.length,
       verifiedPurgeObligationCount: obligationRows.length,
       verifiedPurgeCompletionCount: completionRows.length,
       verifiedPendingLedgerIntentCount: 0,
