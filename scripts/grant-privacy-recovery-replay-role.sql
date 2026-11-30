@@ -21,7 +21,15 @@ GRANT USAGE ON SCHEMA public TO :"replay_role";
 
 GRANT SELECT ON TABLE
   public.privacy_recovery_events,
+  public.privacy_recovery_ledger_intents,
+  public.privacy_recovery_ledger_outbox,
+  public.privacy_recovery_operations,
   public.privacy_recovery_replay_receipts,
+  public.privacy_recovery_replay_effects,
+  public.privacy_recovery_replay_purge_obligations,
+  public.privacy_recovery_replay_purge_completions,
+  public.private_photo_purge_queue,
+  public.private_voice_intro_purge_queue,
   public.users,
   public.matches,
   public.user_blocks,
@@ -36,10 +44,12 @@ GRANT SELECT ON TABLE
   public.identity_l3_upload_tokens,
   public.identity_l3_media_purge_jobs,
   public.gift_delivery_orders,
+  public.gift_delivery_order_events,
   public.gift_address_draft_consent_events,
   public.gift_address_drafts,
   public.gift_address_vault_entries,
-  public.ad_consent_preferences
+  public.ad_consent_preferences,
+  public.ad_consent_history
 TO :"replay_role";
 
 GRANT INSERT ON TABLE
