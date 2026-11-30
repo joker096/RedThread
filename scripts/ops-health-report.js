@@ -58,7 +58,7 @@ const QUEUE_SQL = [
   "SELECT 'privacy_recovery_ack_gated_operations',",
   "       COUNT(*) FILTER (WHERE status <> 'applied')::int,",
   "       COUNT(*) FILTER (WHERE status = 'acknowledged' OR (status = 'pending' AND ack_next_attempt_at <= statement_timestamp() AND (ack_lease_expires_at IS NULL OR ack_lease_expires_at <= statement_timestamp())))::int,",
-  "       COUNT(*) FILTER (WHERE status = 'pending' AND ack_attempts > 0)::int,",
+  "       COUNT(*) FILTER (WHERE status = 'acknowledged' OR (status = 'pending' AND ack_attempts > 0))::int,",
   "       0::int,",
   "       MIN(created_at) FILTER (WHERE status <> 'applied'),",
   "       COALESCE(MAX(ack_attempts) FILTER (WHERE status = 'pending'), 0)::int",
