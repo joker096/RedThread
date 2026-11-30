@@ -40,7 +40,7 @@ printf '%s\\n' "$*" > "\${RESTORE_ARGS_CAPTURE}"
   const { createHash } = await import('node:crypto');
   const digest = createHash('sha256').update(await readFile(archive)).digest('hex');
   await writeFile(`${archive}.sha256`, `${digest}  ${path.basename(archive)}\\n`);
-  return { root, bin, archive, identity, capture, pgRestoreArgs: `${capture}.args` };
+  return { root, bin, archive, identity, capture, pgRestoreArgs: `${capture}.args`, psqlSqlCapture };
 }
 
 function run(f, overrides = {}) {
@@ -56,6 +56,7 @@ function run(f, overrides = {}) {
       RESTORE_OWNER_ROLE: 'vow_restore_owner_fixture',
       RESTORE_CAPTURE: f.capture,
       RESTORE_ARGS_CAPTURE: f.pgRestoreArgs,
+      PSQL_SQL_CAPTURE: f.psqlSqlCapture,
       ...overrides
     }
   });
@@ -77,6 +78,25 @@ test('PostgreSQL restore verifies checksum, requires an empty staging DB and str
     assert.equal(args.trim().endsWith('-'), false, 'pg_restore must read the archive from stdin without a filename');
     const files = await readdir(f.root, { recursive: true });
     assert.equal(files.some(name => name.endsWith('.tmp') || name.includes('plaintext')), false);
+  } finally {
+    await rm(f.root, { recursive: true, force: true });
+  }
+});
+
+test('PostgreSQL restore preflight counts database-scoped objects outside ordinary schemas and tables', async () => {
+  const f = await fixture();
+  try {
+    const result = run(f);
+    assert.equal(result.status, 0, result.stderr || result.stdout);
+    const sql = await readFile(f.psqlSqlCapture, 'utf8');
+    for (const catalog of [
+      'pg_event_trigger', 'pg_transform', 'pg_user_mapping', 'pg_subscription',
+      'pg_replication_origin', 'pg_parameter_acl', 'pg_seclabel'
+    ]) {
+      assert.match(sql, new RegExp('FROM ' + catalog + '\\b'),
+        'restore preflight must count ' + catalog + ' objects');
+    }
+    assert.match(sql, /FROM pg_am[\\s\\S]+amname NOT IN/);
   } finally {
     await rm(f.root, { recursive: true, force: true });
   }
