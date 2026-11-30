@@ -232,6 +232,23 @@ export async function verifyPrivateMediaPrivacyRecovery({
       if ((vault.rows || []).length) {
         throw new Error('privacy_recovery_verification_gift_order_address_vault_remains');
       }
+      const draftConsent = await client.query(
+        `SELECT action FROM gift_address_draft_consent_events
+          WHERE order_id = $1 AND recipient_user_id = $2
+          ORDER BY id DESC LIMIT 1`,
+        [effect.resource_id, effect.subject_user_id]
+      );
+      if (draftConsent.rowCount > 1 ||
+          (draftConsent.rowCount === 1 && draftConsent.rows[0].action !== 'withdrawn')) {
+        throw new Error('privacy_recovery_verification_gift_order_address_draft_consent_active');
+      }
+      const draft = await client.query(
+        'SELECT order_id FROM gift_address_drafts WHERE order_id = $1 AND recipient_user_id = $2',
+        [effect.resource_id, effect.subject_user_id]
+      );
+      if (draft.rowCount !== 0) {
+        throw new Error('privacy_recovery_verification_gift_order_address_draft_remains');
+      }
       const audit = await client.query(
         `SELECT event_type, from_status, to_status
            FROM gift_delivery_order_events
