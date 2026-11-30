@@ -18,7 +18,11 @@ test('privacy recovery evidence and delivery queues reject TRUNCATE CASCADE', {
     'privacy_recovery_replay_purge_completions',
     'privacy_recovery_ledger_outbox',
     'privacy_recovery_operations',
-    'privacy_recovery_ledger_intents'
+    'privacy_recovery_ledger_intents',
+    'private_photo_purge_queue',
+    'private_voice_intro_purge_queue',
+    'gift_address_drafts',
+    'gift_address_vault_entries'
   ];
   try {
     await client.query('BEGIN');
