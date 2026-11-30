@@ -1,7 +1,7 @@
 import { assertPrivacyRecoveryAdmission } from './privacyRecoveryAdmissionGuard.js';
 assertPrivacyRecoveryAdmission();
 import 'dotenv/config';
-import { lstat, mkdir, readFile, unlink, writeFile } from 'node:fs/promises';
+import { lstat, readFile, unlink } from 'node:fs/promises';
 import { queuePrivatePhotoPurges } from './photoPurge.js';
 import { decryptVoiceIntro, encryptVoiceIntro, parseVoiceIntroEncryptionKeyring, persistVoiceIntroReview, queuePrivateVoiceIntroPurges, resolvePrivateVoiceIntroPath, validateVoiceIntro, ensurePrivateVoiceIntroStorageRoot } from './voiceIntroStorage.js';
 import { VOICE_INTRO_CONSENT_VERSION, isCurrentVoiceIntroConsentVersion } from './voiceIntroConsent.js';
@@ -27,6 +27,7 @@ import { assertIdentityL3StorageReady, assertIdentityL3TemporaryStorageReady, cl
 import { sanitizeProfileImage } from './photoSecurity.js';
 import { cleanupPrivateMediaUploadAfterFailure } from './privateMediaUploadCleanup.js';
 import { acquirePrivateMediaObjectLock, releasePrivateMediaObjectLock } from './privateMediaObjectLock.js';
+import { ensurePrivateMediaStorageRoot, writePrivateMediaFileDurably } from './privateMediaStorage.js';
 import { moderateProfilePhoto } from './photoModeration.js';
 import { createDiditSession, DiditSessionNotCreatedError, isDiditConfigured, isDiditStatus, projectDiditStatus, shouldApplyDiditStatusUpdate, verifyDiditWebhook, isDiditUuid } from './diditIdentity.js';
 import { canInteract as canIdentityInteract } from './identityAccessPolicy.js';
@@ -2797,9 +2798,11 @@ app.post('/api/photos', validateRequestOrigin, requireSession, profileActionLimi
     );
     if(!profile.rows[0]){await client.query('ROLLBACK');return res.status(404).json({error:'profile_not_found'});}
     if((profile.rows[0].photo_urls||[]).length>=6){await client.query('ROLLBACK');return res.status(400).json({error:'photo_limit_reached'});}
-    await mkdir(photoStorageDir,{recursive:true,mode:0o700});
-    fileWriteAttempted = true; // writeFile may leave a partial file when it rejects.
-    await writeFile(filePath,clean.buffer,{flag:'wx',mode:0o600});
+    const photoRoot = await ensurePrivateMediaStorageRoot(photoStorageDir, { create: true });
+    fileWriteAttempted = true;
+    await writePrivateMediaFileDurably({
+      filePath, storageRoot: photoRoot, mediaKind: 'private_photo', bytes: clean.buffer
+    });
     await client.query('INSERT INTO photo_assets (id,user_id,storage_path,mime_type,byte_size,width,height,review_status) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)',[id,req.authUser.id,filePath,clean.mimeType,clean.buffer.length,clean.width,clean.height,moderation.status]);
     if (moderation.status === 'approved') await client.query('INSERT INTO moderation_audit_log (action,target_type,target_id,reason,details) VALUES ($1,$2,$3,$4,$5::jsonb)', ['photo_ai_approved', 'photo', id, moderation.reason, JSON.stringify({ userId: req.authUser.id, engine: moderation.engine, confidence: moderation.confidence, flags: moderation.flags })]);
     await client.query("UPDATE profiles SET photo_urls=COALESCE(photo_urls,'{}') || ARRAY[$2]::text[],updated_at=statement_timestamp() WHERE user_id=$1",[req.authUser.id,photoUrl]);
@@ -2890,8 +2893,10 @@ app.put('/api/profiles/me/voice-intro', validateRequestOrigin, requireSession, p
         [req.authUser.id]
       );
       await ensurePrivateVoiceIntroStorageDirectory();
-      fileWriteAttempted = true; // writeFile may leave a partial file when it rejects.
-      await writeFile(filePath, encrypted, { flag: 'wx', mode: 0o600 });
+      fileWriteAttempted = true;
+      await writePrivateMediaFileDurably({
+        filePath, storageRoot: voiceIntroStorageDir, mediaKind: 'private_voice_intro', bytes: encrypted
+      });
       if (previous.rows[0]?.storage_path) {
         await queuePrivateVoiceIntroPurges(client, [previous.rows[0].storage_path]);
       }
