@@ -207,6 +207,7 @@ test('verification confirms gift order consent withdrawal, vault removal and pay
       payment_status: 'voided'
     }],
     giftVaultRows: [],
+    giftDraftConsentRows: [{ action: 'withdrawn' }],
     giftAuditRows: [{
       event_type: 'consent_withdrawn',
       from_status: 'address_verified',
