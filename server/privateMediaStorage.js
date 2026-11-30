@@ -1,0 +1,92 @@
+import { constants } from 'node:fs';
+import { chmod, lstat, mkdir, open, realpath, unlink } from 'node:fs/promises';
+import path from 'node:path';
+
+const UUID = '[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}';
+const FILE_NAMES = Object.freeze({
+  private_photo: new RegExp('^' + UUID + '\\.(?:jpg|png)$', 'i'),
+  private_voice_intro: new RegExp('^' + UUID + '\\.enc$', 'i')
+});
+
+export async function ensurePrivateMediaStorageRoot(storageRoot, {
+  create = false, mode = 0o700
+} = {}) {
+  if (typeof storageRoot !== 'string' || !storageRoot.trim()) {
+    throw new TypeError('private_media_storage_root_required');
+  }
+  const root = path.resolve(storageRoot);
+  const parsed = path.parse(root);
+  const segments = root.slice(parsed.root.length).split(path.sep).filter(Boolean);
+  let current = parsed.root;
+  const rootInfo = await lstat(current);
+  if (!rootInfo.isDirectory() || rootInfo.isSymbolicLink()) {
+    throw new Error('private_media_storage_root_unsafe');
+  }
+  for (const segment of segments) {
+    current = path.join(current, segment);
+    let info;
+    try {
+      info = await lstat(current);
+    } catch (error) {
+      if (error?.code !== 'ENOENT' || !create) throw error;
+      await mkdir(current, { mode });
+      info = await lstat(current);
+    }
+    if (!info.isDirectory() || info.isSymbolicLink()) {
+      throw new Error('private_media_storage_root_unsafe');
+    }
+  }
+  if (await realpath(root) !== root) {
+    throw new Error('private_media_storage_root_unsafe');
+  }
+  if (create) await chmod(root, mode);
+  return root;
+}
+
+/**
+ * Publish a generated private-media object durably before its database reference
+ * can be committed. Both file contents and the containing directory entry are
+ * fsynced; partial files are removed if any step fails.
+ */
+export async function writePrivateMediaFileDurably({
+  filePath, storageRoot, mediaKind, bytes
+} = {}) {
+  if (!Buffer.isBuffer(bytes) || bytes.length < 1 ||
+      !Object.hasOwn(FILE_NAMES, mediaKind) ||
+      typeof filePath !== 'string' || !filePath.trim()) {
+    throw new TypeError('private_media_durable_write_input_invalid');
+  }
+  const root = await ensurePrivateMediaStorageRoot(storageRoot);
+  const target = path.resolve(filePath);
+  if (path.dirname(target) !== root || !FILE_NAMES[mediaKind].test(path.basename(target))) {
+    throw new Error('private_media_durable_write_path_invalid');
+  }
+
+  let handle;
+  let created = false;
+  try {
+    const flags = constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL |
+      (constants.O_NOFOLLOW || 0);
+    handle = await open(target, flags, 0o600);
+    created = true;
+    await handle.writeFile(bytes);
+    await handle.sync();
+    await handle.close();
+    handle = null;
+
+    const directory = await open(root, constants.O_RDONLY);
+    try { await directory.sync(); } finally { await directory.close(); }
+    return target;
+  } catch (error) {
+    await handle?.close().catch(() => {});
+    if (created) {
+      await unlink(target).catch(() => {});
+      const directory = await open(root, constants.O_RDONLY).catch(() => null);
+      if (directory) {
+        try { await directory.sync(); } catch { /* preserve the write failure */ }
+        finally { await directory.close().catch(() => {}); }
+      }
+    }
+    throw error;
+  }
+}
