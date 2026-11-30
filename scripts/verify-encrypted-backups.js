@@ -287,6 +287,11 @@ export async function verifyEncryptedBackupBundleDirectory(directory, {
       const parsed = parseV4BundleManifest(manifestText, bundle.name);
       for (const artifact of parsed.artifacts) {
         const archivePath = path.join(bundle.path, artifact.relativePath);
+        const archiveDirectory = path.dirname(archivePath);
+        const directoryInfo = await lstat(archiveDirectory);
+        if (directoryInfo.isSymbolicLink() || !directoryInfo.isDirectory()) {
+          throw new Error('backup_bundle_artifact_directory_not_a_real_directory');
+        }
         const checksumPath = archivePath + '.sha256';
         const [archiveInfo, checksumInfo] = await Promise.all([lstat(archivePath), lstat(checksumPath)]);
         if (archiveInfo.isSymbolicLink() || !archiveInfo.isFile()) throw new Error('backup_bundle_archive_not_a_regular_file');
