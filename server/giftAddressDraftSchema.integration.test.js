@@ -340,6 +340,21 @@ test('temporary gift address drafts are isolated, consent-bound, and purged on s
     // original unknown actor and must not create a second outbound Ledger intent.
     await client.query('BEGIN');
     const replayEventId = randomUUID();
+    await client.query('SAVEPOINT invalid_gift_replay_resource');
+    await assert.rejects(
+      client.query(
+        `INSERT INTO privacy_recovery_events
+           (ledger_sequence, event_id, schema_version, event_type, subject_ref, resource_ref, occurred_at, received_at)
+         VALUES (
+           (SELECT COALESCE(MAX(ledger_sequence), 0) + 1 FROM privacy_recovery_events),
+           $1, 1, 'gift_address_draft_consent_withdrawn', $2, NULL, NOW(), NOW()
+         )`,
+        [randomUUID(), 'a'.repeat(64)]
+      ),
+      /privacy_recovery_events_gift_resource_check/
+    );
+    await client.query('ROLLBACK TO SAVEPOINT invalid_gift_replay_resource');
+    await client.query('RELEASE SAVEPOINT invalid_gift_replay_resource');
     await client.query(
       `INSERT INTO privacy_recovery_events
          (ledger_sequence, event_id, schema_version, event_type, subject_ref, resource_ref, occurred_at, received_at)
