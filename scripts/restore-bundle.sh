@@ -74,6 +74,27 @@ else
   echo "backup bundle manifest format is invalid" >&2
   exit 1
 fi
+if [[ "${manifest_lines[0]}" == "format=vow-backup-bundle-v3" ]]; then
+  : "${BACKUP_MANIFEST_HMAC_SECRET:?Set BACKUP_MANIFEST_HMAC_SECRET from the trusted restore secret store}"
+  if [[ "${#BACKUP_MANIFEST_HMAC_SECRET}" -lt 32 ||
+        ! -f "$BUNDLE_DIR/manifest.hmac" || -L "$BUNDLE_DIR/manifest.hmac" ]]; then
+    echo "backup bundle manifest authentication material is missing or invalid" >&2
+    exit 1
+  fi
+  if ! node -e '
+    const { createHmac, timingSafeEqual } = require("node:crypto");
+    const { readFileSync } = require("node:fs");
+    const expected = createHmac("sha256", process.env.BACKUP_MANIFEST_HMAC_SECRET)
+      .update(readFileSync(process.argv[1])).digest();
+    const actualText = readFileSync(process.argv[2], "utf8").trim();
+    if (!/^[a-f0-9]{64}$/i.test(actualText)) process.exit(1);
+    const actual = Buffer.from(actualText, "hex");
+    if (actual.length !== expected.length || !timingSafeEqual(actual, expected)) process.exit(1);
+  ' "$BUNDLE_DIR/manifest.txt" "$BUNDLE_DIR/manifest.hmac"; then
+    echo "backup bundle manifest authentication failed" >&2
+    exit 1
+  fi
+fi
 if [[ "${manifest_lines[1]}" != "snapshot_id=$SNAPSHOT_ID" ||
       ! "$SNAPSHOT_ID" =~ ^[A-Za-z0-9_-]{1,64}$ ||
       "$POSTGRES_ARCHIVE" != "postgres/vow-postgres-$SNAPSHOT_ID.dump.age" ||
