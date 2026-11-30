@@ -5,7 +5,7 @@
   \quit 2
 \endif
 
-SELECT CASE WHEN :'owner_role' ~ '^vow_restore_owner_[A-Za-z0-9_]{1,40}
+SELECT CASE WHEN :'owner_role' ~ '^vow_restore_owner_[A-Za-z0-9_]{1,40}$' THEN 'true' ELSE 'false' END AS owner_role_valid
 \gset
 \if :owner_role_valid
 \else
@@ -20,7 +20,7 @@ SET ROLE :"owner_role";
   \quit 2
 \endif
 
-SELECT CASE WHEN :'replay_role' ~ '^vow_restore_replay_[a-z0-9_]{1,36}
+SELECT CASE WHEN :'replay_role' ~ '^vow_restore_replay_[a-z0-9_]{1,36}$' THEN 'true' ELSE 'false' END AS replay_role_valid
 \gset
 \if :replay_role_valid
 \else
