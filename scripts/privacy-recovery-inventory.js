@@ -49,7 +49,7 @@ function summarizeMappings(mappings) {
     supportedEventCount: mappings.length - unsupportedEventSequences.length,
     unsupportedEventCount: unsupportedEventSequences.length,
     unsupportedEventSequences,
-    readyForDomainReplay: mappings.length > 0 && unresolvedSequences.length === 0 && unsupportedEventSequences.length === 0
+    readyForDomainReplay: unresolvedSequences.length === 0 && unsupportedEventSequences.length === 0
   };
 }
 
