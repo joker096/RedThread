@@ -159,19 +159,20 @@ if [[ "$mode" == "snapshot" ]]; then
   fi
   export PRIVACY_RECOVERY_ADMISSION_MODE=snapshot
   if "$@"; then
-    flock -u 9
+    # Keep the exclusive lock while reopening the marker and starting writers.
+    # Newly started writers block on the shared lock until the resume controller
+    # returns; they cannot observe a stale marker or enter before startup ends.
     rmdir -- "$marker"
     sync -f "$lock_dir"
     if bash /proc/self/fd/7; then
+      flock -u 9
       exit 0
     fi
     echo "writer resume controller failed after snapshot; closing admission again" >&2
     mkdir -m 2750 -- "$marker" || true
     sync -f "$lock_dir"
-    if bash /proc/self/fd/8; then
-      flock -x -w "$timeout" 9 || echo "writer drain could not reacquire the exclusive lock; admission remains closed" >&2
-    else
-      echo "writer drain controller also failed; admission marker remains closed" >&2
+    if ! bash /proc/self/fd/8; then
+      echo "writer drain controller also failed; admission marker remains closed and exclusive lock is retained" >&2
     fi
     exit 1
   else
