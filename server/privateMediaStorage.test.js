@@ -1,0 +1,85 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtemp, mkdir, rm, readFile, stat, symlink, writeFile } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { ensurePrivateMediaStorageRoot, writePrivateMediaFileDurably } from './privateMediaStorage.js';
+
+const photoId = '123e4567-e89b-42d3-a456-426614174121';
+const voiceId = '123e4567-e89b-42d3-a456-426614174122';
+
+test('private media root is created component-by-component with private permissions', async () => {
+  const base = await mkdtemp(path.join(os.tmpdir(), 'vow-private-root-'));
+  const root = path.join(base, 'private', 'media');
+  try {
+    assert.equal(await ensurePrivateMediaStorageRoot(root, { create: true }), root);
+    const info = await stat(root);
+    assert.equal(info.mode & 0o777, 0o700);
+  } finally {
+    await rm(base, { recursive: true, force: true });
+  }
+});
+
+test('durable media writer publishes photo and voice files with mode 0600', async () => {
+  const base = await mkdtemp(path.join(os.tmpdir(), 'vow-private-write-'));
+  const root = path.join(base, 'media');
+  try {
+    await ensurePrivateMediaStorageRoot(root, { create: true });
+    const photoPath = path.join(root, photoId + '.jpg');
+    const voicePath = path.join(root, voiceId + '.enc');
+    await writePrivateMediaFileDurably({
+      filePath: photoPath, storageRoot: root, mediaKind: 'private_photo', bytes: Buffer.from('photo bytes')
+    });
+    await writePrivateMediaFileDurably({
+      filePath: voicePath, storageRoot: root, mediaKind: 'private_voice_intro', bytes: Buffer.from('encrypted voice')
+    });
+    assert.equal((await stat(photoPath)).mode & 0o777, 0o600);
+    assert.equal((await stat(voicePath)).mode & 0o777, 0o600);
+    assert.equal((await readFile(photoPath)).toString(), 'photo bytes');
+    assert.equal((await readFile(voicePath)).toString(), 'encrypted voice');
+  } finally {
+    await rm(base, { recursive: true, force: true });
+  }
+});
+
+test('durable media writer never overwrites existing objects or accepts path escapes', async () => {
+  const base = await mkdtemp(path.join(os.tmpdir(), 'vow-private-write-'));
+  const root = path.join(base, 'media');
+  try {
+    await ensurePrivateMediaStorageRoot(root, { create: true });
+    const existing = path.join(root, photoId + '.png');
+    await writeFile(existing, 'original');
+    await assert.rejects(
+      writePrivateMediaFileDurably({
+        filePath: existing, storageRoot: root, mediaKind: 'private_photo', bytes: Buffer.from('replacement')
+      }),
+      { code: 'EEXIST' }
+    );
+    assert.equal((await readFile(existing)).toString(), 'original');
+    await assert.rejects(
+      writePrivateMediaFileDurably({
+        filePath: path.join(base, photoId + '.jpg'), storageRoot: root,
+        mediaKind: 'private_photo', bytes: Buffer.from('outside')
+      }),
+      /private_media_durable_write_path_invalid/
+    );
+  } finally {
+    await rm(base, { recursive: true, force: true });
+  }
+});
+
+test('private media root rejects symlinked path components', async () => {
+  const base = await mkdtemp(path.join(os.tmpdir(), 'vow-private-root-'));
+  try {
+    const real = path.join(base, 'real');
+    const linked = path.join(base, 'linked');
+    await mkdir(real);
+    await symlink(real, linked, 'dir');
+    await assert.rejects(
+      ensurePrivateMediaStorageRoot(path.join(linked, 'media'), { create: true }),
+      /private_media_storage_root_unsafe/
+    );
+  } finally {
+    await rm(base, { recursive: true, force: true });
+  }
+});
