@@ -115,7 +115,7 @@ fi
 # contain only regular files and directories; links and special entries are
 # unnecessary and can redirect extraction outside the staging directory.
 age --decrypt --identity "$identity_snapshot" "$archive_snapshot" |
-  python3 - "$MAX_UNPACKED_MEDIA_BYTES" "$MAX_MEDIA_ENTRIES" <<'PY'
+  python3 -c '
 import posixpath, sys, tarfile
 max_unpacked_bytes = int(sys.argv[1])
 max_entries = int(sys.argv[2])
@@ -163,7 +163,7 @@ try:
 except Exception as error:
     print("private media archive validation failed: " + str(error), file=sys.stderr)
     sys.exit(1)
-PY
+' "$MAX_UNPACKED_MEDIA_BYTES" "$MAX_MEDIA_ENTRIES"
 
 destination_parent="$(dirname -- "$RESTORE_DESTINATION")"
 destination_name="$(basename -- "$RESTORE_DESTINATION")"
