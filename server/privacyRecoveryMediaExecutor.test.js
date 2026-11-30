@@ -138,6 +138,13 @@ test('executor replays gift address draft consent withdrawal under recipient and
       }] };
       if (sql.includes('FROM privacy_recovery_replay_receipts')) return { rowCount: 0, rows: [] };
       if (sql.includes('FROM privacy_recovery_events')) return { rowCount: 1, rows: [giftEvent] };
+      if (sql.includes('FROM gift_delivery_orders') && sql.includes('status, payment_status')) {
+        return { rowCount: 1, rows: [{
+          id: orderId, sender_id: senderId, recipient_id: userId,
+          status: 'recipient_accepted', payment_status: 'not_started',
+          consent_withdrawn_at: null, dispatched_at: null
+        }] };
+      }
       if (sql.includes('FROM gift_delivery_orders')) return { rowCount: 1, rows: [{ sender_id: senderId, recipient_id: userId }] };
       if (sql === 'SELECT id FROM users WHERE id = $1') return { rowCount: 1, rows: [{ id: userId }] };
       if (sql.includes('FROM gift_address_draft_consent_events')) return { rowCount: 1, rows: [{ action: 'granted', consent_version: 1 }] };
