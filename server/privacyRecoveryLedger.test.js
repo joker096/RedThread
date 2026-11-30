@@ -101,6 +101,13 @@ test('delivery rejects malformed persisted payloads before making a network requ
     }, { env: baseEnv, fetchImpl: async () => { throw new Error('must not call'); } }),
     /invalid_privacy_recovery_event_payload/
   );
+  await assert.rejects(
+    deliverPrivacyRecoveryLedgerPayload({
+      event_id: randomUUID(), schema_version: 1, event_type: 'gift_order_consent_withdrawn',
+      subject_ref: 'd'.repeat(64), occurred_at: '2026-11-16T00:00:00.000Z'
+    }, { env: baseEnv, fetchImpl: async () => { throw new Error('must not call'); } }),
+    /invalid_privacy_recovery_event_payload/
+  );
 });
 
 test('address draft consent withdrawal is a supported pseudonymized Ledger event', async () => {
