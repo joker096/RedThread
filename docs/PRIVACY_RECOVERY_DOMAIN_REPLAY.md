@@ -41,14 +41,16 @@ No account erasure or gift-order cancellation is currently replayable solely fro
 
 ## Implemented isolated replay executor
 
-The current executor supports exactly these five event types:
+The current coordinator supports exactly these seven event types:
 - `private_photo_erasure_requested`
 - `voice_intro_erasure_requested`
 - `voice_intro_consent_withdrawn`
 - `identity_l3_consent_withdrawn`
 - `gift_address_draft_consent_withdrawn`
+- `gift_order_consent_withdrawn`
+- `ad_consent_revoked`
 
-Photo, voice and L3 events create database-backed purge obligations only. The executor never unlinks media; existing purge workers remain the only file-deletion authority. Gift-address-draft withdrawal has no media purge obligation and never mutates the gift order or verified-address Vault.
+Photo, voice and L3 events create database-backed purge obligations only. The executor never unlinks media; existing purge workers remain the only file-deletion authority. Gift-address-draft withdrawal has no media purge obligation and never mutates the gift order or verified-address Vault. Gift-order withdrawal clears the address pointer and records the order event only after exact recipient/order mapping and current status/payment/dispatched-state checks. Ad-consent replay applies a conservative full opt-out because the external event does not identify individual purposes.
 
 ### Durable idempotency receipt
 
@@ -85,14 +87,14 @@ Enforce uniqueness on both event ID and ledger sequence. Prevent UPDATE/DELETE w
 - A failed purge worker leaves its queue row retryable; replay never attempts direct file deletion.
 - The test suite uses disposable PostgreSQL and temporary private-media roots only. No VPS, external ledger, Paddle, webhook, or production resource is involved.
 
-The executor remains restricted to isolated, non-production restores. Account erasure, advertising preference replay and gift-order cancellation remain unsupported and require their own domain-specific reconciliation workflows. The role boundary between the read-only restore verifier and the least-privilege replay writer, host-level writer isolation, full PostgreSQL integration coverage, and exact-HEAD CI/browser/mobile/virtual-device checks remain release blockers.
+The executor remains restricted to isolated, non-production restores. `account_erasure_requested` is the remaining explicitly unsupported event: it returns `manual_reconciliation_required` and blocks the whole selected range before any write. Advertising consent is replayed as a conservative master opt-out. Gift-order withdrawal is replayed only when the restored order is still recipient-accepted/address-verified, not dispatched, not previously withdrawn, and its payment state is `not_started`, `failed`, or `voided`; the executor never calls Paddle or invents a refund/void result. Host-wide writer isolation, an approved gift-audit identifier/retention design, provider-document physical purge, and exact-HEAD CI/browser/mobile/virtual-device checks remain release blockers.
 
 
 ## Implemented first media-replay executor slice
 
 `server/privacyRecoveryMediaExecutor.js` now exposes `applyPrivateMediaPrivacyRecoveryEvent`. It is deliberately a single-event transaction rather than a multi-event transaction: each event's domain mutation, purge-queue obligation and immutable receipt commit atomically. The recovery coordinator must invoke events in ascending ledger sequence and stop on the first conflict. Successfully committed earlier events remain safely resumable because their exact receipts make retries no-ops.
 
-Supported event types are restricted to photo erasure, one voice-intro erasure, and voice-intro consent withdrawal. The executor:
+The current coordinator and executor support photo erasure, voice-intro erasure, voice-intro consent withdrawal, L3 consent withdrawal, ad-consent revocation, gift-order consent withdrawal (subject to the domain/payment checks above), and temporary gift-address-draft consent withdrawal. Account erasure remains blocked before writes. The executor:
 - checks an existing receipt before requiring a still-present resource mapping;
 - rechecks the receipt after acquiring the existing live per-user advisory lock, closing the concurrent retry race;
 - verifies subject/resource pseudonyms against the supplied HMAC key;
@@ -110,9 +112,9 @@ The executor never deletes a file, starts a worker, calls an external service, o
 
 `server/privacyRecoveryMediaCoordinator.js` adds an explicit coordinator for a verified sequence range. It requires `NODE_ENV !== production`, `PRIVACY_RECOVERY_RESTORE_ISOLATED=true`, the pseudonym key, and caller-supplied snapshot and export watermarks. It reads the complete contiguous staged range in a repeatable-read, read-only transaction, resolves mappings against that snapshot, and then applies supported events in ascending ledger order.
 
-The coordinator stops before the first unsupported event (including account erasure, L3, advertising, and gift events). It does not skip over a blocked event to apply later media events. Each supported event commits independently with its immutable receipt; a later failure leaves earlier events safely resumable. A subsequent run uses the same verified watermarks and exact receipts to continue.
+The coordinator preflights the complete contiguous range and stops before the first unsupported event, currently `account_erasure_requested`, with the explicit reason `manual_reconciliation_required`. It does not skip over a blocked event to apply later events. L3, advertising-consent, and gift events are supported subject to their exact mapping and domain-state checks. Each supported event commits independently with its immutable receipt; a later failure leaves earlier events safely resumable. A subsequent run uses the same verified watermarks and exact receipts to continue.
 
-This is still an isolated recovery utility, not a server route, scheduled job, or production startup hook. It does not provision or enable an isolated database, disable external egress/workers/webhooks, or guarantee the media volume is mounted read-only. Those are mandatory operator/environment controls. Post-replay inventory comparison and real PostgreSQL concurrency/rollback integration tests remain release gates.
+This is still an isolated recovery utility, not a server route, scheduled job, or production startup hook. It does not provision or enable an isolated database or disable external egress/workers/webhooks. Those remain mandatory operator/environment controls. The read-only post-replay verifier is implemented and must be run after each restore; host-wide isolation and complete PostgreSQL concurrency/rollback coverage remain release gates.
 
 
 ## Post-replay verification evidence
