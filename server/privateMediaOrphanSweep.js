@@ -79,8 +79,10 @@ async function sweepKind(pool, {
              EXISTS (SELECT 1 FROM photo_assets WHERE storage_path = $1) AS live,
              EXISTS (SELECT 1 FROM private_photo_purge_queue WHERE storage_path = $1) AS queued,
              EXISTS (
-               SELECT 1 FROM profiles
-                WHERE $2 = ANY(COALESCE(photo_urls, ARRAY[]::text[]))
+               SELECT 1
+                 FROM profiles p
+                 CROSS JOIN LATERAL unnest(COALESCE(p.photo_urls, ARRAY[]::text[])) AS photo_url
+                WHERE lower(photo_url) = lower($2)
              ) AS visible`,
           [target, '/api/photos/' + objectId]
         )
