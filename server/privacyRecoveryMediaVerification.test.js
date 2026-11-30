@@ -132,6 +132,7 @@ test('verification confirms withdrawn gift address consent and absence of encryp
       }] };
       if (sql.includes('FROM privacy_recovery_events e')) return { rows: [giftEvent] };
       if (sql.includes('FROM profiles p') && sql.includes('unnest')) return { rows: [] };
+      if (sql.includes('FROM profile_voice_intros intro')) return { rows: [] };
       if (sql.includes('FROM gift_delivery_orders')) return { rows: [{ recipient_id: event.subject_user_id }], rowCount: 1 };
       if (sql.includes('FROM gift_address_draft_consent_events')) return { rows: [{ action: 'withdrawn' }], rowCount: 1 };
       if (sql.includes('FROM gift_address_drafts')) return { rows: [], rowCount: 0 };
