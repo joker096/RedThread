@@ -91,10 +91,9 @@ test('matched events from unsupported domains do not report replay readiness', a
   assert.equal(report.readyForDomainReplay, false);
 });
 
-test('account erasure and ad consent remain blocked even with matched subjects', async () => {
+test('account erasure remains blocked even with matched subjects', async () => {
   const eventTypes = [
-    'account_erasure_requested',
-    'ad_consent_revoked'
+    'account_erasure_requested'
   ];
   const giftOrderId = randomUUID();
   const pool = fakePool({
@@ -110,7 +109,7 @@ test('account erasure and ad consent remain blocked even with matched subjects',
   assert.equal(report.matchedCount, eventTypes.length);
   assert.equal(report.unresolvedCount, 0);
   assert.equal(report.unsupportedEventCount, eventTypes.length);
-  assert.deepEqual(report.unsupportedEventSequences, [1, 2]);
+  assert.deepEqual(report.unsupportedEventSequences, [1]);
   assert.equal(report.readyForDomainReplay, false);
 });
 
@@ -187,4 +186,21 @@ test('maps gift-order consent withdrawal as supported by the isolated replay exe
   assert.equal(report.unsupportedEventCount, 0);
   assert.equal(report.readyForDomainReplay, true);
   assert.equal(report.candidateCounts.giftOrders, 1);
+});
+
+
+test('maps ad consent revocation as supported by the isolated replay executor', async () => {
+  const pool = fakePool({
+    events: [{
+      sequence: 1, event_id: randomUUID(), event_type: 'ad_consent_revoked',
+      subject_ref: ref(userId), resource_ref: null
+    }],
+    users: [{ id: userId }]
+  });
+  const report = await runPrivacyRecoveryInventory({ pool, env });
+  assert.equal(report.matchedCount, 1);
+  assert.equal(report.byEventType.ad_consent_revoked, 1);
+  assert.equal(report.supportedEventCount, 1);
+  assert.equal(report.unsupportedEventCount, 0);
+  assert.equal(report.readyForDomainReplay, true);
 });
