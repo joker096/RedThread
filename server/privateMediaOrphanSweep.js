@@ -1,5 +1,5 @@
 import { constants } from 'node:fs';
-import { lstat, open, readdir, realpath, unlink } from 'node:fs/promises';
+import { chmod, lstat, open, readdir, realpath, unlink } from 'node:fs/promises';
 import path from 'node:path';
 import { resolvePrivatePhotoPath } from './photoPurge.js';
 import { ensurePrivateVoiceIntroStorageRoot, resolvePrivateVoiceIntroPath } from './voiceIntroStorage.js';
@@ -25,8 +25,12 @@ async function assertRealRoot(root, kind) {
     throw new Error('private_media_orphan_storage_root_unsafe:' + kind);
   }
   const info = await lstat(absolute).catch(() => null);
-  if (!info?.isDirectory() || info.isSymbolicLink() || (info.mode & 0o077) !== 0 ||
-      await realpath(absolute) !== absolute) {
+  if (!info?.isDirectory() || info.isSymbolicLink() || await realpath(absolute) !== absolute) {
+    throw new Error('private_media_orphan_storage_root_unsafe:' + kind);
+  }
+  await chmod(absolute, 0o700);
+  const secured = await lstat(absolute);
+  if (!secured.isDirectory() || secured.isSymbolicLink() || (secured.mode & 0o077) !== 0) {
     throw new Error('private_media_orphan_storage_root_unsafe:' + kind);
   }
   return absolute;
