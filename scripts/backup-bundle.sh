@@ -145,6 +145,7 @@ if [[ "$ACTUAL_LEDGER_SHA256" != "$LEDGER_SHA256" ]]; then
   exit 1
 fi
 
+
 POSTGRES_NAME="vow-postgres-$SNAPSHOT_ID.dump.age"
 MEDIA_NAME="vow-private-media-$SNAPSHOT_ID.tar.age"
 POSTGRES_FILE="$BUNDLE_DIR/postgres/$POSTGRES_NAME"
