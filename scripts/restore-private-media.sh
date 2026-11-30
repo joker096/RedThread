@@ -13,9 +13,21 @@ command -v python3 >/dev/null 2>&1 || { echo "python3 is required for safe archi
 
 CHECKSUM_FILE="${CHECKSUM_FILE:-${ARCHIVE_FILE}.sha256}"
 MAX_ENCRYPTED_ARCHIVE_BYTES="${RESTORE_MAX_ENCRYPTED_ARCHIVE_BYTES:-21474836480}"
+MAX_UNPACKED_MEDIA_BYTES="${RESTORE_MAX_UNPACKED_MEDIA_BYTES:-21474836480}"
+MAX_MEDIA_ENTRIES="${RESTORE_MAX_MEDIA_ENTRIES:-1000000}"
 if ! [[ "$MAX_ENCRYPTED_ARCHIVE_BYTES" =~ ^[1-9][0-9]{0,12}$ ]] ||
    (( MAX_ENCRYPTED_ARCHIVE_BYTES > 1099511627776 )); then
   echo "RESTORE_MAX_ENCRYPTED_ARCHIVE_BYTES must be between 1 byte and 1 TiB" >&2
+  exit 1
+fi
+if ! [[ "$MAX_UNPACKED_MEDIA_BYTES" =~ ^[1-9][0-9]{0,12}$ ]] ||
+   (( MAX_UNPACKED_MEDIA_BYTES > 1099511627776 )); then
+  echo "RESTORE_MAX_UNPACKED_MEDIA_BYTES must be between 1 byte and 1 TiB" >&2
+  exit 1
+fi
+if ! [[ "$MAX_MEDIA_ENTRIES" =~ ^[1-9][0-9]{0,7}$ ]] ||
+   (( MAX_MEDIA_ENTRIES > 10000000 )); then
+  echo "RESTORE_MAX_MEDIA_ENTRIES must be between 1 and 10000000" >&2
   exit 1
 fi
 for file in "$ARCHIVE_FILE" "$CHECKSUM_FILE" "$AGE_IDENTITY_FILE"; do
@@ -103,13 +115,22 @@ fi
 # contain only regular files and directories; links and special entries are
 # unnecessary and can redirect extraction outside the staging directory.
 age --decrypt --identity "$identity_snapshot" "$archive_snapshot" |
-  python3 -c '
+  python3 - "$MAX_UNPACKED_MEDIA_BYTES" "$MAX_MEDIA_ENTRIES" <<'PY'
 import posixpath, sys, tarfile
+max_unpacked_bytes = int(sys.argv[1])
+max_entries = int(sys.argv[2])
 seen = {}
+entry_count = 0
+total_file_bytes = 0
 try:
     with tarfile.open(fileobj=sys.stdin.buffer, mode="r|") as archive:
         for member in archive:
+            entry_count += 1
+            if entry_count > max_entries:
+                raise ValueError("archive contains too many filesystem entries")
             name = member.name
+            if len(name.encode("utf-8")) > 4096:
+                raise ValueError("archive member path is too long")
             if not name or name.startswith("/") or "\x00" in name:
                 raise ValueError("unsafe archive member path")
             parts = name.split("/")
@@ -124,6 +145,10 @@ try:
                 raise ValueError("archive member escapes staging directory")
             if not (member.isdir() or member.isfile()):
                 raise ValueError("archive contains a link or special filesystem entry")
+            if member.isfile():
+                if member.size < 0 or member.size > max_unpacked_bytes - total_file_bytes:
+                    raise ValueError("archive exceeds the configured unpacked media size limit")
+                total_file_bytes += member.size
             if normalized in seen:
                 raise ValueError("archive contains duplicate member paths")
             seen[normalized] = "directory" if member.isdir() else "file"
@@ -138,7 +163,7 @@ try:
 except Exception as error:
     print("private media archive validation failed: " + str(error), file=sys.stderr)
     sys.exit(1)
-'
+PY
 
 destination_parent="$(dirname -- "$RESTORE_DESTINATION")"
 destination_name="$(basename -- "$RESTORE_DESTINATION")"
