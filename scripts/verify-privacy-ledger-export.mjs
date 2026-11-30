@@ -127,8 +127,11 @@ export async function verifyEncryptedLedgerExport({
   ]);
   if (!archiveInfo.isFile() || archiveInfo.isSymbolicLink() || archiveInfo.size === 0 ||
       !Number.isSafeInteger(maxArchiveBytes) || maxArchiveBytes < 1 || archiveInfo.size > maxArchiveBytes ||
+      (archiveInfo.mode & 0o077) !== 0 ||
       !identityInfo.isFile() || identityInfo.isSymbolicLink() ||
-      !checksumInfo.isFile() || checksumInfo.isSymbolicLink()) {
+      identityInfo.size < 1 || identityInfo.size > 65536 || (identityInfo.mode & 0o077) !== 0 ||
+      !checksumInfo.isFile() || checksumInfo.isSymbolicLink() ||
+      checksumInfo.size < 1 || checksumInfo.size > 4096 || (checksumInfo.mode & 0o077) !== 0) {
     throw new Error('privacy_ledger_verify_input_invalid');
   }
 
