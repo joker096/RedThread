@@ -104,6 +104,44 @@ test('PostgreSQL restore preflight counts database-scoped objects outside ordina
   }
 });
 
+test('PostgreSQL restore refuses an owner role that inherits other roles', async () => {
+  const f = await fixture();
+  try {
+    const state = [
+      'vow_restore_test', '0', 'vow_restore_owner_fixture',
+      'false', 'false', 'false', 'false', 'false', 'false', 'true', 'true', 'true',
+      '1', '1', 'true', 'vow_restore_login_fixture',
+      'false', 'false', 'false', 'false', 'false', 'true', 'false', 'false', 'false',
+      '1', 'true', 'true', 'true', 'true'
+    ].join('|');
+    const result = run(f, { PSQL_RESTORE_STATE: state });
+    assert.notEqual(result.status, 0);
+    assert.match(result.stderr, /owner role membership and privilege contract/);
+    await assert.rejects(readFile(f.capture));
+  } finally {
+    await rm(f.root, { recursive: true, force: true });
+  }
+});
+
+test('PostgreSQL restore refuses an owner role granted to anyone other than the restore login', async () => {
+  const f = await fixture();
+  try {
+    const state = [
+      'vow_restore_test', '0', 'vow_restore_owner_fixture',
+      'false', 'false', 'false', 'false', 'false', 'false', 'true', 'true', 'true',
+      '0', '2', 'false', 'vow_restore_login_fixture',
+      'false', 'false', 'false', 'false', 'false', 'true', 'false', 'false', 'false',
+      '1', 'true', 'true', 'true', 'true'
+    ].join('|');
+    const result = run(f, { PSQL_RESTORE_STATE: state });
+    assert.notEqual(result.status, 0);
+    assert.match(result.stderr, /owner role membership and privilege contract/);
+    await assert.rejects(readFile(f.capture));
+  } finally {
+    await rm(f.root, { recursive: true, force: true });
+  }
+});
+
 test('PostgreSQL restore refuses a database that is not explicitly named as a Vow restore target', async () => {
   const f = await fixture();
   try {
