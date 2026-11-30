@@ -31,7 +31,7 @@ const noPhysicalFilesystem = async () => {};
 
 function makePool({ receiptRows = [event], obligations = [{
   ledger_sequence: '7', queue_name: 'private_photo', storage_path_sha256: pathDigest
-}], queuePaths = [], voiceQueuePaths = [], completionRows = [{ ledger_sequence: '7', queue_name: 'private_photo', storage_path_sha256: pathDigest }], remainingPhotos = [], livePhotoPaths = [], liveVoicePaths = [], profiles = [{ user_id: event.subject_user_id, photo_urls: [] }], l3ConsentRows = [{ withdrawn_at: new Date('2026-11-18T00:00:00.000Z') }], l3TokenRows = [], l3SubmissionRows = [], l3PurgeJobRows = [], l3QueuedObjectRows = [], pendingLedgerIntentRows = [], undeliveredOutboxRows = [], unappliedOperationRows = [], expiredGiftDraftRows = [], danglingProfilePhotoUrls = [] } = {}) {
+}], queuePaths = [], voiceQueuePaths = [], completionRows = [{ ledger_sequence: '7', queue_name: 'private_photo', storage_path_sha256: pathDigest }], remainingPhotos = [], livePhotoPaths = [], liveVoicePaths = [], profiles = [{ user_id: event.subject_user_id, photo_urls: [] }], l3ConsentRows = [{ consent_version: 2, withdrawn_at: new Date('2026-11-18T00:00:00.000Z') }], l3TokenRows = [], l3SubmissionRows = [], l3PurgeJobRows = [], l3QueuedObjectRows = [], pendingLedgerIntentRows = [], undeliveredOutboxRows = [], unappliedOperationRows = [], expiredGiftDraftRows = [], danglingProfilePhotoUrls = [], withdrawnVoiceMediaRows = [], withdrawnL3MediaRows = [], withdrawnL3TokenRows = [] } = {}) {
   const calls = [];
   const client = {
     async query(sql) {
@@ -59,6 +59,9 @@ function makePool({ receiptRows = [event], obligations = [{
       if (sql.includes('FROM privacy_recovery_replay_purge_completions')) return { rows: completionRows };
       if (sql.includes('FROM private_photo_purge_queue')) return { rows: queuePaths.map(storage_path => ({ storage_path })) };
       if (sql.includes('FROM private_voice_intro_purge_queue')) return { rows: voiceQueuePaths.map(storage_path => ({ storage_path })) };
+      if (sql.includes('LEFT JOIN profile_voice_intro_consents')) return { rows: withdrawnVoiceMediaRows };
+      if (sql.includes('FROM identity_l3_submissions submission')) return { rows: withdrawnL3MediaRows };
+      if (sql.includes('FROM identity_l3_upload_tokens token')) return { rows: withdrawnL3TokenRows };
       if (sql.includes('FROM identity_l3_consents')) return { rows: l3ConsentRows, rowCount: l3ConsentRows.length };
       if (sql.includes('FROM identity_l3_upload_tokens')) return { rows: l3TokenRows };
       if (sql.includes('FROM identity_l3_submissions')) return { rows: l3SubmissionRows };
@@ -158,6 +161,36 @@ test('verification confirms withdrawn gift address consent and absence of encryp
   assert.equal(result.complete, true);
   assert.equal(result.verifiedGiftAddressDraftWithdrawalCount, 1);
   assert.equal(calls.some(sql => sql.includes('FROM gift_address_drafts')), true);
+});
+
+test('verification blocks media retained under a withdrawn or stale voice/L3 consent', async () => {
+  const base = {
+    env: isolatedEnv,
+    storageRoots: {
+      private_photo: '/tmp', private_voice_intro: '/tmp',
+      identity_l3_media: '/tmp', identity_l3_temp: '/tmp'
+    },
+    verifyPhysicalAbsence: noPhysicalFilesystem,
+    snapshotLedgerSequence: 6,
+    throughSequence: 7
+  };
+  for (const [rows, error] of [
+    [[{ id: 'voice-intro' }], /privacy_recovery_verification_voice_media_without_active_consent/],
+    [[{ id: 'l3-submission' }], /privacy_recovery_verification_l3_media_without_active_consent/],
+    [[{ id: 'l3-token' }], /privacy_recovery_verification_l3_upload_token_without_active_consent/]
+  ]) {
+    const options = error.source.includes('voice_media')
+      ? { withdrawnVoiceMediaRows: rows }
+      : error.source.includes('l3_upload_token')
+        ? { withdrawnL3TokenRows: rows } : { withdrawnL3MediaRows: rows };
+    const { pool, calls } = makePool(options);
+    await assert.rejects(
+      verifyPrivateMediaPrivacyRecovery({ pool, ...base }),
+      error
+    );
+    assert.equal(calls.includes('ROLLBACK'), true);
+    assert.equal(calls.includes('COMMIT'), false);
+  }
 });
 
 test('verification blocks activation when a profile URL has no matching private photo asset', async () => {
@@ -320,7 +353,7 @@ test('L3 verification accepts zero retained media purge obligations', async () =
     obligations: [],
     completionRows: [],
     profiles: [],
-    l3ConsentRows: [{ withdrawn_at: new Date('2026-11-18T00:00:00.000Z') }]
+    l3ConsentRows: [{ consent_version: 2, withdrawn_at: new Date('2026-11-18T00:00:00.000Z') }]
   });
   const result = await verifyPrivateMediaPrivacyRecovery({
     pool, env: isolatedEnv, storageRoots: { private_photo: '/tmp', private_voice_intro: '/tmp', identity_l3_media: '/tmp', identity_l3_temp: '/tmp' }, verifyPhysicalAbsence: noPhysicalFilesystem, snapshotLedgerSequence: 6, throughSequence: 7
@@ -344,7 +377,7 @@ test('L3 verification rejects an outstanding purge job even when obligation rece
     obligations: [obligation],
     completionRows: [obligation],
     profiles: [],
-    l3ConsentRows: [{ withdrawn_at: new Date('2026-11-18T00:00:00.000Z') }],
+    l3ConsentRows: [{ consent_version: 2, withdrawn_at: new Date('2026-11-18T00:00:00.000Z') }],
     l3PurgeJobRows: [{ id: '123e4567-e89b-42d3-a456-426614174009' }]
   });
   await assert.rejects(
@@ -371,7 +404,7 @@ test('L3 verification accepts multiple purge obligations and matching completion
     obligations,
     completionRows: obligations,
     profiles: [],
-    l3ConsentRows: [{ withdrawn_at: new Date('2026-11-18T00:00:00.000Z') }]
+    l3ConsentRows: [{ consent_version: 2, withdrawn_at: new Date('2026-11-18T00:00:00.000Z') }]
   });
   const result = await verifyPrivateMediaPrivacyRecovery({
     pool, env: isolatedEnv, storageRoots: { private_photo: '/tmp', private_voice_intro: '/tmp', identity_l3_media: '/tmp', identity_l3_temp: '/tmp' }, verifyPhysicalAbsence: noPhysicalFilesystem, snapshotLedgerSequence: 6, throughSequence: 7
