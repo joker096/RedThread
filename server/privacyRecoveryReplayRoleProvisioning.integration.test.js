@@ -100,11 +100,11 @@ test('replay grant script provisions only the reviewed PostgreSQL table and sequ
     const adminIdentity = await admin.query('SELECT current_user AS role_name');
     adminRoleName = adminIdentity.rows[0].role_name;
 
-    await admin.query('CREATE DATABASE ' + databaseIdent);
-    databaseCreated = true;
     await admin.query('CREATE ROLE ' + ownerRoleIdent + ' NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS');
     ownerRoleCreated = true;
     await admin.query('GRANT ' + ownerRoleIdent + ' TO ' + quoteIdentifier(adminRoleName) + ' WITH SET TRUE, INHERIT FALSE');
+    await admin.query('CREATE DATABASE ' + databaseIdent + ' OWNER ' + ownerRoleIdent);
+    databaseCreated = true;
     await admin.query('CREATE ROLE ' + replayRoleIdent + ' LOGIN NOINHERIT PASSWORD ' + quoteLiteral(replayPassword) +
       ' NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS');
     replayRoleCreated = true;
@@ -114,10 +114,9 @@ test('replay grant script provisions only the reviewed PostgreSQL table and sequ
     targetAdminUrl.pathname = '/' + databaseName;
     adminTarget = new Client({ connectionString: targetAdminUrl.toString() });
     await adminTarget.connect();
-    await adminTarget.query('GRANT CREATE ON SCHEMA public TO ' + ownerRoleIdent);
-    await adminTarget.query('GRANT USAGE ON SCHEMA public TO ' + replayRoleIdent);
-    await admin.query('GRANT CONNECT ON DATABASE ' + databaseIdent + ' TO ' + replayRoleIdent);
     await adminTarget.query('SET ROLE ' + ownerRoleIdent);
+    await adminTarget.query('GRANT USAGE ON SCHEMA public TO ' + replayRoleIdent);
+    await adminTarget.query('GRANT CONNECT ON DATABASE ' + databaseIdent + ' TO ' + replayRoleIdent);
     for (const tableName of tables) {
       const idType = sequenceTables.has(tableName) ? 'bigserial' : 'integer';
       await adminTarget.query(
