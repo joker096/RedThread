@@ -184,3 +184,151 @@ test('executor rejects event types outside the private-media allowlist', async (
     /privacy_recovery_media_executor_input_invalid/
   );
 });
+
+
+test('executor replays gift order consent withdrawal, clears vault access and preserves inactive payment state', async () => {
+  const { createHmac } = await import('node:crypto');
+  const recipientId = '123e4567-e89b-42d3-a456-426614174020';
+  const senderId = '123e4567-e89b-42d3-a456-426614174021';
+  const orderId = '123e4567-e89b-42d3-a456-426614174022';
+  const eventId = '123e4567-e89b-42d3-a456-426614174023';
+  const key = 'gift-order-replay-test-key-material-that-is-long-enough';
+  const hmac = value => createHmac('sha256', key).update(value, 'utf8').digest('hex');
+  const occurredAt = new Date('2026-11-14T08:00:00.000Z');
+  const giftEvent = {
+    ledger_sequence: '78', event_id: eventId, schema_version: 1,
+    event_type: 'gift_order_consent_withdrawn',
+    subject_ref: hmac(recipientId), resource_ref: hmac(orderId),
+    occurred_at: occurredAt, received_at: new Date('2026-11-14T08:00:01.000Z')
+  };
+  const giftDigest = createHash('sha256').update(JSON.stringify([
+    '78', eventId, '1', giftEvent.event_type, giftEvent.subject_ref,
+    giftEvent.resource_ref, occurredAt.toISOString(), giftEvent.received_at.toISOString()
+  ])).digest('hex');
+  const calls = [];
+  const client = {
+    async query(sql, params = []) {
+      calls.push({ sql, params });
+      if (sql === 'BEGIN' || sql === 'COMMIT' || sql === 'ROLLBACK' ||
+          sql.includes('pg_advisory_xact_lock')) return { rowCount: null, rows: [] };
+      if (sql.includes('SELECT current_database() AS database_name')) return { rowCount: 1, rows: [{
+        database_name: 'vow_restore_test', database_role: 'vow_restore_runner'
+      }] };
+      if (sql.includes('FROM pg_roles r')) return { rowCount: 1, rows: [{
+        rolsuper: false, rolcreatedb: false, rolcreaterole: false, rolreplication: false,
+        rolbypassrls: false, rolcanlogin: true, has_role_memberships: false,
+        has_relation_write_privileges: false, has_column_write_privileges: false,
+        has_sequence_write_privileges: false, has_schema_create_privileges: false,
+        has_database_create_privilege: false
+      }] };
+      if (sql.includes('FROM privacy_recovery_replay_receipts')) return { rowCount: 0, rows: [] };
+      if (sql.includes('FROM privacy_recovery_events')) return { rowCount: 1, rows: [giftEvent] };
+      if (sql.includes('FROM gift_delivery_orders') && sql.includes('sender_id, recipient_id')) {
+        return { rowCount: 1, rows: [{ sender_id: senderId, recipient_id: recipientId }] };
+      }
+      if (sql === 'SELECT id FROM users WHERE id = $1') return { rowCount: 1, rows: [{ id: recipientId }] };
+      if (sql.includes('FROM gift_delivery_orders') && sql.includes('FOR UPDATE')) {
+        return { rowCount: 1, rows: [{
+          id: orderId, sender_id: senderId, recipient_id: recipientId,
+          status: 'address_verified', payment_status: 'voided',
+          consent_withdrawn_at: null, dispatched_at: null
+        }] };
+      }
+      if (sql.includes('UPDATE gift_delivery_orders')) return { rowCount: 1, rows: [{ id: orderId }] };
+      if (sql.includes('DELETE FROM gift_address_vault_entries')) {
+        return { rowCount: 1, rows: [{ vault_ref: 'opaque-vault-ref' }] };
+      }
+      if (sql.includes('INSERT INTO gift_address_vault_access_events')) return { rowCount: 1, rows: [] };
+      if (sql.includes('INSERT INTO gift_delivery_order_events')) return { rowCount: 1, rows: [] };
+      if (sql.includes('INSERT INTO privacy_recovery_replay_receipts')) return { rowCount: 1, rows: [] };
+      if (sql.includes('INSERT INTO privacy_recovery_replay_effects')) return { rowCount: 1, rows: [] };
+      throw new Error('unexpected_query:' + sql);
+    },
+    release() {}
+  };
+  const result = await applyPrivateMediaPrivacyRecoveryEvent({
+    pool: { async connect() { return client; } },
+    mapping: {
+      sequence: '78', eventId, eventType: giftEvent.event_type,
+      status: 'matched', subjectUserId: recipientId, resourceId: orderId
+    },
+    env: isolatedEnv,
+    pseudonymKey: key
+  });
+  assert.deepEqual(result, {
+    applied: true, alreadyApplied: false,
+    outcome: 'gift_order_consent_withdrawn'
+  });
+  const updated = calls.find(call => call.sql.includes('UPDATE gift_delivery_orders'));
+  assert.deepEqual(updated.params, [orderId, recipientId, occurredAt]);
+  assert.ok(calls.some(call => call.sql.includes('DELETE FROM gift_address_vault_entries')));
+  assert.ok(calls.some(call => call.sql.includes('INSERT INTO gift_address_vault_access_events')));
+  const audit = calls.find(call => call.sql.includes('INSERT INTO gift_delivery_order_events'));
+  assert.deepEqual(audit.params, [orderId, recipientId, 'address_verified', occurredAt]);
+  assert.ok(calls.some(call => call.sql.includes('INSERT INTO privacy_recovery_replay_receipts')));
+});
+
+test('executor refuses gift order consent replay when payment is active or uncertain', async () => {
+  const { createHmac } = await import('node:crypto');
+  const recipientId = '123e4567-e89b-42d3-a456-426614174030';
+  const senderId = '123e4567-e89b-42d3-a456-426614174031';
+  const orderId = '123e4567-e89b-42d3-a456-426614174032';
+  const eventId = '123e4567-e89b-42d3-a456-426614174033';
+  const key = 'gift-order-replay-test-key-material-that-is-long-enough';
+  const hmac = value => createHmac('sha256', key).update(value, 'utf8').digest('hex');
+  const giftEvent = {
+    ledger_sequence: '79', event_id: eventId, schema_version: 1,
+    event_type: 'gift_order_consent_withdrawn',
+    subject_ref: hmac(recipientId), resource_ref: hmac(orderId),
+    occurred_at: new Date('2026-11-14T08:00:00.000Z'),
+    received_at: new Date('2026-11-14T08:00:01.000Z')
+  };
+  const calls = [];
+  const client = {
+    async query(sql) {
+      calls.push(sql);
+      if (sql === 'BEGIN' || sql === 'COMMIT' || sql === 'ROLLBACK' ||
+          sql.includes('pg_advisory_xact_lock')) return { rowCount: null, rows: [] };
+      if (sql.includes('SELECT current_database() AS database_name')) return { rowCount: 1, rows: [{
+        database_name: 'vow_restore_test', database_role: 'vow_restore_runner'
+      }] };
+      if (sql.includes('FROM pg_roles r')) return { rowCount: 1, rows: [{
+        rolsuper: false, rolcreatedb: false, rolcreaterole: false, rolreplication: false,
+        rolbypassrls: false, rolcanlogin: true, has_role_memberships: false,
+        has_relation_write_privileges: false, has_column_write_privileges: false,
+        has_sequence_write_privileges: false, has_schema_create_privileges: false,
+        has_database_create_privilege: false
+      }] };
+      if (sql.includes('FROM privacy_recovery_replay_receipts')) return { rowCount: 0, rows: [] };
+      if (sql.includes('FROM privacy_recovery_events')) return { rowCount: 1, rows: [giftEvent] };
+      if (sql.includes('FROM gift_delivery_orders') && sql.includes('sender_id, recipient_id')) {
+        return { rowCount: 1, rows: [{ sender_id: senderId, recipient_id: recipientId }] };
+      }
+      if (sql === 'SELECT id FROM users WHERE id = $1') return { rowCount: 1, rows: [{ id: recipientId }] };
+      if (sql.includes('FROM gift_delivery_orders') && sql.includes('FOR UPDATE')) {
+        return { rowCount: 1, rows: [{
+          id: orderId, sender_id: senderId, recipient_id: recipientId,
+          status: 'address_verified', payment_status: 'authorization_pending',
+          consent_withdrawn_at: null, dispatched_at: null
+        }] };
+      }
+      throw new Error('unexpected_query:' + sql);
+    },
+    release() {}
+  };
+  await assert.rejects(
+    applyPrivateMediaPrivacyRecoveryEvent({
+      pool: { async connect() { return client; } },
+      mapping: {
+        sequence: '79', eventId, eventType: giftEvent.event_type,
+        status: 'matched', subjectUserId: recipientId, resourceId: orderId
+      },
+      env: isolatedEnv,
+      pseudonymKey: key
+    }),
+    /privacy_recovery_gift_order_consent_state_conflict/
+  );
+  assert.equal(calls.some(sql => sql.includes('UPDATE gift_delivery_orders')), false);
+  assert.equal(calls.some(sql => sql.includes('DELETE FROM gift_address_vault_entries')), false);
+  assert.ok(calls.includes('ROLLBACK'));
+});
