@@ -53,7 +53,7 @@ function run(f, overrides = {}) {
     encoding: 'utf8',
     env: {
       ...process.env,
-      PATH: `${f.bin}:${process.env.PATH || ''}`,
+      PATH: `${f.bin}:${process.env.PATH || ''}`,\n      TMPDIR: f.root,
       ARCHIVE_FILE: f.archive,
       AGE_IDENTITY_FILE: f.identity,
       RESTORE_DATABASE_URL: 'postgresql://staging-user:secret@example.invalid/vow_restore_test',
@@ -77,7 +77,7 @@ test('PostgreSQL restore verifies checksum, requires an empty staging DB and str
     assert.match(args, /--exit-on-error/);
     assert.match(args, /--single-transaction/);
     assert.match(args, /--no-owner/);
-    assert.match(args, /--no-acl/);
+    assert.match(args, /--no-acl/);\n    assert.match(args, /--no-tablespaces/);
     assert.match(args, /--role=vow_restore_owner_fixture/);
     assert.ok(args.includes('--no-acl'));
     assert.equal(args.trim().endsWith('-'), false, 'pg_restore must read the archive from stdin without a filename');
@@ -144,6 +144,33 @@ test('PostgreSQL restore refuses an owner role granted to anyone other than the 
     assert.notEqual(result.status, 0);
     assert.match(result.stderr, /owner role membership and privilege contract/);
     await assert.rejects(readFile(f.capture));
+  } finally {
+    await rm(f.root, { recursive: true, force: true });
+  }
+});
+
+test('PostgreSQL restore snapshots inputs without following symlinks and removes the private snapshot', async () => {
+  const f = await fixture();
+  try {
+    const target = path.join(f.root, 'real-archive.dump.age');
+    await writeFile(target, await readFile(f.archive), { mode: 0o600 });
+    await rm(f.archive);
+    const { symlink } = await import('node:fs/promises');
+    await symlink(target, f.archive);
+    const result = run(f);
+    assert.notEqual(result.status, 0);
+    assert.match(result.stderr, /Too many levels of symbolic links|Symbolic link not allowed|restore inputs must be private regular files/);
+    await assert.rejects(readFile(f.capture));
+    await rm(f.archive);
+    await writeFile(f.archive, 'AGE-ENCRYPTED-POSTGRES-FIXTURE', { mode: 0o600 });
+    const { createHash } = await import('node:crypto');
+    const digest = createHash('sha256').update(await readFile(f.archive)).digest('hex');
+    await writeFile(f.archive + '.sha256', digest + '  ' + path.basename(f.archive) + '\\n', { mode: 0o600 });
+    const success = run(f);
+    assert.equal(success.status, 0, success.stderr || success.stdout);
+    const entries = await readdir(f.root);
+    assert.equal(entries.some(name => name.startsWith('vow-postgres-restore.')), false,
+      'the private input snapshot must be removed after restore');
   } finally {
     await rm(f.root, { recursive: true, force: true });
   }
