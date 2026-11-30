@@ -56,7 +56,16 @@ fi
 # A snapshot must not contain a domain mutation whose Ledger event is still
 # only in the local intent/outbox. Drain all ACK-gated work before acquiring
 # the immutable external Ledger watermark.
-node "$SCRIPT_DIR/assert-privacy-ledger-backup-ready.mjs"
+BACKUP_BOUNDARY_RESULT="$(node "$SCRIPT_DIR/assert-privacy-ledger-backup-ready.mjs")" || exit $?
+MAX_ACKNOWLEDGED_SEQUENCE="$(node -e '
+  const result = JSON.parse(process.argv[1]);
+  const sequence = result.maxAcknowledgedSequence;
+  if (!Number.isSafeInteger(sequence) || sequence < 0) process.exit(78);
+  process.stdout.write(String(sequence));
+' "$BACKUP_BOUNDARY_RESULT")" || {
+  echo "Privacy Ledger backup preflight did not return a valid acknowledged watermark" >&2
+  exit 78
+}
 
 BACKUP_ROOT="${BACKUP_DIR:-./backups/bundles}"
 SNAPSHOT_ID="${BACKUP_SNAPSHOT_ID:-$(date -u +%Y%m%dT%H%M%SZ)_$$}"
@@ -106,7 +115,7 @@ mapfile -t ledger_metadata < <(node -e '
 ' "$LEDGER_EXPORT_RESULT")
 if [[ "${#ledger_metadata[@]}" -ne 4 ]]; then
   echo "privacy Ledger export metadata is incomplete" >&2
-  exit 1
+  exit 78
 fi
 LEDGER_EXPORT_PATH="${ledger_metadata[0]}"
 LEDGER_SHA256="${ledger_metadata[1]}"
@@ -126,7 +135,15 @@ if [[ ! -f "$LEDGER_FILE" || -L "$LEDGER_FILE" ||
       ! "$LEDGER_EVENT_COUNT" =~ ^(0|[1-9][0-9]*)$ ||
       "$LEDGER_EVENT_COUNT" != "$LEDGER_WATERMARK" ]]; then
   echo "privacy Ledger export artifact or watermark metadata is invalid" >&2
-  exit 1
+  exit 78
+fi
+if ! node -e '
+  const exported = BigInt(process.argv[1]);
+  const acknowledged = BigInt(process.argv[2]);
+  if (exported < acknowledged) process.exit(1);
+' "$LEDGER_WATERMARK" "$MAX_ACKNOWLEDGED_SEQUENCE"; then
+  echo "external Privacy Ledger export watermark is behind an acknowledged PostgreSQL event" >&2
+  exit 78
 fi
 ACTUAL_LEDGER_SHA256="$(sha256sum "$LEDGER_FILE" | awk '{ print $1 }')"
 if [[ "$ACTUAL_LEDGER_SHA256" != "$LEDGER_SHA256" ]]; then
