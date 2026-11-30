@@ -21,6 +21,9 @@ async function assertRealRoot(root, kind) {
     throw new Error('private_media_orphan_storage_root_missing:' + kind);
   }
   const absolute = path.resolve(root);
+  if (absolute === path.parse(absolute).root) {
+    throw new Error('private_media_orphan_storage_root_unsafe:' + kind);
+  }
   const info = await lstat(absolute).catch(() => null);
   if (!info?.isDirectory() || info.isSymbolicLink() || await realpath(absolute) !== absolute) {
     throw new Error('private_media_orphan_storage_root_unsafe:' + kind);
