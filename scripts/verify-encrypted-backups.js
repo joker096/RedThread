@@ -1,10 +1,12 @@
 import 'dotenv/config';
-import { createHash } from 'node:crypto';
+import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
 import { createReadStream } from 'node:fs';
 import { lstat, readFile, readdir } from 'node:fs/promises';
 import { spawn } from 'node:child_process';
 import path from 'node:path';
-import { pathToFileURL } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+
+const SCRIPT_DIR = path.dirname(fileURLToPath(import.meta.url));
 
 const BACKUP_SETS = Object.freeze([
   { name: 'postgres', directoryEnv: 'OPS_POSTGRES_BACKUP_DIR', pattern: /^vow-postgres-.*\.dump\.age$/ },
@@ -34,6 +36,15 @@ export async function validateEncryptedArchive(archivePath, identityPath, format
   const identityInfo = await lstat(identityPath);
   if (!identityInfo.isFile() || identityInfo.isSymbolicLink()) {
     throw new Error('backup_identity_not_a_regular_file');
+  }
+  if (format === 'ledger') {
+    const verifier = spawn('node', [path.join(SCRIPT_DIR, 'verify-privacy-ledger-export.mjs'), archivePath], {
+      env: { ...process.env, PRIVACY_LEDGER_AGE_IDENTITY_FILE: identityPath },
+      stdio: ['ignore', 'ignore', 'ignore']
+    });
+    const result = await waitForExit(verifier);
+    if (result.code !== 0) throw new Error('backup_ledger_archive_authentication_or_format_invalid');
+    return true;
   }
   if (format !== 'postgres' && format !== 'tar') {
     throw new Error('backup_archive_format_unsupported');
@@ -130,22 +141,213 @@ export async function verifyEncryptedBackupDirectory(directory, {
   return result;
 }
 
+function parseV4BundleManifest(manifestText, directoryName) {
+  const lines = manifestText.split(/\\r?\\n/);
+  if (lines.at(-1) === '') lines.pop();
+  if (lines.length !== 15 || lines[0] !== 'format=vow-backup-bundle-v4') {
+    throw new Error('backup_bundle_manifest_format_invalid');
+  }
+  const value = (index, prefix) => {
+    if (!lines[index]?.startsWith(prefix)) throw new Error('backup_bundle_manifest_field_invalid');
+    return lines[index].slice(prefix.length);
+  };
+  const snapshotId = value(1, 'snapshot_id=');
+  if (!/^[A-Za-z0-9_-]{1,64}$/.test(snapshotId) || snapshotId !== directoryName) {
+    throw new Error('backup_bundle_snapshot_identity_invalid');
+  }
+  if (value(2, 'snapshot_consistency=') !== 'writer_quiesced') {
+    throw new Error('backup_bundle_snapshot_consistency_invalid');
+  }
+  const artifacts = [
+    { name: 'postgres', relativePath: value(3, 'postgres_archive='), digest: value(4, 'postgres_sha256='), format: 'postgres' },
+    { name: 'privatePhoto', relativePath: value(5, 'private_photo_archive='), digest: value(6, 'private_photo_sha256='), format: 'tar' },
+    { name: 'privateVoice', relativePath: value(7, 'private_voice_intro_archive='), digest: value(8, 'private_voice_intro_sha256='), format: 'tar' },
+    { name: 'identityL3', relativePath: value(9, 'identity_l3_archive='), digest: value(10, 'identity_l3_sha256='), format: 'tar' },
+    { name: 'privacyLedger', relativePath: value(11, 'privacy_ledger_archive='), digest: value(12, 'privacy_ledger_sha256='), format: 'ledger' }
+  ];
+  const expectedPaths = [
+    `postgres/vow-postgres-${snapshotId}.dump.age`,
+    `private-photo/vow-private-media-${snapshotId}.tar.age`,
+    `private-voice-intro/vow-private-media-${snapshotId}.tar.age`,
+    `identity-l3/vow-private-media-${snapshotId}.tar.age`
+  ];
+  for (let index = 0; index < expectedPaths.length; index += 1) {
+    if (artifacts[index].relativePath !== expectedPaths[index]) {
+      throw new Error('backup_bundle_artifact_path_invalid');
+    }
+  }
+  if (!/^privacy-ledger\\/vow-privacy-ledger-[0-9TZ]+-seq-(0|[1-9][0-9]*)-[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89aAbB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}\\.ndjson\\.age$/.test(artifacts[4].relativePath)) {
+    throw new Error('backup_bundle_ledger_path_invalid');
+  }
+  for (const artifact of artifacts) {
+    if (!/^[a-f0-9]{64}$/i.test(artifact.digest)) {
+      throw new Error('backup_bundle_artifact_digest_invalid');
+    }
+  }
+  const watermark = value(13, 'privacy_ledger_watermark=');
+  const eventCount = value(14, 'privacy_ledger_event_count=');
+  if (!/^(0|[1-9][0-9]*)$/.test(watermark) ||
+      !/^(0|[1-9][0-9]*)$/.test(eventCount) || watermark !== eventCount) {
+    throw new Error('backup_bundle_ledger_watermark_invalid');
+  }
+  return { snapshotId, artifacts };
+}
+
+async function verifyBundleManifest(bundleDirectory, { manifestHmacSecret }) {
+  if (typeof manifestHmacSecret !== 'string' || manifestHmacSecret.length < 32) {
+    throw new Error('backup_manifest_hmac_secret_not_configured');
+  }
+  const manifestPath = path.join(bundleDirectory, 'manifest.txt');
+  const checksumPath = path.join(bundleDirectory, 'manifest.sha256');
+  const hmacPath = path.join(bundleDirectory, 'manifest.hmac');
+  for (const file of [manifestPath, checksumPath, hmacPath]) {
+    const info = await lstat(file);
+    if (!info.isFile() || info.isSymbolicLink()) {
+      throw new Error('backup_bundle_manifest_artifact_not_a_regular_file');
+    }
+  }
+  const [manifestBytes, checksumText, hmacText] = await Promise.all([
+    readFile(manifestPath), readFile(checksumPath, 'utf8'), readFile(hmacPath, 'utf8')
+  ]);
+  const checksumLines = checksumText.trimEnd().split(/\\r?\\n/);
+  const expectedChecksumNames = new Set(['manifest.txt', 'manifest.hmac']);
+  if (checksumLines.length !== 2) throw new Error('backup_bundle_manifest_checksum_invalid');
+  for (const line of checksumLines) {
+    const match = line.match(/^([a-f0-9]{64})\\s+\\*?(manifest\\.txt|manifest\\.hmac)$/i);
+    if (!match || !expectedChecksumNames.delete(match[2])) {
+      throw new Error('backup_bundle_manifest_checksum_invalid');
+    }
+    const fileBytes = match[2] === 'manifest.txt' ? manifestBytes : Buffer.from(hmacText, 'utf8');
+    const actual = createHash('sha256').update(fileBytes).digest('hex');
+    if (actual.toLowerCase() !== match[1].toLowerCase()) {
+      throw new Error('backup_bundle_manifest_checksum_mismatch');
+    }
+  }
+  if (expectedChecksumNames.size !== 0) throw new Error('backup_bundle_manifest_checksum_invalid');
+  const expectedHmac = createHmac('sha256', manifestHmacSecret).update(manifestBytes).digest();
+  const actualText = hmacText.trim();
+  if (!/^[a-f0-9]{64}$/i.test(actualText)) throw new Error('backup_bundle_manifest_authentication_failed');
+  const actualHmac = Buffer.from(actualText, 'hex');
+  if (actualHmac.length !== expectedHmac.length || !timingSafeEqual(actualHmac, expectedHmac)) {
+    throw new Error('backup_bundle_manifest_authentication_failed');
+  }
+  return manifestBytes.toString('utf8');
+}
+
+export async function verifyEncryptedBackupBundleDirectory(directory, {
+  name = 'bundle',
+  manifestHmacSecret,
+  ageIdentityFile,
+  archiveValidator = validateEncryptedArchive,
+  latestOnly = false
+} = {}) {
+  if (!directory) return { name, status: 'not_configured', checked: 0, bundlesChecked: 0, failures: [] };
+  const root = path.resolve(directory);
+  let rootInfo;
+  try {
+    rootInfo = await lstat(root);
+  } catch (error) {
+    return { name, status: 'failed', checked: 0, bundlesChecked: 0, failures: [error?.code === 'ENOENT' ? 'backup_bundle_directory_missing' : 'backup_bundle_directory_unreadable'] };
+  }
+  if (!rootInfo.isDirectory() || rootInfo.isSymbolicLink()) {
+    return { name, status: 'failed', checked: 0, bundlesChecked: 0, failures: ['backup_bundle_directory_not_a_real_directory'] };
+  }
+  if (ageIdentityFile) {
+    try {
+      const identityInfo = await lstat(ageIdentityFile);
+      if (!identityInfo.isFile() || identityInfo.isSymbolicLink()) throw new Error('backup_identity_not_a_regular_file');
+    } catch (error) {
+      return { name, status: 'failed', checked: 0, bundlesChecked: 0, failures: [error?.message || 'backup_identity_unreadable'] };
+    }
+  }
+  const failures = [];
+  let checked = 0;
+  let cryptographicallyChecked = 0;
+  let bundlesChecked = 0;
+  let latest = null;
+  let latestMtimeMs = null;
+  const entries = await readdir(root, { withFileTypes: true });
+  const bundles = [];
+  for (const entry of entries) {
+    if (!/^[A-Za-z0-9_-]{1,64}$/.test(entry.name)) continue;
+    const entryPath = path.join(root, entry.name);
+    const info = await lstat(entryPath);
+    if (info.isSymbolicLink() || !info.isDirectory()) {
+      failures.push('backup_bundle_snapshot_not_a_real_directory:' + entry.name);
+      continue;
+    }
+    bundles.push({ name: entry.name, path: entryPath, mtimeMs: info.mtimeMs });
+  }
+  bundles.sort((a, b) => b.mtimeMs - a.mtimeMs);
+  const selected = latestOnly ? bundles.slice(0, 1) : bundles;
+  if (selected.length === 0 && failures.length === 0) failures.push('no_backup_bundle_found');
+  for (const bundle of selected) {
+    try {
+      const manifestText = await verifyBundleManifest(bundle.path, { manifestHmacSecret });
+      const parsed = parseV4BundleManifest(manifestText, bundle.name);
+      for (const artifact of parsed.artifacts) {
+        const archivePath = path.join(bundle.path, artifact.relativePath);
+        const checksumPath = archivePath + '.sha256';
+        const [archiveInfo, checksumInfo] = await Promise.all([lstat(archivePath), lstat(checksumPath)]);
+        if (archiveInfo.isSymbolicLink() || !archiveInfo.isFile()) throw new Error('backup_bundle_archive_not_a_regular_file');
+        if (checksumInfo.isSymbolicLink() || !checksumInfo.isFile()) throw new Error('backup_bundle_checksum_not_a_regular_file');
+        const checksumText = await readFile(checksumPath, 'utf8');
+        const checksumMatch = checksumText.match(/^([a-f0-9]{64})\\s+\\*?([^\\r\\n]+)\\s*$/i);
+        if (!checksumMatch || checksumMatch[2] !== path.basename(artifact.relativePath)) {
+          throw new Error('backup_bundle_checksum_malformed_or_filename_mismatch');
+        }
+        const actualDigest = await sha256File(archivePath);
+        if (actualDigest.toLowerCase() !== artifact.digest.toLowerCase() ||
+            actualDigest.toLowerCase() !== checksumMatch[1].toLowerCase()) {
+          throw new Error('backup_bundle_artifact_checksum_mismatch:' + artifact.name);
+        }
+        if (ageIdentityFile) {
+          await archiveValidator(archivePath, ageIdentityFile, artifact.format);
+          cryptographicallyChecked += 1;
+        }
+        checked += 1;
+      }
+      bundlesChecked += 1;
+      if (!latest) {
+        latest = bundle.name;
+        latestMtimeMs = bundle.mtimeMs;
+      }
+    } catch (error) {
+      failures.push(bundle.name + ':' + (error?.message || 'backup_bundle_verification_failed'));
+    }
+  }
+  const result = {
+    name, status: failures.length ? 'failed' : 'verified',
+    checked, bundlesChecked, failures, latest, latestMtimeMs
+  };
+  if (ageIdentityFile) result.cryptographicallyChecked = cryptographicallyChecked;
+  return result;
+}
+
 export async function verifyConfiguredEncryptedBackups(env = process.env) {
-  const results = [];
+  const bundle = await verifyEncryptedBackupBundleDirectory(env.OPS_BACKUP_BUNDLE_DIR, {
+    name: 'bundle',
+    manifestHmacSecret: env.BACKUP_MANIFEST_HMAC_SECRET,
+    ageIdentityFile: env.AGE_IDENTITY_FILE
+  });
+  const legacyResults = [];
   for (const set of BACKUP_SETS) {
-    results.push(await verifyEncryptedBackupDirectory(env[set.directoryEnv], {
+    legacyResults.push(await verifyEncryptedBackupDirectory(env[set.directoryEnv], {
       name: set.name,
       pattern: set.pattern,
       ageIdentityFile: env.AGE_IDENTITY_FILE
     }));
   }
-  const configured = results.filter(result => result.status !== 'not_configured');
+  const configuredLegacy = legacyResults.filter(result => result.status !== 'not_configured');
+  const status = bundle.status === 'failed' || configuredLegacy.some(result => result.status === 'failed')
+    ? 'failed'
+    : bundle.status === 'verified' ? 'verified'
+      : configuredLegacy.length ? 'partially_configured' : 'not_configured';
   return {
-    status: results.some(result => result.status === 'failed') ? 'failed'
-      : configured.length === 0 ? 'not_configured'
-        : configured.length !== results.length ? 'partially_configured' : 'verified',
+    status,
     cryptographic_validation: env.AGE_IDENTITY_FILE ? 'enabled' : 'not_configured',
-    results
+    manifest_authentication: env.BACKUP_MANIFEST_HMAC_SECRET ? 'enabled' : 'not_configured',
+    results: [bundle, ...legacyResults]
   };
 }
 
