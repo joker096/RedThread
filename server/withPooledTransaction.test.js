@@ -96,6 +96,22 @@ test('pooled transaction rolls back a failed COMMIT and preserves its original e
   assert.equal(fixture.releaseError, undefined);
 });
 
+test('pooled transaction destroys a client when rollback after failed COMMIT also fails', async () => {
+  const commitFailure = new Error('commit outcome unknown');
+  const rollbackFailure = new Error('rollback connection lost');
+  const fixture = createPool({ commitError: commitFailure, rollbackError: rollbackFailure });
+
+  await assert.rejects(
+    withPooledTransaction(fixture.pool, async () => 'result'),
+    error => error === commitFailure
+  );
+
+  assert.deepEqual(fixture.calls, ['BEGIN', 'COMMIT', 'ROLLBACK']);
+  assert.equal(fixture.released, true);
+  assert.equal(fixture.releaseError, rollbackFailure,
+    'a connection with an unknown transaction state must be destroyed');
+});
+
 test('manual rollback helper destroys a client when rollback fails', async () => {
   const { rollbackPooledTransaction } = await import('./withPooledTransaction.js');
   const failure = new Error('rollback connection lost');
