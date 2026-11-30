@@ -40,6 +40,18 @@ A clean-database CI migration run does not prove that migration 136 has been app
 
 The database trigger is a safety backstop, **not a replacement for the authenticated account-deletion workflow**. The HTTP workflow additionally cancels Paddle billing where required, revokes sessions, removes identity-verification and consent records, clears account preferences and interaction records, redacts the deleted user's messages, closes matches, and applies gift-payment safety reconciliation. Any future administrative/background deletion workflow must call the same deletion service or explicitly perform these additional steps. A direct SQL status update alone does not cancel an external Paddle subscription.
 
+## Gift-order and consent evidence
+
+The account tombstone path deletes temporary gift-address drafts and encrypted vault payloads, clears the live address pointer where the order's fulfilment state permits it, and retains order/payment/consent/access evidence. Gift-order events, temporary-address consent events and vault-access events are audit records, not address storage: they must not contain address fields, phone numbers, coordinates, ciphertext or delivery instructions. Their actor snapshots are opaque UUID references; live actor foreign keys may be nulled by account erasure without rewriting the snapshots.
+
+The event tables are protected against row mutation and bulk truncation. This does not establish a retention period. The repository currently has no approved automatic expiry policy for retained gift financial/consent evidence, so do not delete it by ad-hoc SQL or infer that a tombstone may be physically removed merely because profile data was scrubbed.
+
+## Provider verification documents
+
+Provider verification rows contain private object-storage keys, not document bytes. Deleting a document row before confirming external-object deletion would lose the only locator needed to purge the file. Direct DELETE and TRUNCATE (including cascading TRUNCATE of provider rows) are therefore blocked. The repository does not yet provide a durable provider-document purge queue, storage adapter, worker, or physical-deletion completion receipt. Provider documents and their owning provider/user rows must remain until that workflow is implemented and verified; do not bypass the guard or claim provider-document erasure is complete.
+
+Before release, the provider workflow must define the storage backend and private root/bucket, enqueue a durable purge obligation before removing the document pointer, use bounded leases/retries, verify object absence, record an immutable completion receipt, and include replicas/versioned objects and backup expiry in the erasure evidence. No retention duration is assumed here.
+
 ## Limited retention and legal review
 
 A minimal non-discoverable relational tombstone remains for referential integrity. Paddle customer/subscription and transaction references, user reports, moderation decisions, gift-order/payment evidence and related audit records may be needed for payment reconciliation, disputes, abuse investigations or legal obligations. They must be access-restricted and retained only for an approved, jurisdiction-specific period. The repository does not yet define those retention periods; obtain legal approval before production launch. This document is not a legal determination that records may be kept indefinitely.
