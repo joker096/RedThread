@@ -63,7 +63,7 @@ rm -f "$temporary_input"
     assert.ok(backupName, 'encrypted backup artifact should be created');
     assert.ok(files.includes(`${backupName}.sha256`), 'encrypted artifact checksum should be written');
     const sidecar = await readFile(path.join(backupDir, `${backupName}.sha256`), 'utf8');
-    assert.ok(sidecar.endsWith('  ' + backupName + '\\n'), 'checksum sidecar must use a portable relative filename');
+    assert.ok(sidecar.endsWith('  ' + backupName + '\n'), 'checksum sidecar must use a portable relative filename');
     assert.equal(files.some(name => name.endsWith('.tmp') || name.endsWith('.input')), false,
       'temporary plaintext/intermediate files must be removed');
 
