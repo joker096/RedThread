@@ -142,6 +142,9 @@ export async function assertPrivacyRecoveryReplayTarget(client, env = process.en
               SELECT 1 FROM pg_auth_members m WHERE m.member = r.oid
             ) AS has_role_memberships,
             EXISTS (
+              SELECT 1 FROM pg_auth_members m WHERE m.roleid = r.oid
+            ) AS has_role_grantees,
+            EXISTS (
               SELECT 1
                 FROM pg_class c
                 JOIN pg_namespace n ON n.oid = c.relnamespace
@@ -228,7 +231,7 @@ export async function assertPrivacyRecoveryReplayTarget(client, env = process.en
   const role = privileges.rows?.[0];
   if (!role ||
       role.rolsuper || role.rolcreatedb || role.rolcreaterole || role.rolreplication ||
-      role.rolbypassrls || !role.rolcanlogin || role.has_role_memberships ||
+      role.rolbypassrls || !role.rolcanlogin || role.has_role_memberships || role.has_role_grantees ||
       role.has_relation_write_outside_allowlist || role.has_unsafe_relation_privileges ||
       role.has_sequence_write_outside_allowlist || role.has_sequence_update_privileges ||
       role.owns_relations || role.has_schema_create_privileges ||
