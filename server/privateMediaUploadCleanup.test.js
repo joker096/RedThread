@@ -38,6 +38,18 @@ test('cleanup tolerates an already absent file and reports other unlink failures
   }), 'cleanup_failed');
 });
 
+test('cleanup never unlinks an existing target when exclusive publication did not complete', async () => {
+  let unlinkCalls = 0;
+  const result = await cleanupPrivateMediaUploadAfterFailure({
+    fileWriteCompleted: false,
+    commitAttempted: false,
+    filePath: '/private/media/pre-existing-object.enc',
+    unlinkFile: async () => { unlinkCalls += 1; }
+  });
+  assert.equal(result, 'not_written');
+  assert.equal(unlinkCalls, 0);
+});
+
 test('cleanup does nothing when no file was published', async () => {
   let unlinkCalls = 0;
   assert.equal(await cleanupPrivateMediaUploadAfterFailure({
