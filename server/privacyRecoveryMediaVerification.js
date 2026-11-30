@@ -7,7 +7,8 @@ const OUTCOMES = Object.freeze({
   voice_intro_erasure_requested: ['voice_intro_erasure_queued', 'voice'],
   voice_intro_consent_withdrawn: ['voice_intro_consent_withdrawn', 'voice_consent'],
   identity_l3_consent_withdrawn: ['identity_l3_consent_withdrawn', 'identity_l3_consent'],
-  gift_address_draft_consent_withdrawn: ['gift_address_draft_consent_withdrawn', 'gift_address_draft']
+  gift_address_draft_consent_withdrawn: ['gift_address_draft_consent_withdrawn', 'gift_address_draft'],
+  gift_order_consent_withdrawn: ['gift_order_consent_withdrawn', 'gift_order_consent']
 });
 
 function eventDigest(row) {
@@ -82,7 +83,7 @@ export async function verifyPrivateMediaPrivacyRecovery({
           row.outcome_code !== expected[0] || row.event_digest !== eventDigest(row)) {
         throw new Error('privacy_recovery_verification_receipt_mismatch');
       }
-      const zeroPurge = ['voice_consent', 'gift_address_draft'].includes(expected[1]);
+      const zeroPurge = ['voice_consent', 'gift_address_draft', 'gift_order_consent'].includes(expected[1]);
       const resourceMissing = ['voice_consent', 'identity_l3_consent'].includes(expected[1])
         ? row.resource_id !== null
         : expected[1] === 'gift_address_draft' ? !row.resource_id : !row.resource_id;
@@ -199,6 +200,47 @@ export async function verifyPrivateMediaPrivacyRecovery({
       );
       if (draft.rowCount !== 0) {
         throw new Error('privacy_recovery_verification_gift_address_draft_remains');
+      }
+    }
+
+    const giftOrderConsentEffects = effects.filter(row => row.event_type === 'gift_order_consent_withdrawn');
+    for (const effect of giftOrderConsentEffects) {
+      const order = await client.query(
+        `SELECT recipient_id, status, consent_withdrawn_at,
+                address_vault_ref, address_verified_at, payment_status
+           FROM gift_delivery_orders
+          WHERE id = $1`,
+        [effect.resource_id]
+      );
+      const row = order.rows[0];
+      const sourceEvent = events.find(event =>
+        event.event_type === 'gift_order_consent_withdrawn' &&
+        String(event.ledger_sequence) === String(effect.ledger_sequence)
+      );
+      if (!row || !sourceEvent || row.recipient_id !== effect.subject_user_id ||
+          row.status !== 'cancelled' || !row.consent_withdrawn_at ||
+          new Date(row.consent_withdrawn_at).getTime() !== new Date(sourceEvent.occurred_at).getTime() ||
+          row.address_vault_ref != null || row.address_verified_at != null ||
+          !['not_started', 'failed', 'voided'].includes(row.payment_status)) {
+        throw new Error('privacy_recovery_verification_gift_order_consent_state_invalid');
+      }
+      const vault = await client.query(
+        'SELECT order_id FROM gift_address_vault_entries WHERE order_id = $1 AND recipient_user_id = $2',
+        [effect.resource_id, effect.subject_user_id]
+      );
+      if ((vault.rows || []).length) {
+        throw new Error('privacy_recovery_verification_gift_order_address_vault_remains');
+      }
+      const audit = await client.query(
+        `SELECT event_type, from_status, to_status
+           FROM gift_delivery_order_events
+          WHERE order_id = $1 AND event_type = 'consent_withdrawn'
+          ORDER BY id DESC LIMIT 1`,
+        [effect.resource_id]
+      );
+      if (audit.rowCount !== 1 || audit.rows[0].to_status !== 'cancelled' ||
+          !['recipient_accepted', 'address_verified'].includes(audit.rows[0].from_status)) {
+        throw new Error('privacy_recovery_verification_gift_order_withdrawal_audit_missing');
       }
     }
 
