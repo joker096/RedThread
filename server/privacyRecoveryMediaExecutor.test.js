@@ -157,6 +157,12 @@ test('executor replays gift address draft consent withdrawal under recipient and
   assert.equal(calls.some(call => call.sql.includes('DELETE FROM gift_address_drafts')), true);
   assert.equal(calls.some(call => call.sql.includes('INSERT INTO gift_address_draft_consent_events')), true);
   assert.equal(calls.some(call => call.sql.includes('INSERT INTO privacy_recovery_replay_receipts')), true);
+  const replayContext = calls.find(call => call.sql.includes("set_config('app.privacy_recovery_replay_event_id'"));
+  assert.deepEqual(replayContext?.params, [eventId]);
+  const consentWithdrawal = calls.find(call => call.sql.includes('INSERT INTO gift_address_draft_consent_events'));
+  assert.equal(consentWithdrawal?.params?.[3], null,
+    'replay must preserve the original unknown actor instead of attributing the withdrawal to the recipient');
+
 });
 
 test('executor rejects event types outside the private-media allowlist', async () => {
