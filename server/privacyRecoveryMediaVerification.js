@@ -85,9 +85,9 @@ export async function verifyPrivateMediaPrivacyRecovery({
         throw new Error('privacy_recovery_verification_receipt_mismatch');
       }
       const zeroPurge = ['voice_consent', 'gift_address_draft', 'gift_order_consent', 'ad_consent'].includes(expected[1]);
-      const resourceMissing = ['voice_consent', 'identity_l3_consent'].includes(expected[1])
+      const resourceMissing = ['voice_consent', 'identity_l3_consent', 'ad_consent'].includes(expected[1])
         ? row.resource_id !== null
-        : ['gift_address_draft', 'gift_order_consent'].includes(expected[1]) ? !row.resource_id : !row.resource_id;
+        : !row.resource_id;
       const purgeCount = Number(row.purge_count);
       if (!row.subject_user_id || resourceMissing ||
           !Number.isSafeInteger(purgeCount) || purgeCount < 0 ||
