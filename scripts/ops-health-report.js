@@ -202,11 +202,22 @@ export async function inspectBackupBundleDirectory(directory, {
   thresholds = OPS_HEALTH_DEFAULTS
 } = {}) {
   if (!directory) return { status: 'not_configured', configured: false, latest: null, ageHours: null, reason: null };
-  const verification = await verifyEncryptedBackupBundleDirectory(directory, {
-    name: 'bundle',
-    manifestHmacSecret,
-    latestOnly: true
-  });
+  let verification;
+  try {
+    verification = await verifyEncryptedBackupBundleDirectory(directory, {
+      name: 'bundle',
+      manifestHmacSecret,
+      latestOnly: true
+    });
+  } catch (error) {
+    return {
+      status: 'critical',
+      configured: true,
+      latest: null,
+      ageHours: null,
+      reason: error?.code === 'EACCES' ? 'backup_bundle_directory_unreadable' : 'backup_bundle_verification_failed'
+    };
+  }
   if (verification.status !== 'verified' || !Number.isFinite(verification.latestMtimeMs)) {
     return {
       status: 'critical',
