@@ -122,7 +122,7 @@ const REPLAY_SEQUENCE_NAMES = Object.freeze(["gift_delivery_order_events_id_seq"
  */
 export async function assertPrivacyRecoveryReplayTarget(client, env = process.env) {
   assertPrivacyRecoveryRestoreTargetConfig(env);
-  if (!/^vow_restore_replay_[a-z0-9_]{1,48}$/.test(env.PRIVACY_RECOVERY_RESTORE_DATABASE_ROLE || '')) {
+  if (!/^vow_restore_replay_[a-z0-9_]{1,36}$/.test(env.PRIVACY_RECOVERY_RESTORE_DATABASE_ROLE || '')) {
     throw new Error('privacy_recovery_replay_role_name_invalid');
   }
   const identity = await client.query(
