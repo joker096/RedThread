@@ -48,7 +48,7 @@ test('physical attestation rejects an object that remains in any of the three st
         : queueName === 'private_voice_intro' ? ids.voice + '.enc' : ids.l3;
       const locator = queueName === 'identity_l3_media'
         ? filename : path.join(roots[queueName], filename);
-      await writeFile(path.join(roots[queueName], filename), 'synthetic encrypted fixture');
+      await writeFile(path.join(roots[queueName], filename), 'synthetic encrypted fixture', { mode: 0o600 });
       await assert.rejects(
         verifyPhysicalPurgeAbsence({
           obligations: [{ queue_name: queueName, storage_path_sha256: sha(locator) }],
@@ -132,7 +132,7 @@ test('physical attestation rejects malformed or unsupported obligations', async 
 test('physical attestation rejects abandoned encrypted L3 staging objects', async () => {
   const { base, roots } = await fixture();
   try {
-    await writeFile(path.join(roots.identity_l3_media, '.tmp-' + ids.l3), 'partial encrypted upload');
+    await writeFile(path.join(roots.identity_l3_media, '.tmp-' + ids.l3), 'partial encrypted upload', { mode: 0o600 });
     await assert.rejects(
       verifyPhysicalPurgeAbsence({
         obligations: [],
@@ -149,7 +149,7 @@ test('physical attestation rejects abandoned encrypted L3 staging objects', asyn
 test('physical attestation rejects any leftover plaintext L3 scratch entry', async () => {
   const { base, roots } = await fixture();
   try {
-    await writeFile(path.join(roots.identity_l3_temp, '.decrypt-' + ids.l3), 'synthetic plaintext staging fixture');
+    await writeFile(path.join(roots.identity_l3_temp, '.decrypt-' + ids.l3), 'synthetic plaintext staging fixture', { mode: 0o600 });
     await assert.rejects(
       verifyPhysicalPurgeAbsence({ obligations: [], storageRoots: roots }),
       /privacy_recovery_physical_temporary_object_remains:identity_l3_temp/
@@ -194,7 +194,7 @@ test('physical attestation rejects generated UUID objects absent from both oblig
     try {
       const filename = queueName === 'private_photo' ? ids.photo + '.jpg'
         : queueName === 'private_voice_intro' ? ids.voice + '.enc' : ids.l3;
-      await writeFile(path.join(roots[queueName], filename), 'orphan encrypted object');
+      await writeFile(path.join(roots[queueName], filename), 'orphan encrypted object', { mode: 0o600 });
       await assert.rejects(
         verifyPhysicalPurgeAbsence({
           obligations: [],
@@ -215,9 +215,9 @@ test('physical attestation permits only generated files referenced by restored l
     const photoPath = path.join(roots.private_photo, ids.photo + '.jpg');
     const voicePath = path.join(roots.private_voice_intro, ids.voice + '.enc');
     const l3Key = ids.l3;
-    await writeFile(photoPath, 'live photo');
-    await writeFile(voicePath, 'live voice');
-    await writeFile(path.join(roots.identity_l3_media, l3Key), 'live L3 media');
+    await writeFile(photoPath, 'live photo', { mode: 0o600 });
+    await writeFile(voicePath, 'live voice', { mode: 0o600 });
+    await writeFile(path.join(roots.identity_l3_media, l3Key), 'live L3 media', { mode: 0o600 });
     const result = await verifyPhysicalPurgeAbsence({
       obligations: [],
       storageRoots: roots,
@@ -262,7 +262,7 @@ test('physical attestation rejects a still-present object even when it is known 
   const { base, roots } = await fixture();
   try {
     const voicePath = path.join(roots.private_voice_intro, ids.voice + '.enc');
-    await writeFile(voicePath, 'queued for purge');
+    await writeFile(voicePath, 'queued for purge', { mode: 0o600 });
     await assert.rejects(
       verifyPhysicalPurgeAbsence({
         obligations: [],
@@ -280,7 +280,7 @@ test('physical attestation rejects a still-present object even when it is known 
 test('physical attestation rejects unrecognized entries instead of silently skipping them', async () => {
   const { base, roots } = await fixture();
   try {
-    await writeFile(path.join(roots.private_photo, 'unexpected.bin'), 'unknown media');
+    await writeFile(path.join(roots.private_photo, 'unexpected.bin'), 'unknown media', { mode: 0o600 });
     await assert.rejects(
       verifyPhysicalPurgeAbsence({
         obligations: [],
