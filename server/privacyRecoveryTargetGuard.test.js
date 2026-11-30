@@ -173,6 +173,7 @@ test('replay target rejects any write privilege outside the allowlist or any dan
     { has_sequence_write_outside_allowlist: true },
     { has_sequence_update_privileges: true },
     { owns_relations: true },
+    { owns_database_objects: true },
     { has_schema_create_privileges: true },
     { has_security_definer_execute_privileges: true },
     { has_database_create_privilege: true },
