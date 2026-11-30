@@ -199,6 +199,15 @@ export async function verifyPrivateMediaPrivacyRecovery({
       }
     }
 
+    const expiredGiftDrafts = await client.query(
+      `SELECT order_id FROM gift_address_drafts
+        WHERE expires_at <= statement_timestamp()
+        LIMIT 1`
+    );
+    if ((expiredGiftDrafts.rows || []).length) {
+      throw new Error('privacy_recovery_verification_expired_gift_address_draft_remains');
+    }
+
     const obligationsResult = await client.query(
       `SELECT ledger_sequence, queue_name, storage_path_sha256
          FROM privacy_recovery_replay_purge_obligations
