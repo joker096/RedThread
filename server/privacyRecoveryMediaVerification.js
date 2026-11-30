@@ -262,7 +262,7 @@ export async function verifyPrivateMediaPrivacyRecovery({
          FROM profile_voice_intros intro
          LEFT JOIN profile_voice_intro_consents consent ON consent.user_id = intro.user_id
         WHERE consent.user_id IS NULL OR consent.withdrawn_at IS NOT NULL
-           OR consent.consent_version <> '1'
+           OR COALESCE(consent.consent_version, '') <> '1'
         LIMIT 1`
     );
     if ((withdrawnVoiceMedia.rows || []).length) {
@@ -277,7 +277,7 @@ export async function verifyPrivateMediaPrivacyRecovery({
           OR submission.storage_object_key IS NOT NULL
         )
           AND (consent.user_id IS NULL OR consent.withdrawn_at IS NOT NULL
-               OR consent.consent_version <> 2)
+               OR COALESCE(consent.consent_version, 0) <> 2)
         LIMIT 1`
     );
     if ((withdrawnL3Media.rows || []).length) {
