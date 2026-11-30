@@ -67,6 +67,10 @@ test('private media restore verifies checksum and extracts into a new private st
   try {
     const result = run(f);
     assert.equal(result.status, 0, result.stderr || result.stdout);
+    const restoreScript = await readFile(script, 'utf8');
+    assert.equal((restoreScript.match(/age --decrypt --identity \/proc\/self\/fd\/7/g) || []).length, 2,
+      'both validation and extraction decryptions must use the unlinked inherited identity descriptor');
+    assert.doesNotMatch(restoreScript, /age --decrypt --identity "\$identity_snapshot"/);
     assert.equal(await readFile(path.join(f.destination, 'photo-fixture.txt'), 'utf8'), 'private-photo-fixture');
     assert.equal((await lstat(f.destination)).mode & 0o777, 0o700);
     assert.equal(await readFile(path.join(f.destination, '.vow-restore-pending'), 'utf8'), '',
