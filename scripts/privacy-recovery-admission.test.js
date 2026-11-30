@@ -362,7 +362,6 @@ fi
   });
 
   await t.test('snapshot mode quiesces writers until both capture commands finish, then reopens admission', async () => {
-    const snapshotReady = path.join((await mkdtemp(path.join(os.tmpdir(), 'vow-privacy-admission-root-'))), 'unused');
     const f = await fixture({
       resume: `#!/usr/bin/env bash
 set -eu
