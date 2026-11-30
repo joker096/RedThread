@@ -415,6 +415,7 @@ export async function applyPrivateMediaPrivacyRecoveryEvent({
                 consent_withdrawn_at, dispatched_at
            FROM gift_delivery_orders
           WHERE id = $1 AND recipient_id = $2
+          FOR UPDATE
 `,
         [mapping.resourceId, mapping.subjectUserId]
       );
