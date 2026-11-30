@@ -151,7 +151,7 @@ test('bundle health is critical when manifest HMAC is unavailable or invalid', a
   try {
     const bundleDir = await addBundle(root);
     const missingSecret = await inspectBackupBundleDirectory(root, {
-      manifestHmacSecret: undefined,
+      manifestHmacSecret: '',
       now: new Date('2026-11-30T12:00:00.000Z')
     });
     assert.equal(missingSecret.status, 'critical');
