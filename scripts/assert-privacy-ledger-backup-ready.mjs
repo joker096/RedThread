@@ -12,7 +12,11 @@ export async function assertPrivacyLedgerBackupReady(pool) {
        (SELECT COUNT(*) FROM privacy_recovery_ledger_intents)::bigint AS pending_intents,
        (SELECT COUNT(*) FROM privacy_recovery_ledger_outbox WHERE status <> 'acknowledged')::bigint AS undelivered_outbox,
        (SELECT COUNT(*) FROM privacy_recovery_operations WHERE status <> 'applied')::bigint AS unapplied_operations,
-       (SELECT COUNT(*) FROM gift_address_drafts WHERE expires_at <= statement_timestamp())::bigint AS expired_gift_drafts`
+       (SELECT COUNT(*) FROM gift_address_drafts WHERE expires_at <= statement_timestamp())::bigint AS expired_gift_drafts,
+       GREATEST(
+         (SELECT COALESCE(MAX(ledger_sequence), 0) FROM privacy_recovery_ledger_outbox WHERE status = 'acknowledged'),
+         (SELECT COALESCE(MAX(ledger_sequence), 0) FROM privacy_recovery_operations WHERE status = 'applied')
+       )::bigint AS max_acknowledged_sequence`
   );
   const row = result.rows?.[0];
   if (!row) throw new Error('privacy_ledger_backup_preflight_result_missing');
@@ -20,7 +24,8 @@ export async function assertPrivacyLedgerBackupReady(pool) {
     pendingIntents: Number(row.pending_intents),
     undeliveredOutbox: Number(row.undelivered_outbox),
     unappliedOperations: Number(row.unapplied_operations),
-    expiredGiftDrafts: Number(row.expired_gift_drafts)
+    expiredGiftDrafts: Number(row.expired_gift_drafts),
+    maxAcknowledgedSequence: Number(row.max_acknowledged_sequence)
   };
   if (Object.values(counts).some(value => !Number.isSafeInteger(value) || value < 0)) {
     throw new Error('privacy_ledger_backup_preflight_count_invalid');
@@ -43,7 +48,7 @@ async function main() {
   });
   try {
     const counts = await assertPrivacyLedgerBackupReady(pool);
-    process.stdout.write('Privacy Ledger backup boundary ready: ' + JSON.stringify(counts) + '\n');
+    process.stdout.write(JSON.stringify(counts) + '\n');
   } finally {
     await pool.end();
   }
