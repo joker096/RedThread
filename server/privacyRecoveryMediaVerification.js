@@ -241,6 +241,19 @@ export async function verifyPrivateMediaPrivacyRecovery({
     if (typeof verifyPhysicalAbsence !== 'function') {
       throw new TypeError('privacy_recovery_verification_physical_adapter_invalid');
     }
+    const danglingProfilePhotoUrl = await client.query(
+      `SELECT p.user_id, urls.photo_url
+         FROM profiles p
+         CROSS JOIN LATERAL unnest(COALESCE(p.photo_urls, ARRAY[]::text[])) AS urls(photo_url)
+         LEFT JOIN photo_assets asset
+           ON asset.user_id = p.user_id
+          AND lower(urls.photo_url) = lower('/api/photos/' || asset.id::text)
+        WHERE asset.id IS NULL
+        LIMIT 1`
+    );
+    if ((danglingProfilePhotoUrl.rows || []).length) {
+      throw new Error('privacy_recovery_verification_profile_photo_reference_missing');
+    }
     const photoAssets = await client.query('SELECT storage_path FROM photo_assets');
     const voiceIntros = await client.query('SELECT storage_path FROM profile_voice_intros');
     const photoQueue = await client.query('SELECT storage_path FROM private_photo_purge_queue');
