@@ -182,6 +182,39 @@ test('PostgreSQL backup restores through real age and pg_restore into an isolate
       'refused restore must preserve the pre-existing large object');
     await target.query('SELECT lo_unlink($1)', [largeObjectOid]);
 
+    // User-defined schema objects outside pg_class must also make the target
+    // non-empty. These two catalog classes were historically omitted by
+    // partial restore preflights even though they are valid public objects.
+    await target.query("CREATE COLLATION public.restore_test_collation (provider = libc, locale = 'C')");
+    await target.query('CREATE OPERATOR public.=== (PROCEDURE = pg_catalog.int4eq, LEFTARG = integer, RIGHTARG = integer)');
+    await target.end();
+    target = undefined;
+    const refusedCatalogObjects = spawnSync('bash', [restoreScript], {
+      encoding: 'utf8',
+      env: {
+        ...process.env,
+        ARCHIVE_FILE: path.join(backupDir, archiveName),
+        AGE_IDENTITY_FILE: identityFile,
+        RESTORE_DATABASE_URL: targetUrl,
+        RESTORE_CONFIRM_STAGING: stagingConfirmation,
+        RESTORE_OWNER_ROLE: ownerRole
+      }
+    });
+    assert.notEqual(refusedCatalogObjects.status, 0,
+      'a target containing only user-defined collations/operators must not be considered empty');
+    assert.match(refusedCatalogObjects.stderr, /not an empty staging database/);
+    target = new Client({ connectionString: targetAdminUrl });
+    await target.connect();
+    const preservedCatalogObjects = await target.query(
+      "SELECT 'collation' AS kind, collname AS name FROM pg_collation WHERE collname = 'restore_test_collation' AND collnamespace = 'public'::regnamespace UNION ALL SELECT 'operator', oprname FROM pg_operator WHERE oprname = '===' AND oprnamespace = 'public'::regnamespace ORDER BY kind"
+    );
+    assert.deepEqual(preservedCatalogObjects.rows, [
+      { kind: 'collation', name: 'restore_test_collation' },
+      { kind: 'operator', name: '===' }
+    ], 'refused restore must preserve pre-existing user-defined catalog objects');
+    await target.query('DROP OPERATOR public.=== (integer, integer)');
+    await target.query('DROP COLLATION public.restore_test_collation');
+
     await target.query('CREATE TABLE restore_target_sentinel (id integer PRIMARY KEY)');
     await target.query('INSERT INTO restore_target_sentinel (id) VALUES (99)');
     await target.end();
