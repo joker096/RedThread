@@ -38,7 +38,7 @@ async function readPrivateRoot(root, queueName) {
   } catch {
     throw new Error('privacy_recovery_physical_storage_root_unavailable:' + queueName);
   }
-  if (!before.isDirectory() || before.isSymbolicLink()) {
+  if (!before.isDirectory() || before.isSymbolicLink() || (before.mode & 0o077) !== 0) {
     throw new Error('privacy_recovery_physical_storage_root_unsafe:' + queueName);
   }
 
@@ -66,7 +66,8 @@ async function readPrivateRoot(root, queueName) {
     handle = parent;
     parent = null;
     const opened = await handle.stat();
-    if (!opened.isDirectory() || opened.dev !== before.dev || opened.ino !== before.ino) {
+    if (!opened.isDirectory() || opened.dev !== before.dev || opened.ino !== before.ino ||
+        (opened.mode & 0o077) !== 0) {
       throw new Error('privacy_recovery_physical_storage_root_changed:' + queueName);
     }
     try {
@@ -191,9 +192,13 @@ export async function verifyPhysicalPurgeAbsence({
       if (!pattern.test(entry.name)) {
         throw new Error('privacy_recovery_physical_unrecognized_object_remains:' + queueName);
       }
-      const locator = queueName === 'identity_l3_media'
-        ? entry.name
-        : path.join(path.resolve(root), entry.name);
+      const objectPath = path.join(path.resolve(root), entry.name);
+      const objectInfo = await lstat(objectPath).catch(() => null);
+      if (!objectInfo?.isFile() || objectInfo.isSymbolicLink() ||
+          (objectInfo.mode & 0o077) !== 0) {
+        throw new Error('privacy_recovery_physical_object_permissions_unsafe:' + queueName);
+      }
+      const locator = queueName === 'identity_l3_media' ? entry.name : objectPath;
       const objectDigest = digest(locator);
       if (expectedDigests.has(objectDigest)) {
         throw new Error('privacy_recovery_physical_object_still_exists:' + queueName);
