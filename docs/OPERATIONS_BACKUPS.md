@@ -104,7 +104,25 @@ BACKUP_MANIFEST_HMAC_SECRET='...' \
 npm run ops:health
 ```
 
-The report covers private-photo and voice purge queues, identity-L3 purge jobs, automatic gift-address Ledger intents, Ledger outbox delivery, ACK-gated privacy operations and gift-address TTL. It returns pending/due/retrying/failed counts, oldest outstanding work and maximum attempts without exposing user IDs or storage paths. It also requires the v4 bundle root, authenticates the latest manifest with `BACKUP_MANIFEST_HMAC_SECRET`, verifies checksums for PostgreSQL, photo, voice, L3 and Ledger archives, and measures the completed snapshot age. Legacy per-volume backup directories remain optional supplemental checks.
+The report covers private-photo and voice purge queues, identity-L3 purge jobs, automatic gift-address Ledger intents, Ledger outbox delivery, ACK-gated privacy operations and gift-address TTL. It returns pending/due/retrying/failed counts, oldest outstanding work and maximum attempts without exposing user IDs or storage paths. Provision the scheduler's database account with only the grants required by this aggregate query:
+
+```sql
+CREATE ROLE vow_ops_reader LOGIN PASSWORD '<secret>' NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;
+GRANT CONNECT ON DATABASE vow_app TO vow_ops_reader;
+GRANT USAGE ON SCHEMA public TO vow_ops_reader;
+GRANT SELECT ON TABLE
+  private_photo_purge_queue,
+  private_voice_intro_purge_queue,
+  identity_l3_media_purge_jobs,
+  privacy_recovery_ledger_outbox,
+  privacy_recovery_ledger_intents,
+  privacy_recovery_operations,
+  gift_address_drafts
+TO vow_ops_reader;
+REVOKE TEMPORARY ON DATABASE vow_app FROM vow_ops_reader;
+```
+
+Do not grant this role membership in the application owner role or any write privileges. It also requires the v4 bundle root, authenticates the latest manifest with `BACKUP_MANIFEST_HMAC_SECRET`, verifies checksums for PostgreSQL, photo, voice, L3 and Ledger archives, and measures the completed snapshot age. Legacy per-volume backup directories remain optional supplemental checks.
 
 Exit codes are suitable for cron/monitoring integration: `0` healthy, `1` warning, `2` critical or report failure. Defaults warn when a queue has more than 100 pending jobs or its oldest job is at least 60 minutes old; failed L3 purge jobs and work older than 24 hours are critical. Backup age warns at 26 hours and becomes critical at 48 hours. Thresholds are configurable in `scripts/ops-health-report.js`.
 
