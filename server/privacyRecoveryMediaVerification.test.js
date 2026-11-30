@@ -31,7 +31,7 @@ const noPhysicalFilesystem = async () => {};
 
 function makePool({ receiptRows = [event], obligations = [{
   ledger_sequence: '7', queue_name: 'private_photo', storage_path_sha256: pathDigest
-}], queuePaths = [], voiceQueuePaths = [], completionRows = [{ ledger_sequence: '7', queue_name: 'private_photo', storage_path_sha256: pathDigest }], remainingPhotos = [], livePhotoPaths = [], liveVoicePaths = [], profiles = [{ user_id: event.subject_user_id, photo_urls: [] }], l3ConsentRows = [{ consent_version: 2, withdrawn_at: new Date('2026-11-18T00:00:00.000Z') }], l3TokenRows = [], l3SubmissionRows = [], l3PurgeJobRows = [], l3QueuedObjectRows = [], pendingLedgerIntentRows = [], undeliveredOutboxRows = [], unappliedOperationRows = [], expiredGiftDraftRows = [], giftOrderRows = [], giftVaultRows = [], giftAuditRows = [], adConsentRows = [], adConsentHistoryRows = [], danglingProfilePhotoUrls = [], withdrawnVoiceMediaRows = [], withdrawnL3MediaRows = [], withdrawnL3TokenRows = [] } = {}) {
+}], queuePaths = [], voiceQueuePaths = [], completionRows = [{ ledger_sequence: '7', queue_name: 'private_photo', storage_path_sha256: pathDigest }], remainingPhotos = [], livePhotoPaths = [], liveVoicePaths = [], profiles = [{ user_id: event.subject_user_id, photo_urls: [] }], l3ConsentRows = [{ consent_version: 2, withdrawn_at: new Date('2026-11-18T00:00:00.000Z') }], l3TokenRows = [], l3SubmissionRows = [], l3PurgeJobRows = [], l3QueuedObjectRows = [], pendingLedgerIntentRows = [], undeliveredOutboxRows = [], unappliedOperationRows = [], expiredGiftDraftRows = [], giftOrderRows = [], giftVaultRows = [], giftAuditRows = [], giftDraftConsentRows = [], adConsentRows = [], adConsentHistoryRows = [], danglingProfilePhotoUrls = [], withdrawnVoiceMediaRows = [], withdrawnL3MediaRows = [], withdrawnL3TokenRows = [] } = {}) {
   const calls = [];
   const client = {
     async query(sql) {
@@ -53,6 +53,7 @@ function makePool({ receiptRows = [event], obligations = [{
       if (sql.includes('FROM profiles')) return { rows: profiles, rowCount: profiles.length };
       if (sql.includes('expires_at <= statement_timestamp()') && sql.includes('FROM gift_address_drafts')) return { rows: expiredGiftDraftRows };
       if (sql.includes('FROM gift_delivery_orders')) return { rows: giftOrderRows, rowCount: giftOrderRows.length };
+      if (sql.includes('FROM gift_address_draft_consent_events')) return { rows: giftDraftConsentRows, rowCount: giftDraftConsentRows.length };
       if (sql.includes('FROM ad_consent_preferences')) return { rows: adConsentRows, rowCount: adConsentRows.length };
       if (sql.includes('FROM ad_consent_history')) return { rows: adConsentHistoryRows, rowCount: adConsentHistoryRows.length };
       if (sql.includes('FROM gift_address_vault_entries')) return { rows: giftVaultRows, rowCount: giftVaultRows.length };
