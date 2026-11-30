@@ -17,6 +17,12 @@ SELECT :'replay_role' ~ '^vow_restore_replay_[a-z0-9_]{1,48}$' AS replay_role_va
 -- as its NOLOGIN owner role (SET ROLE vow_restore_owner_*). The replay login
 -- must be pre-created by the database administrator, have no role memberships,
 -- and have no privileges other than these grants and ordinary SELECT access.
+-- Normalize any prior direct grants before applying the reviewed allowlist.
+-- Memberships and PUBLIC-derived grants are not hidden by these revocations;
+-- the runtime guard independently rejects both.
+REVOKE ALL PRIVILEGES ON ALL TABLES IN SCHEMA public FROM :"replay_role";
+REVOKE ALL PRIVILEGES ON ALL SEQUENCES IN SCHEMA public FROM :"replay_role";
+REVOKE ALL PRIVILEGES ON SCHEMA public FROM :"replay_role";
 GRANT USAGE ON SCHEMA public TO :"replay_role";
 
 -- PostgreSQL grants EXECUTE on new functions to PUBLIC by default. Remove
