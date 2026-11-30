@@ -151,7 +151,7 @@ test('rejects gaps in the staged ledger sequence and rolls back', async () => {
   assert.ok(pool.calls.includes('ROLLBACK'));
 });
 
-test('maps address-draft withdrawal but keeps it outside the approved replay executor', async () => {
+test('maps address-draft withdrawal as supported by the isolated replay executor', async () => {
   const orderId = randomUUID();
   const pool = fakePool({
     events: [{
@@ -164,7 +164,8 @@ test('maps address-draft withdrawal but keeps it outside the approved replay exe
   const report = await runPrivacyRecoveryInventory({ pool, env });
   assert.equal(report.matchedCount, 1);
   assert.equal(report.byEventType.gift_address_draft_consent_withdrawn, 1);
-  assert.equal(report.unsupportedEventCount, 1);
-  assert.equal(report.readyForDomainReplay, false);
+  assert.equal(report.supportedEventCount, 1);
+  assert.equal(report.unsupportedEventCount, 0);
+  assert.equal(report.readyForDomainReplay, true);
   assert.equal(report.candidateCounts.giftOrders, 1);
 });
