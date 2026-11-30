@@ -54,6 +54,6 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
       (error?.message || 'unknown error') +
       (error?.counts ? ' ' + JSON.stringify(error.counts) : '') + '\n'
     );
-    process.exitCode = 1;
+    process.exitCode = 78;
   });
 }
