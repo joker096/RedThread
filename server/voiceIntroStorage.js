@@ -111,6 +111,7 @@ export async function ensurePrivateVoiceIntroStorageRoot(storageRoot, { create =
   }
   const root = path.resolve(storageRoot);
   const parsed = path.parse(root);
+  if (root === parsed.root) throw new Error('voice_intro_storage_root_not_private_directory');
   const segments = root.slice(parsed.root.length).split(path.sep).filter(Boolean);
   let current = parsed.root;
   const rootInfo = await lstat(current);
