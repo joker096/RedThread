@@ -5,7 +5,7 @@ import { createHash, createHmac, randomUUID } from 'node:crypto';
 import { createServer } from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { Client } from 'pg';
 import { fileURLToPath } from 'node:url';
 
@@ -72,6 +72,39 @@ function runAsSnapshot(command, args, env = {}, timeout = 150_000) {
   assert.equal(result.status, 0,
     result.stderr || result.stdout || (command + ' exited with ' + result.status + ' (signal ' + result.signal + ')'));
   return result;
+}
+
+function runAsSnapshotAsync(command, args, env = {}, timeout = 150_000) {
+  const vars = Object.entries({
+    ...env,
+    PATH: '/usr/lib/postgresql/16/bin:' + (process.env.PATH || ''),
+    PRIVACY_RECOVERY_WRITER_GID: String(sharedGid)
+  }).map(([key, value]) => `${key}=${value}`);
+  const argv = [...sudo, 'env', ...vars, command, ...args];
+  return new Promise((resolve, reject) => {
+    const child = spawn(argv[0], argv.slice(1), {
+      env: { ...process.env, PATH: '/usr/lib/postgresql/16/bin:' + (process.env.PATH || '') },
+      stdio: ['ignore', 'pipe', 'pipe']
+    });
+    let stdout = '';
+    let stderr = '';
+    const timer = setTimeout(() => child.kill('SIGKILL'), timeout);
+    child.stdout.setEncoding('utf8').on('data', chunk => { stdout += chunk; });
+    child.stderr.setEncoding('utf8').on('data', chunk => { stderr += chunk; });
+    child.once('error', error => {
+      clearTimeout(timer);
+      reject(error);
+    });
+    child.once('close', (status, signal) => {
+      clearTimeout(timer);
+      if (status !== 0) {
+        reject(new Error(stderr || stdout ||
+          (command + ' exited with ' + status + ' (signal ' + signal + ')')));
+        return;
+      }
+      resolve({ status, stdout, stderr });
+    });
+  });
 }
 
 function databaseUrl(databaseName, roleName, password) {
@@ -234,7 +267,7 @@ test('backup artifact pair restores PostgreSQL and private media into isolated s
     await source.end();
     source = undefined;
 
-    runAsSnapshot('bash', [admissionScript, 'snapshot', '--', 'bash', backupBundleScript], {
+    await runAsSnapshotAsync('bash', [admissionScript, 'snapshot', '--', 'bash', backupBundleScript], {
       DATABASE_URL: sourceUrl,
       PRIVATE_MEDIA_DIR: mediaRoot,
       BACKUP_AGE_RECIPIENT: recipient,
