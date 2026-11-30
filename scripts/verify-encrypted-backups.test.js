@@ -185,7 +185,7 @@ test('bundle verifier rejects a recomputed public checksum when manifest HMAC is
   const root = await mkdtemp(path.join(os.tmpdir(), 'vow-backup-bundle-hmac-'));
   try {
     const { bundleDir, manifest } = await addBundle(root);
-    const tampered = manifest.replace('snapshot_consistency=writer_quiesced', 'snapshot_consistency=best_effort_non_atomic');
+    const tampered = manifest.replace(/postgres_sha256=[a-f0-9]{64}/, 'postgres_sha256=' + 'f'.repeat(64));
     await writeFile(path.join(bundleDir, 'manifest.txt'), tampered);
     const manifestDigest = createHash('sha256').update(tampered).digest('hex');
     const hmac = await readFile(path.join(bundleDir, 'manifest.hmac'));
