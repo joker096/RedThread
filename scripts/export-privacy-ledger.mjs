@@ -2,7 +2,7 @@ import { createHash, createHmac, randomUUID } from 'node:crypto';
 import { constants as fsConstants } from 'node:fs';
 import { spawn as nodeSpawn } from 'node:child_process';
 import { createReadStream } from 'node:fs';
-import { lstat, mkdir, open, rename, rm, writeFile } from 'node:fs/promises';
+import { chmod, lstat, mkdir, open, realpath, rename, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 
@@ -151,7 +151,19 @@ export async function writeEncryptedLedgerExport({
   const root = path.resolve(outputDirectory);
   await mkdir(root, { recursive: true, mode: 0o700 });
   const rootInfo = await lstat(root);
-  if (!rootInfo.isDirectory() || rootInfo.isSymbolicLink()) throw new Error('privacy_ledger_export_directory_invalid');
+  const currentUid = typeof process.getuid === 'function' ? process.getuid() : null;
+  if (!rootInfo.isDirectory() || rootInfo.isSymbolicLink() ||
+      await realpath(root) !== root ||
+      (currentUid !== null && rootInfo.uid !== currentUid)) {
+    throw new Error('privacy_ledger_export_directory_invalid');
+  }
+  await chmod(root, 0o700);
+  const securedRoot = await lstat(root);
+  if (!securedRoot.isDirectory() || securedRoot.isSymbolicLink() ||
+      (securedRoot.mode & 0o077) !== 0 ||
+      (currentUid !== null && securedRoot.uid !== currentUid)) {
+    throw new Error('privacy_ledger_export_directory_permissions_invalid');
+  }
 
   const { watermark, events } = await fetchCompleteLedger({ endpoint, authSecret, fetchImpl, now });
   const timestamp = new Date(now()).toISOString().replace(/[-:]/g, '').replace(/\.\d{3}Z$/, 'Z');
