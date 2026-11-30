@@ -41,7 +41,7 @@ test('physical attestation passes only when obligated photo, voice and L3 object
 });
 
 test('physical attestation rejects an object that remains in any of the three storage roots', async () => {
-  for (const queueName of ['private_photo', 'private_voice_intro', 'identity_l3_media']) {
+  for (const queueName of ['private_photo', 'private_voice_intro', 'identity_l3_media', 'identity_l3_temp']) {
     const { base, roots } = await fixture();
     try {
       const filename = queueName === 'private_photo' ? ids.photo + '.jpg'
