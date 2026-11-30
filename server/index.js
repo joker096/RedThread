@@ -2783,8 +2783,8 @@ app.post('/api/photos', validateRequestOrigin, requireSession, profileActionLimi
   const uploadLockKey = 'private-media-upload:private_photo:' + id;
   try {
     client=await pool.connect();
+    uploadLockHeld = true; // acquisition acknowledgement can be lost after the server grants the lock.
     await acquirePrivateMediaObjectLock(client, 'private_photo', id);
-    uploadLockHeld = true;
     await client.query('BEGIN');
     // Serialize uploads with account deletion and reject requests authenticated
     // before deletion that only reach this transaction after the account closes.
