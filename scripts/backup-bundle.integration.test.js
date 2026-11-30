@@ -143,9 +143,11 @@ test('backup artifact pair restores PostgreSQL and private media into isolated s
   const targetAdminUrl = databaseUrl(targetDatabase);
   const temporaryRoot = await mkdtemp(path.join(os.tmpdir(), 'vow-coordinated-backup-'));
   const backupRoot = path.join(temporaryRoot, 'bundles');
-  const mediaRoot = path.join(temporaryRoot, 'private-media');
+  const photoRoot = path.join(temporaryRoot, 'private-photos');
+  const voiceRoot = path.join(temporaryRoot, 'private-voice-intros');
+  const l3Root = path.join(temporaryRoot, 'private-identity-l3');
   const restoredMediaParent = path.join(temporaryRoot, 'restored');
-  const restoredMedia = path.join(restoredMediaParent, 'private-media');
+  const restoredMedia = path.join(restoredMediaParent, 'private-volumes');
   const identityFile = path.join(temporaryRoot, 'age-identity.txt');
   const lockDir = path.join(temporaryRoot, 'admission');
   const lockFile = path.join(lockDir, 'writers.lock');
@@ -205,8 +207,9 @@ test('backup artifact pair restores PostgreSQL and private media into isolated s
     await writeFile(resumeFile, '#!/usr/bin/env bash\nset -eu\nexit 0\n');
     await chmod(resumeFile, 0o700);
     await mkdir(backupRoot, { mode: 0o700 });
-    await mkdir(mediaRoot, { mode: 0o700 });
-    await mkdir(path.join(mediaRoot, 'voice'), { recursive: true, mode: 0o700 });
+    await mkdir(photoRoot, { mode: 0o700 });
+    await mkdir(voiceRoot, { mode: 0o700 });
+    await mkdir(l3Root, { mode: 0o700 });
     await mkdir(restoredMediaParent, { mode: 0o700 });
     const lockDirCreate = rootRun(['install', '-d', '-o', '0', '-g', String(sharedGid), '-m', '2750', lockDir]);
     assert.equal(lockDirCreate.status, 0, lockDirCreate.stderr);
@@ -226,14 +229,17 @@ test('backup artifact pair restores PostgreSQL and private media into isolated s
     }
     const photoFixture = Buffer.from('synthetic-private-photo-fixture');
     const voiceFixture = Buffer.from([0, 1, 2, 3, 127, 128, 254, 255]);
-    await writeFile(path.join(mediaRoot, 'photo-fixture.bin'), photoFixture, { mode: 0o600 });
-    await writeFile(path.join(mediaRoot, 'voice', 'voice-fixture.bin'), voiceFixture, { mode: 0o600 });
+    await writeFile(path.join(photoRoot, 'photo-fixture.bin'), photoFixture, { mode: 0o600 });
+    await writeFile(path.join(voiceRoot, 'voice-fixture.bin'), voiceFixture, { mode: 0o600 });
+    await writeFile(path.join(l3Root, 'l3-fixture.enc'), Buffer.from('synthetic encrypted L3 fixture'), { mode: 0o600 });
     for (const target of [backupRoot, restoredMediaParent]) {
       const owner = rootRun(['chown', `${writerUid}:${sharedGid}`, target]);
       assert.equal(owner.status, 0, owner.stderr);
     }
-    const mediaOwner = rootRun(['chown', '-R', `${writerUid}:${sharedGid}`, mediaRoot]);
-    assert.equal(mediaOwner.status, 0, mediaOwner.stderr);
+    for (const root of [photoRoot, voiceRoot, l3Root]) {
+      const mediaOwner = rootRun(['chown', '-R', `${writerUid}:${sharedGid}`, root]);
+      assert.equal(mediaOwner.status, 0, mediaOwner.stderr);
+    }
 
     await new Promise((resolve, reject) => {
       ledgerServer.once('error', reject);
@@ -270,7 +276,9 @@ test('backup artifact pair restores PostgreSQL and private media into isolated s
 
     await runAsSnapshotAsync('bash', [admissionScript, 'snapshot', '--', 'bash', backupBundleScript], {
       DATABASE_URL: sourceUrl,
-      PRIVATE_MEDIA_DIR: mediaRoot,
+      PHOTO_STORAGE_DIR: photoRoot,
+      VOICE_INTRO_STORAGE_DIR: voiceRoot,
+      IDENTITY_L3_STORAGE_DIR: l3Root,
       BACKUP_AGE_RECIPIENT: recipient,
       BACKUP_DIR: backupRoot,
       BACKUP_SNAPSHOT_ID: snapshotId,
@@ -288,7 +296,7 @@ test('backup artifact pair restores PostgreSQL and private media into isolated s
     const bundleOwner = rootRun(['chown', '-R', `${writerUid}:${sharedGid}`, bundleDir]);
     assert.equal(bundleOwner.status, 0, bundleOwner.stderr);
     const manifest = await readFile(path.join(bundleDir, 'manifest.txt'), 'utf8');
-    assert.ok(manifest.includes('format=vow-backup-bundle-v3'));
+    assert.ok(manifest.includes('format=vow-backup-bundle-v4'));
     assert.ok(manifest.includes('snapshot_id=' + snapshotId));
     assert.ok(manifest.includes('snapshot_consistency=writer_quiesced'));
     assert.ok(manifest.includes('privacy_ledger_watermark=1'));
@@ -300,7 +308,9 @@ test('backup artifact pair restores PostgreSQL and private media into isolated s
     await assert.rejects(readFile(lockFile + '.maintenance'), { code: 'ENOENT' },
       'successful snapshot capture must reopen writer admission only after both archives are complete');
     assert.ok(manifest.includes('postgres_archive=postgres/vow-postgres-' + snapshotId + '.dump.age'));
-    assert.ok(manifest.includes('private_media_archive=private-media/vow-private-media-' + snapshotId + '.tar.age'));
+    assert.ok(manifest.includes('private_photo_archive=private-photo/vow-private-media-' + snapshotId + '.tar.age'));
+    assert.ok(manifest.includes('private_voice_intro_archive=private-voice-intro/vow-private-media-' + snapshotId + '.tar.age'));
+    assert.ok(manifest.includes('identity_l3_archive=identity-l3/vow-private-media-' + snapshotId + '.tar.age'));
     assert.ok((await readFile(path.join(bundleDir, 'manifest.sha256'), 'utf8')).includes('manifest.txt'));
 
     run('bash', [restoreBundleScript], {
