@@ -210,7 +210,8 @@ test('executor replays gift order consent withdrawal, clears vault access and pr
     async query(sql, params = []) {
       calls.push({ sql, params });
       if (sql === 'BEGIN' || sql === 'COMMIT' || sql === 'ROLLBACK' ||
-          sql.includes('pg_advisory_xact_lock')) return { rowCount: null, rows: [] };
+          sql.includes('pg_advisory_xact_lock') ||
+          sql.includes("set_config('app.privacy_recovery_replay_event_id'")) return { rowCount: null, rows: [] };
       if (sql.includes('SELECT current_database() AS database_name')) return { rowCount: 1, rows: [{
         database_name: 'vow_restore_test', database_role: 'vow_restore_runner'
       }] };
@@ -261,6 +262,8 @@ test('executor replays gift order consent withdrawal, clears vault access and pr
   });
   const updated = calls.find(call => call.sql.includes('UPDATE gift_delivery_orders'));
   assert.deepEqual(updated.params, [orderId, recipientId, occurredAt]);
+  const replayContext = calls.find(call => call.sql.includes("set_config('app.privacy_recovery_replay_event_id'"));
+  assert.deepEqual(replayContext?.params, [eventId, recipientId, orderId]);
   assert.ok(calls.some(call => call.sql.includes('DELETE FROM gift_address_vault_entries')));
   assert.ok(calls.some(call => call.sql.includes('INSERT INTO gift_address_vault_access_events')));
   const audit = calls.find(call => call.sql.includes('INSERT INTO gift_delivery_order_events'));
