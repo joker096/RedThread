@@ -519,3 +519,126 @@ test('temporary gift address drafts are isolated, consent-bound, and purged on s
     await pool.end();
   }
 });
+
+
+test('automatic gift-draft withdrawals enqueue Ledger intents while validated replay withdrawals do not', {
+  skip: !process.env.DATABASE_URL,
+  timeout: 15_000
+}, async () => {
+  const pool = new Pool({ connectionString: process.env.DATABASE_URL, max: 1 });
+  const client = await pool.connect();
+  await client.query('SELECT pg_advisory_lock(434236)');
+  const senderId = randomUUID();
+  const recipientId = randomUUID();
+  const matchId = randomUUID();
+  const replayOrderId = randomUUID();
+  const invalidOrderId = randomUUID();
+  const automaticOrderId = randomUUID();
+  const replayEventId = randomUUID();
+  const invalidEventId = randomUUID();
+  const sequence = (BigInt(Date.now()) * 1000n + BigInt(Math.floor(Math.random() * 1000))).toString();
+  const occurredAt = new Date();
+  try {
+    await client.query('BEGIN');
+    await client.query(
+      `INSERT INTO users (id, email, role, status, email_verified_at)
+       VALUES ($1, $2, 'member', 'active', NOW()), ($3, $4, 'member', 'active', NOW())`,
+      [senderId, `replay-sender-${senderId}@example.invalid`, recipientId, `replay-recipient-${recipientId}@example.invalid`]
+    );
+    await client.query(
+      `INSERT INTO matches (id, user_a_id, user_b_id, status, created_at)
+       VALUES ($1, LEAST($2::uuid, $3::uuid), GREATEST($2::uuid, $3::uuid), 'active', NOW())`,
+      [matchId, senderId, recipientId]
+    );
+    for (const orderId of [replayOrderId, invalidOrderId, automaticOrderId]) {
+      await client.query(
+        `INSERT INTO gift_delivery_orders
+           (id, match_id, sender_id, recipient_id, product_name_snapshot, product_category,
+            total_minor_units, currency, idempotency_key, status, payment_status,
+            recipient_consent_at, recipient_consent_version)
+         VALUES ($1, $2, $3, $4, 'Replay intent test', 'chocolate',
+                 1000, 'GEL', $5, 'recipient_accepted', 'not_started', NOW(), 1)`,
+        [orderId, matchId, senderId, recipientId, 'replay-intent-' + orderId]
+      );
+      await client.query(
+        `INSERT INTO gift_address_draft_consent_events
+           (order_id, recipient_user_id, consent_version, action, actor_user_id)
+         VALUES ($1, $2, 1, 'granted', $2)`,
+        [orderId, recipientId]
+      );
+    }
+
+    for (const [eventId, eventSequence] of [
+      [replayEventId, sequence],
+      [invalidEventId, (BigInt(sequence) + 1n).toString()]
+    ]) {
+      await client.query(
+        `INSERT INTO privacy_recovery_events
+           (ledger_sequence, event_id, schema_version, event_type, subject_ref, resource_ref, occurred_at, received_at)
+         VALUES ($1, $2, 1, 'gift_address_draft_consent_withdrawn', $3, $4, $5, $5)`,
+        [eventSequence, eventId, 'a'.repeat(64), 'b'.repeat(64), occurredAt]
+      );
+    }
+
+    await client.query("SELECT set_config('app.privacy_recovery_replay_event_id', $1, true)", [replayEventId]);
+    await client.query("SELECT set_config('app.privacy_recovery_replay_subject_user_id', $1, true)", [recipientId]);
+    await client.query("SELECT set_config('app.privacy_recovery_replay_resource_id', $1, true)", [replayOrderId]);
+    const replayWithdrawal = await client.query(
+      `INSERT INTO gift_address_draft_consent_events
+         (order_id, recipient_user_id, consent_version, action, actor_user_id)
+       VALUES ($1, $2, 1, 'withdrawn', NULL)
+       RETURNING id`,
+      [replayOrderId, recipientId]
+    );
+    const replayIntent = await client.query(
+      'SELECT 1 FROM privacy_recovery_ledger_intents WHERE consent_event_id = $1',
+      [replayWithdrawal.rows[0].id]
+    );
+    assert.equal(replayIntent.rowCount, 0,
+      'an imported, exactly mapped replay withdrawal must not create a duplicate Ledger intent');
+
+    await client.query('SAVEPOINT wrong_replay_context');
+    await client.query("SELECT set_config('app.privacy_recovery_replay_event_id', $1, true)", [invalidEventId]);
+    await client.query("SELECT set_config('app.privacy_recovery_replay_subject_user_id', $1, true)", [recipientId]);
+    await client.query("SELECT set_config('app.privacy_recovery_replay_resource_id', $1, true)", [replayOrderId]);
+    await assert.rejects(
+      client.query(
+        `INSERT INTO gift_address_draft_consent_events
+           (order_id, recipient_user_id, consent_version, action, actor_user_id)
+         VALUES ($1, $2, 1, 'withdrawn', NULL)`,
+        [invalidOrderId, recipientId]
+      ),
+      error => error.code === '23514',
+      'a replay event cannot suppress the intent for a different order'
+    );
+    await client.query('ROLLBACK TO SAVEPOINT wrong_replay_context');
+    await client.query('RELEASE SAVEPOINT wrong_replay_context');
+
+    await client.query("SELECT set_config('app.privacy_recovery_replay_event_id', '', true)");
+    await client.query("SELECT set_config('app.privacy_recovery_replay_subject_user_id', '', true)");
+    await client.query("SELECT set_config('app.privacy_recovery_replay_resource_id', '', true)");
+    const automaticWithdrawal = await client.query(
+      `INSERT INTO gift_address_draft_consent_events
+         (order_id, recipient_user_id, consent_version, action, actor_user_id)
+       VALUES ($1, $2, 1, 'withdrawn', NULL)
+       RETURNING id`,
+      [automaticOrderId, recipientId]
+    );
+    const automaticIntent = await client.query(
+      'SELECT event_type, subject_user_id, resource_id FROM privacy_recovery_ledger_intents WHERE consent_event_id = $1',
+      [automaticWithdrawal.rows[0].id]
+    );
+    assert.equal(automaticIntent.rowCount, 1);
+    assert.equal(automaticIntent.rows[0].event_type, 'gift_address_draft_consent_withdrawn');
+    assert.equal(automaticIntent.rows[0].subject_user_id, recipientId);
+    assert.equal(automaticIntent.rows[0].resource_id, automaticOrderId);
+    await client.query('ROLLBACK');
+  } catch (error) {
+    await client.query('ROLLBACK').catch(() => {});
+    throw error;
+  } finally {
+    await client.query('SELECT pg_advisory_unlock(434236)').catch(() => {});
+    client.release();
+    await pool.end();
+  }
+});
