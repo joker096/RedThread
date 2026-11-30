@@ -782,6 +782,10 @@ test('account and match safety transitions revoke draft consent even without cip
   const matchRecipientId = randomUUID();
   const matchId = randomUUID();
   const matchOrderId = randomUUID();
+  const scopeSenderId = randomUUID();
+  const scopeRecipientId = randomUUID();
+  const scopeMatchId = randomUUID();
+  const scopeOrderId = randomUUID();
   try {
     await client.query('BEGIN');
     await client.query(
@@ -789,24 +793,30 @@ test('account and match safety transitions revoke draft consent even without cip
        VALUES ($1, $2, 'member', 'active', NOW()),
               ($3, $4, 'member', 'active', NOW()),
               ($5, $6, 'member', 'active', NOW()),
-              ($7, $8, 'member', 'active', NOW())`,
+              ($7, $8, 'member', 'active', NOW()),
+              ($9, $10, 'member', 'active', NOW()),
+              ($11, $12, 'member', 'active', NOW())`,
       [
         accountSenderId, `account-sender-${accountSenderId}@example.invalid`,
         accountRecipientId, `account-recipient-${accountRecipientId}@example.invalid`,
         matchSenderId, `match-sender-${matchSenderId}@example.invalid`,
-        matchRecipientId, `match-recipient-${matchRecipientId}@example.invalid`
+        matchRecipientId, `match-recipient-${matchRecipientId}@example.invalid`,
+        scopeSenderId, `scope-sender-${scopeSenderId}@example.invalid`,
+        scopeRecipientId, `scope-recipient-${scopeRecipientId}@example.invalid`
       ]
     );
     await client.query(
       `INSERT INTO matches (id, user_a_id, user_b_id, status, created_at)
        VALUES
          ($1, LEAST($2::uuid, $3::uuid), GREATEST($2::uuid, $3::uuid), 'active', NOW()),
-         ($4, LEAST($5::uuid, $6::uuid), GREATEST($5::uuid, $6::uuid), 'active', NOW())`,
-      [accountMatchId, accountSenderId, accountRecipientId, matchId, matchSenderId, matchRecipientId]
+         ($4, LEAST($5::uuid, $6::uuid), GREATEST($5::uuid, $6::uuid), 'active', NOW()),
+         ($7, LEAST($8::uuid, $9::uuid), GREATEST($8::uuid, $9::uuid), 'active', NOW())`,
+      [accountMatchId, accountSenderId, accountRecipientId, matchId, matchSenderId, matchRecipientId, scopeMatchId, scopeSenderId, scopeRecipientId]
     );
     for (const [orderId, parentMatchId, senderId, recipientId] of [
       [accountOrderId, accountMatchId, accountSenderId, accountRecipientId],
-      [matchOrderId, matchId, matchSenderId, matchRecipientId]
+      [matchOrderId, matchId, matchSenderId, matchRecipientId],
+      [scopeOrderId, scopeMatchId, scopeSenderId, scopeRecipientId]
     ]) {
       await client.query(
         `INSERT INTO gift_delivery_orders
@@ -856,6 +866,23 @@ test('account and match safety transitions revoke draft consent even without cip
       [matchOrderId]
     );
     assert.equal(matchIntent.rowCount, 1);
+
+    // The shared pair-safety helper used by block/report also revokes consent without a payload.
+    await client.query(
+      'SELECT purge_gift_address_drafts_for_safety_scope($1, $2)',
+      [scopeSenderId, scopeRecipientId]
+    );
+    const scopedConsent = await client.query(
+      `SELECT action FROM gift_address_draft_consent_events
+        WHERE order_id = $1 ORDER BY id DESC LIMIT 1`,
+      [scopeOrderId]
+    );
+    assert.equal(scopedConsent.rows[0].action, 'withdrawn');
+    const scopedIntent = await client.query(
+      'SELECT event_type FROM privacy_recovery_ledger_intents WHERE resource_id = $1',
+      [scopeOrderId]
+    );
+    assert.equal(scopedIntent.rowCount, 1);
     await client.query('ROLLBACK');
   } catch (error) {
     await client.query('ROLLBACK').catch(() => {});
