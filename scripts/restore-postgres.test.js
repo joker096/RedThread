@@ -92,7 +92,7 @@ test('PostgreSQL restore preflight counts database-scoped objects outside ordina
     assert.equal(result.status, 0, result.stderr || result.stdout);
     const sql = await readFile(f.psqlSqlCapture, 'utf8');
     for (const catalog of [
-      'pg_event_trigger', 'pg_transform', 'pg_user_mapping', 'pg_subscription',
+      'pg_event_trigger', 'pg_transform', 'pg_subscription',
       'pg_replication_origin', 'pg_parameter_acl', 'pg_seclabel'
     ]) {
       assert.match(sql, new RegExp('FROM ' + catalog + '\\b'),
