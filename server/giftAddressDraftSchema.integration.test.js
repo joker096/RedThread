@@ -351,7 +351,7 @@ test('temporary gift address drafts are isolated, consent-bound, and purged on s
          )`,
         [randomUUID(), 'a'.repeat(64)]
       ),
-      /privacy_recovery_events_gift_resource_check/
+      /privacy_recovery_events_draft_resource_check/
     );
     await client.query('ROLLBACK TO SAVEPOINT invalid_gift_replay_resource');
     await client.query('RELEASE SAVEPOINT invalid_gift_replay_resource');
