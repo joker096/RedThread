@@ -102,6 +102,7 @@ test('coordinator preflights the full batch before applying any supported prefix
     alreadyAppliedCount: 0,
     blockedSequence: 2,
     blockedEventType: 'account_erasure_requested',
+    blockedReason: 'manual_reconciliation_required',
     throughSequence: 2
   });
 });
@@ -140,6 +141,7 @@ test('coordinator preflights the full batch before applying a supported prefix',
     alreadyAppliedCount: 0,
     blockedSequence: 2,
     blockedEventType: 'account_erasure_requested',
+    blockedReason: 'manual_reconciliation_required',
     throughSequence: 2
   });
 });
