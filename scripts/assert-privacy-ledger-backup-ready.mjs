@@ -1,4 +1,5 @@
 import pg from 'pg';
+import { pathToFileURL } from 'node:url';
 
 const { Pool } = pg;
 
@@ -46,7 +47,7 @@ async function main() {
   }
 }
 
-if (import.meta.url === new URL(process.argv[1], 'file:').href) {
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   main().catch(error => {
     process.stderr.write(
       'Privacy Ledger backup preflight failed: ' +
