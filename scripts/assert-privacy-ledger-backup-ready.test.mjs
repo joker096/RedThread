@@ -18,18 +18,21 @@ test('backup boundary accepts only a fully drained Ledger and ACK-gated database
     pending_intents: '0',
     undelivered_outbox: '0',
     unapplied_operations: '0',
-    expired_gift_drafts: '0'
+    expired_gift_drafts: '0',
+    max_acknowledged_sequence: '17'
   });
   assert.deepEqual(await assertPrivacyLedgerBackupReady(pool), {
     pendingIntents: 0,
     undeliveredOutbox: 0,
     unappliedOperations: 0,
-    expiredGiftDrafts: 0
+    expiredGiftDrafts: 0,
+    maxAcknowledgedSequence: 17
   });
   assert.equal(pool.calls.length, 1);
   assert.match(pool.calls[0], /privacy_recovery_ledger_intents/);
   assert.match(pool.calls[0], /privacy_recovery_ledger_outbox WHERE status <> 'acknowledged'/);
   assert.match(pool.calls[0], /privacy_recovery_operations WHERE status <> 'applied'/);
+  assert.match(pool.calls[0], /MAX\(ledger_sequence\)/);
 });
 
 test('backup boundary refuses pending automatic intents, undelivered events, or unapplied ACK-gated operations', async () => {
@@ -47,7 +50,8 @@ test('backup boundary refuses pending automatic intents, undelivered events, or 
         pendingIntents: 2,
         undeliveredOutbox: 3,
         unappliedOperations: 1,
-        expiredGiftDrafts: 4
+        expiredGiftDrafts: 4,
+        maxAcknowledgedSequence: 17
       });
       return true;
     }
@@ -59,7 +63,8 @@ test('backup boundary refuses to snapshot expired temporary gift-address ciphert
     pending_intents: '0',
     undelivered_outbox: '0',
     unapplied_operations: '0',
-    expired_gift_drafts: '1'
+    expired_gift_drafts: '1',
+    max_acknowledged_sequence: '17'
   });
   await assert.rejects(
     assertPrivacyLedgerBackupReady(pool),
@@ -69,7 +74,8 @@ test('backup boundary refuses to snapshot expired temporary gift-address ciphert
         pendingIntents: 0,
         undeliveredOutbox: 0,
         unappliedOperations: 0,
-        expiredGiftDrafts: 1
+        expiredGiftDrafts: 1,
+        maxAcknowledgedSequence: 17
       });
       return true;
     }
@@ -82,7 +88,8 @@ test('backup boundary fails closed on malformed database counts', async () => {
       pending_intents: 'not-a-count',
       undelivered_outbox: '0',
       unapplied_operations: '0',
-      expired_gift_drafts: '0'
+      expired_gift_drafts: '0',
+    max_acknowledged_sequence: '17'
     })),
     /privacy_ledger_backup_preflight_count_invalid/
   );
