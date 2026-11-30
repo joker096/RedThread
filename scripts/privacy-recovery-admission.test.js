@@ -362,15 +362,27 @@ fi
   });
 
   await t.test('snapshot mode quiesces writers until both capture commands finish, then reopens admission', async () => {
-    const f = await fixture();
+    const snapshotReady = path.join((await mkdtemp(path.join(os.tmpdir(), 'vow-privacy-admission-root-'))), 'unused');
+    const f = await fixture({
+      resume: `#!/usr/bin/env bash
+set -eu
+[[ -d "$PRIVACY_RECOVERY_WRITER_LOCK_FILE.maintenance" ]]
+if flock -n -s "$PRIVACY_RECOVERY_WRITER_LOCK_FILE" -c true; then
+  echo "resume controller ran after exclusive lock release" >&2
+  exit 44
+fi
+printf ready > "$RESUME_READY"
+`
+    });
     let snapshot;
     let writer;
     const snapshotReady = path.join(f.root, 'snapshot-ready');
+    const resumeReady = path.join(f.root, 'resume-ready');
     const writerReady = f.root + '.writer-ready';
     try {
       const snapshotArgs = commandFor(f, 'snapshot', [
         'bash', '-c', 'printf ready > "$SNAPSHOT_READY"; sleep 1'
-      ], { SNAPSHOT_READY: snapshotReady });
+      ], { SNAPSHOT_READY: snapshotReady, RESUME_READY: resumeReady });
       snapshot = spawn(snapshotArgs[0], snapshotArgs.slice(1), { stdio: 'ignore' });
       await waitForPath(f.marker, 3000, true);
       await waitForPath(snapshotReady, 3000, true);
@@ -387,6 +399,7 @@ fi
         snapshot.once('error', reject);
         snapshot.once('exit', code => code === 0 ? resolve() : reject(new Error('snapshot exited with ' + code)));
       });
+      await waitForPath(resumeReady, 3000, true);
       await waitForPath(writerReady, 3000, true);
       assert.equal(runRoot(['test', '-d', f.marker]).status, 1,
         'successful snapshot must remove its marker before releasing the exclusive lock');
