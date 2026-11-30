@@ -48,6 +48,34 @@ test('export reads every event through a pinned watermark', async () => {
   assert.equal(calls.length, 2);
 });
 
+test('export refuses a pinned Ledger watermark beyond the restore verifier event limit', async () => {
+  const fetchImpl = async () => pageResponse([event(1), event(2)], 2, 2);
+  await assert.rejects(
+    fetchCompleteLedger({
+      endpoint: 'https://ledger.example.workers.dev',
+      authSecret: secret,
+      fetchImpl,
+      maxEventCount: 1
+    }),
+    /privacy_ledger_export_event_limit_exceeded/
+  );
+});
+
+test('export refuses plaintext larger than the restore verifier accepts', async () => {
+  const fetchImpl = async () => pageResponse([
+    event(1, { extension: 'x'.repeat(128) })
+  ], 1, 1);
+  await assert.rejects(
+    fetchCompleteLedger({
+      endpoint: 'https://ledger.example.workers.dev',
+      authSecret: secret,
+      fetchImpl,
+      maxPlaintextBytes: 64
+    }),
+    /privacy_ledger_export_plaintext_limit_exceeded/
+  );
+});
+
 test('export rejects sequence gaps rather than producing an incomplete archive', async () => {
   const fetchImpl = async () => pageResponse([event(2)], 2, 2);
   await assert.rejects(
