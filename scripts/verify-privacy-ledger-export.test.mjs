@@ -187,6 +187,18 @@ test('accepts address-draft consent withdrawal in encrypted ledger archives', as
   assert.equal(result.lastSequence, 1);
 });
 
+test('archive verifier rejects gift-order withdrawal without its order reference', async () => {
+  for (const resource of [undefined, null]) {
+    await assert.rejects(
+      verifyLedgerExportStream(streamOf(
+        manifest(1),
+        event(1, { event_type: 'gift_order_consent_withdrawn', resource_ref: resource })
+      )),
+      /event_invalid/
+    );
+  }
+});
+
 test('archive verifier rejects address-draft withdrawal without an order reference', async () => {
   await assert.rejects(
     verifyLedgerExportStream(streamOf(
