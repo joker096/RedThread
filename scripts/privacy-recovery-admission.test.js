@@ -82,6 +82,27 @@ function run(f, mode, command, extra = {}) {
 
 const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
 
+function waitForChildExit(child, label, expected = { code: 0 }) {
+  const validate = (code, signal) => {
+    const matched = Object.hasOwn(expected, 'signal')
+      ? signal === expected.signal
+      : code === expected.code && signal === null;
+    return matched ? null : new Error(`${label} exited unexpectedly: code=${code} signal=${signal}`);
+  };
+  if (child.exitCode !== null || child.signalCode !== null) {
+    const error = validate(child.exitCode, child.signalCode);
+    return error ? Promise.reject(error) : Promise.resolve();
+  }
+  return new Promise((resolve, reject) => {
+    child.once('error', reject);
+    child.once('exit', (code, signal) => {
+      const error = validate(code, signal);
+      if (error) reject(error);
+      else resolve();
+    });
+  });
+}
+
 async function waitForPath(target, timeoutMs = 3000, asRoot = false) {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
@@ -133,10 +154,7 @@ test('cross-UID admission integration requires root and setpriv', { skip: !canRu
       await waitForPath(readyFile);
       const blocked = runRoot(['flock', '-n', '-x', f.lock, '-c', 'true']);
       assert.notEqual(blocked.status, 0, 'root maintenance must not acquire EX while the service writer holds SH');
-      await new Promise((resolve, reject) => {
-        writer.once('error', reject);
-        writer.once('exit', code => code === 0 ? resolve() : reject(new Error('writer exited with ' + code)));
-      });
+      await waitForChildExit(writer, 'writer');
       const available = runRoot(['flock', '-n', '-x', f.lock, '-c', 'true']);
       assert.equal(available.status, 0, available.stderr);
     } finally {
@@ -339,13 +357,7 @@ fi
       await waitForPath(criticalReady, 3000, true);
       const killed = runRoot(['kill', '-KILL', '--', '-' + String(maintenance.pid)]);
       assert.equal(killed.status, 0, killed.stderr || 'root must terminate the maintenance process group with SIGKILL');
-      await new Promise((resolve, reject) => {
-        maintenance.once('error', reject);
-        maintenance.once('exit', (code, signal) => {
-          if (signal === 'SIGKILL') resolve();
-          else reject(new Error(`maintenance exited unexpectedly: code=${code} signal=${signal}`));
-        });
-      });
+      await waitForChildExit(maintenance, 'maintenance', { signal: 'SIGKILL' });
 
       assert.equal(runRoot(['test', '-d', f.marker]).status, 0, 'SIGKILL must not remove the durable maintenance marker');
       const writer = run(f, 'writer', ['true']);
@@ -394,18 +406,12 @@ printf ready > "$RESUME_READY"
       assert.equal(runRoot(['test', '-e', writerReady]).status, 1,
         'a new writer must not enter while the exclusive snapshot lock is held');
 
-      await new Promise((resolve, reject) => {
-        snapshot.once('error', reject);
-        snapshot.once('exit', code => code === 0 ? resolve() : reject(new Error('snapshot exited with ' + code)));
-      });
+      await waitForChildExit(snapshot, 'snapshot');
       await waitForPath(resumeReady, 3000, true);
       await waitForPath(writerReady, 3000, true);
       assert.equal(runRoot(['test', '-d', f.marker]).status, 1,
         'successful snapshot must remove its marker before releasing the exclusive lock');
-      await new Promise((resolve, reject) => {
-        writer.once('error', reject);
-        writer.once('exit', code => code === 0 ? resolve() : reject(new Error('writer exited with ' + code)));
-      });
+      await waitForChildExit(writer, 'writer');
     } finally {
       if (snapshot && snapshot.exitCode === null) snapshot.kill('SIGKILL');
       if (writer && writer.exitCode === null) writer.kill('SIGKILL');
