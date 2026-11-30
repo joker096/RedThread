@@ -54,6 +54,28 @@ test('backup boundary refuses pending automatic intents, undelivered events, or 
   );
 });
 
+test('backup boundary refuses to snapshot expired temporary gift-address ciphertext', async () => {
+  const pool = fakePool({
+    pending_intents: '0',
+    undelivered_outbox: '0',
+    unapplied_operations: '0',
+    expired_gift_drafts: '1'
+  });
+  await assert.rejects(
+    assertPrivacyLedgerBackupReady(pool),
+    error => {
+      assert.equal(error.message, 'privacy_ledger_backup_boundary_not_drained');
+      assert.deepEqual(error.counts, {
+        pendingIntents: 0,
+        undeliveredOutbox: 0,
+        unappliedOperations: 0,
+        expiredGiftDrafts: 1
+      });
+      return true;
+    }
+  );
+});
+
 test('backup boundary fails closed on malformed database counts', async () => {
   await assert.rejects(
     assertPrivacyLedgerBackupReady(fakePool({
