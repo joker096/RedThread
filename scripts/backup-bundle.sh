@@ -137,14 +137,8 @@ if [[ ! -f "$LEDGER_FILE" || -L "$LEDGER_FILE" ||
   echo "privacy Ledger export artifact or watermark metadata is invalid" >&2
   exit 78
 fi
-if ! node -e '
-  const exported = BigInt(process.argv[1]);
-  const acknowledged = BigInt(process.argv[2]);
-  if (exported < acknowledged) process.exit(1);
-' "$LEDGER_WATERMARK" "$MAX_ACKNOWLEDGED_SEQUENCE"; then
-  echo "external Privacy Ledger export watermark is behind an acknowledged PostgreSQL event" >&2
-  exit 78
-fi
+node "$SCRIPT_DIR/assert-privacy-ledger-watermark.mjs" \
+  "$LEDGER_WATERMARK" "$MAX_ACKNOWLEDGED_SEQUENCE" || exit 78
 ACTUAL_LEDGER_SHA256="$(sha256sum "$LEDGER_FILE" | awk '{ print $1 }')"
 if [[ "$ACTUAL_LEDGER_SHA256" != "$LEDGER_SHA256" ]]; then
   echo "privacy Ledger export checksum changed after creation" >&2
