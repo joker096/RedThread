@@ -177,10 +177,10 @@ if [[ "$mode" == "snapshot" ]]; then
   else
     status=$?
     if [[ "$status" -eq 78 ]]; then
-      # Exit 78 is reserved for the backup-boundary preflight, which runs
-      # before any archive is created. It is safe to resume writers so the
-      # outbox/ACK-gated work can drain, then retry the snapshot.
-      echo "snapshot preflight rejected the boundary before capture; attempting safe writer resume" >&2
+      # Exit 78 is reserved for a rejected backup boundary before a complete
+      # manifest is published. The backup command removes its temporary bundle
+      # on this path, so writers can safely resume and ACK-gated work can drain.
+      echo "snapshot backup boundary rejected before publication; attempting safe writer resume" >&2
       if bash /proc/self/fd/7; then
         rmdir -- "$marker"
         sync -f "$lock_dir"
