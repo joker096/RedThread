@@ -25,7 +25,24 @@ if [[ ! -d "$PRIVACY_RECOVERY_WRITER_LOCK_FILE.maintenance" ||
 fi
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
 : "${DATABASE_URL:?Set DATABASE_URL through your deployment secret manager}"
-: "${PRIVATE_MEDIA_DIR:?Set PRIVATE_MEDIA_DIR to the mounted private media directory}"
+: "${PHOTO_STORAGE_DIR:?Set PHOTO_STORAGE_DIR to the mounted private photo volume}"
+: "${VOICE_INTRO_STORAGE_DIR:?Set VOICE_INTRO_STORAGE_DIR to the mounted private voice volume}"
+: "${IDENTITY_L3_STORAGE_DIR:?Set IDENTITY_L3_STORAGE_DIR to the mounted encrypted L3 volume}"
+for root in "$PHOTO_STORAGE_DIR" "$VOICE_INTRO_STORAGE_DIR" "$IDENTITY_L3_STORAGE_DIR"; do
+  if [[ ! -d "$root" || -L "$root" ]]; then
+    echo "all three private-media roots must be real mounted directories" >&2
+    exit 1
+  fi
+done
+PHOTO_ROOT="$(cd -- "$PHOTO_STORAGE_DIR" && pwd -P)"
+VOICE_ROOT="$(cd -- "$VOICE_INTRO_STORAGE_DIR" && pwd -P)"
+L3_ROOT="$(cd -- "$IDENTITY_L3_STORAGE_DIR" && pwd -P)"
+for pair in "$PHOTO_ROOT:$VOICE_ROOT" "$PHOTO_ROOT:$L3_ROOT" "$VOICE_ROOT:$L3_ROOT"; do
+  left="${pair%%:*}"
+  right="${pair#*:}"
+  case "$left/" in "$right/"*) echo "private-media roots must not overlap" >&2; exit 1 ;; esac
+  case "$right/" in "$left/"*) echo "private-media roots must not overlap" >&2; exit 1 ;; esac
+done
 : "${BACKUP_AGE_RECIPIENT:?Set BACKUP_AGE_RECIPIENT to an age public recipient}"
 : "${PRIVACY_RECOVERY_LEDGER_URL:?Set PRIVACY_RECOVERY_LEDGER_URL to the HTTPS off-host Ledger origin}"
 : "${PRIVACY_RECOVERY_LEDGER_HMAC_SECRET:?Set PRIVACY_RECOVERY_LEDGER_HMAC_SECRET in the trusted backup runner}"
@@ -58,7 +75,12 @@ cleanup() {
 }
 trap cleanup EXIT
 BACKUP_DIR="$BUNDLE_DIR/postgres" BACKUP_SNAPSHOT_ID="$SNAPSHOT_ID" bash "$SCRIPT_DIR/backup-postgres.sh"
-BACKUP_DIR="$BUNDLE_DIR/private-media" BACKUP_SNAPSHOT_ID="$SNAPSHOT_ID" bash "$SCRIPT_DIR/backup-private-media.sh"
+BACKUP_DIR="$BUNDLE_DIR/private-photo" PRIVATE_MEDIA_DIR="$PHOTO_ROOT" \
+  BACKUP_SNAPSHOT_ID="$SNAPSHOT_ID" bash "$SCRIPT_DIR/backup-private-media.sh"
+BACKUP_DIR="$BUNDLE_DIR/private-voice-intro" PRIVATE_MEDIA_DIR="$VOICE_ROOT" \
+  BACKUP_SNAPSHOT_ID="$SNAPSHOT_ID" bash "$SCRIPT_DIR/backup-private-media.sh"
+BACKUP_DIR="$BUNDLE_DIR/identity-l3" PRIVATE_MEDIA_DIR="$L3_ROOT" \
+  BACKUP_SNAPSHOT_ID="$SNAPSHOT_ID" bash "$SCRIPT_DIR/backup-private-media.sh"
 
 # Pin the external Ledger export while all cooperative Vow writers and the
 # outbox delivery worker remain stopped under the exclusive snapshot barrier.
@@ -109,23 +131,34 @@ fi
 POSTGRES_NAME="vow-postgres-$SNAPSHOT_ID.dump.age"
 MEDIA_NAME="vow-private-media-$SNAPSHOT_ID.tar.age"
 POSTGRES_FILE="$BUNDLE_DIR/postgres/$POSTGRES_NAME"
-MEDIA_FILE="$BUNDLE_DIR/private-media/$MEDIA_NAME"
-for file in "$POSTGRES_FILE" "$POSTGRES_FILE.sha256" "$MEDIA_FILE" "$MEDIA_FILE.sha256" "$LEDGER_FILE" "$LEDGER_CHECKSUM_FILE"; do
+PHOTO_FILE="$BUNDLE_DIR/private-photo/$MEDIA_NAME"
+VOICE_FILE="$BUNDLE_DIR/private-voice-intro/$MEDIA_NAME"
+L3_FILE="$BUNDLE_DIR/identity-l3/$MEDIA_NAME"
+for file in "$POSTGRES_FILE" "$POSTGRES_FILE.sha256" \
+            "$PHOTO_FILE" "$PHOTO_FILE.sha256" \
+            "$VOICE_FILE" "$VOICE_FILE.sha256" \
+            "$L3_FILE" "$L3_FILE.sha256" "$LEDGER_FILE" "$LEDGER_CHECKSUM_FILE"; do
   if [[ ! -f "$file" || -L "$file" ]]; then
     echo "backup bundle is incomplete or contains a non-regular artifact" >&2
     exit 1
   fi
 done
 POSTGRES_SHA256="$(sha256sum "$POSTGRES_FILE" | awk '{ print $1 }')"
-MEDIA_SHA256="$(sha256sum "$MEDIA_FILE" | awk '{ print $1 }')"
+PHOTO_SHA256="$(sha256sum "$PHOTO_FILE" | awk '{ print $1 }')"
+VOICE_SHA256="$(sha256sum "$VOICE_FILE" | awk '{ print $1 }')"
+L3_SHA256="$(sha256sum "$L3_FILE" | awk '{ print $1 }')"
 cat > "$BUNDLE_DIR/manifest.txt" <<MANIFEST
-format=vow-backup-bundle-v3
+format=vow-backup-bundle-v4
 snapshot_id=$SNAPSHOT_ID
 snapshot_consistency=writer_quiesced
 postgres_archive=postgres/$POSTGRES_NAME
 postgres_sha256=$POSTGRES_SHA256
-private_media_archive=private-media/$MEDIA_NAME
-private_media_sha256=$MEDIA_SHA256
+private_photo_archive=private-photo/$MEDIA_NAME
+private_photo_sha256=$PHOTO_SHA256
+private_voice_intro_archive=private-voice-intro/$MEDIA_NAME
+private_voice_intro_sha256=$VOICE_SHA256
+identity_l3_archive=identity-l3/$MEDIA_NAME
+identity_l3_sha256=$L3_SHA256
 privacy_ledger_archive=$LEDGER_ARCHIVE
 privacy_ledger_sha256=$LEDGER_SHA256
 privacy_ledger_watermark=$LEDGER_WATERMARK
@@ -151,4 +184,4 @@ trap - EXIT
 printf 'Created encrypted Vow backup bundle under exclusive writer quiescence: %s\n' "$BUNDLE_DIR"
 printf 'Snapshot ID: %s\n' "$SNAPSHOT_ID"
 printf 'Privacy Ledger watermark: %s (events: %s)\n' "$LEDGER_WATERMARK" "$LEDGER_EVENT_COUNT"
-printf 'All cooperative writers were drained and blocked for both captures; host-level writers that bypass admission remain outside this guarantee. Restore only into isolated staging and reconcile the privacy Ledger before any release.\n'
+printf 'All cooperative writers were drained and blocked while PostgreSQL, photo, voice, L3 and Ledger artifacts were captured; host-level writers that bypass admission remain outside this guarantee. Restore only into isolated staging and reconcile the privacy Ledger before any release.\n'
