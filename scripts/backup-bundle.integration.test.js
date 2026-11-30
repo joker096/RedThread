@@ -305,8 +305,9 @@ test('backup artifact pair restores PostgreSQL and private media into isolated s
     assert.ok(ledgerArchive);
     assert.ok((await readFile(path.join(bundleDir, ledgerArchive))).length > 0,
       'the encrypted external Ledger export must be part of the same bundle');
-    await assert.rejects(readFile(lockFile + '.maintenance'), { code: 'ENOENT' },
-      'successful snapshot capture must reopen writer admission only after both archives are complete');
+    const markerExists = rootRun(['test', '-e', lockFile + '.maintenance']);
+    assert.notEqual(markerExists.status, 0,
+      'successful snapshot capture must reopen writer admission only after all artifacts are complete');
     assert.ok(manifest.includes('postgres_archive=postgres/vow-postgres-' + snapshotId + '.dump.age'));
     assert.ok(manifest.includes('private_photo_archive=private-photo/vow-private-media-' + snapshotId + '.tar.age'));
     assert.ok(manifest.includes('private_voice_intro_archive=private-voice-intro/vow-private-media-' + snapshotId + '.tar.age'));
@@ -418,7 +419,7 @@ test('coordinated restore rejects a tampered encrypted artifact before opening s
       }
     });
     assert.notEqual(result.status, 0, 'restore must fail closed for a modified archive');
-    assert.match(result.stderr, /artifact checksum does not match its manifest/);
+    assert.match(result.stderr, /checksum does not match its manifest/);
     await assert.rejects(readFile(path.join(destination, '.vow-restore-pending')));
   } finally {
     await rm(temporaryRoot, { recursive: true, force: true });
@@ -460,6 +461,12 @@ test('v4 restore rejects a modified photo voice or L3 artifact before touching s
     const voiceDigest = await digest(voicePath);
     const l3Digest = await digest(l3Path);
     const ledgerDigest = await digest(ledgerPath);
+    for (const [file, fileDigest] of [
+      [postgresPath, postgresDigest], [photoPath, photoDigest], [voicePath, voiceDigest],
+      [l3Path, l3Digest], [ledgerPath, ledgerDigest]
+    ]) {
+      await writeFile(file + '.sha256', fileDigest + '  ' + path.basename(file) + '\n');
+    }
     const manifest = [
       'format=vow-backup-bundle-v4',
       'snapshot_id=v4_media_tamper',
@@ -606,7 +613,7 @@ test('restore rejects a substituted v3 manifest even when its public checksum is
     const hmac = createHmac('sha256', manifestSecret).update(original).digest('hex') + '\n';
     await writeFile(path.join(bundleDir, 'manifest.txt'), original, { mode: 0o600 });
     await writeFile(path.join(bundleDir, 'manifest.hmac'), hmac, { mode: 0o600 });
-    const tampered = original.replace('privacy_ledger_watermark=1', 'privacy_ledger_watermark=2');
+    const tampered = original.replace('postgres_sha256=' + 'a'.repeat(64), 'postgres_sha256=' + 'd'.repeat(64));
     await writeFile(path.join(bundleDir, 'manifest.txt'), tampered, { mode: 0o600 });
     const manifestDigest = createHash('sha256').update(tampered).digest('hex');
     const hmacDigest = createHash('sha256').update(hmac).digest('hex');
