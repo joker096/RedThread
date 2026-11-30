@@ -110,6 +110,9 @@ export async function runPrivateMediaPrivacyRecovery({
       alreadyAppliedCount: 0,
       blockedSequence: Number(firstUnsupported.sequence),
       blockedEventType: firstUnsupported.eventType,
+      blockedReason: firstUnsupported.eventType === 'account_erasure_requested'
+        ? 'manual_reconciliation_required'
+        : 'unsupported_domain_workflow',
       throughSequence
     };
   }
