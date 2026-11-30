@@ -68,6 +68,14 @@ test('durable media writer never overwrites existing objects or accepts path esc
   }
 });
 
+test('private media root refuses the filesystem root', async () => {
+  const filesystemRoot = path.parse(path.resolve('/')).root;
+  await assert.rejects(
+    ensurePrivateMediaStorageRoot(filesystemRoot, { create: true }),
+    /private_media_storage_root_unsafe/
+  );
+});
+
 test('private media root rejects symlinked path components', async () => {
   const base = await mkdtemp(path.join(os.tmpdir(), 'vow-private-root-'));
   try {
