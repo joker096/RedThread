@@ -37,6 +37,7 @@ test('PostgreSQL 16 verifier rejects TEMP grants and pre-existing temporary sche
   let databaseCreated = false;
   let roleCreated = false;
   let verifier;
+  let adminTarget;
 
   const env = {
     NODE_ENV: 'test',
@@ -56,6 +57,11 @@ test('PostgreSQL 16 verifier rejects TEMP grants and pre-existing temporary sche
     await admin.query('REVOKE TEMPORARY ON DATABASE ' + databaseIdent + ' FROM PUBLIC');
     await admin.query('GRANT CONNECT ON DATABASE ' + databaseIdent + ' TO ' + roleIdent);
 
+    const targetAdminUrl = new URL(adminUrl);
+    targetAdminUrl.pathname = '/' + databaseName;
+    adminTarget = new Client({ connectionString: targetAdminUrl.toString() });
+    await adminTarget.connect();
+
     verifier = new Client({
       connectionString: roleUrl(adminUrl, databaseName, roleName, password)
     });
@@ -70,18 +76,18 @@ test('PostgreSQL 16 verifier rejects TEMP grants and pre-existing temporary sche
 
     const definerFunction = 'restore_guard_definer_' + suffix;
     const definerFunctionIdent = quoteIdentifier(definerFunction);
-    await admin.query(
+    await adminTarget.query(
       'CREATE FUNCTION public.' + definerFunctionIdent +
       '() RETURNS integer LANGUAGE sql SECURITY DEFINER AS ' + quoteLiteral('SELECT 1')
     );
-    await admin.query(
+    await adminTarget.query(
       'GRANT EXECUTE ON FUNCTION public.' + definerFunctionIdent + '() TO PUBLIC'
     );
     await assert.rejects(
       assertPrivacyRecoveryRestoreTarget(verifier, env),
       /privacy_recovery_restore_database_role_not_read_only/
     );
-    await admin.query(
+    await adminTarget.query(
       'REVOKE EXECUTE ON FUNCTION public.' + definerFunctionIdent + '() FROM PUBLIC'
     );
     await assert.doesNotReject(assertPrivacyRecoveryRestoreTarget(verifier, env));
@@ -100,6 +106,7 @@ test('PostgreSQL 16 verifier rejects TEMP grants and pre-existing temporary sche
     );
   } finally {
     if (verifier) await verifier.end().catch(() => {});
+    if (adminTarget) await adminTarget.end().catch(() => {});
     if (adminConnected) {
       if (databaseCreated) {
         await admin.query('REVOKE CONNECT ON DATABASE ' + databaseIdent + ' FROM PUBLIC').catch(() => {});
