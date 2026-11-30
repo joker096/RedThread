@@ -40,7 +40,8 @@ test('backup boundary refuses pending automatic intents, undelivered events, or 
     pending_intents: '2',
     undelivered_outbox: '3',
     unapplied_operations: '1',
-    expired_gift_drafts: '4'
+    expired_gift_drafts: '4',
+    max_acknowledged_sequence: '17'
   });
   await assert.rejects(
     assertPrivacyLedgerBackupReady(pool),
@@ -90,6 +91,19 @@ test('backup boundary fails closed on malformed database counts', async () => {
       unapplied_operations: '0',
       expired_gift_drafts: '0',
     max_acknowledged_sequence: '17'
+    })),
+    /privacy_ledger_backup_preflight_count_invalid/
+  );
+});
+
+test('backup boundary fails closed on a malformed acknowledged Ledger watermark', async () => {
+  await assert.rejects(
+    assertPrivacyLedgerBackupReady(fakePool({
+      pending_intents: '0',
+      undelivered_outbox: '0',
+      unapplied_operations: '0',
+      expired_gift_drafts: '0',
+      max_acknowledged_sequence: 'not-a-sequence'
     })),
     /privacy_ledger_backup_preflight_count_invalid/
   );
