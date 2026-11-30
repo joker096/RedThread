@@ -186,7 +186,7 @@ fi
 # Decrypted bytes stay in the pipe. pg_restore explicitly SET ROLEs to the
 # dedicated NOLOGIN owner; the restore login never owns restored objects.
 age --decrypt --identity "$AGE_IDENTITY_FILE" "$ARCHIVE_FILE" \
-  | pg_restore --dbname="$RESTORE_DATABASE_URL" --role="$RESTORE_OWNER_ROLE" --exit-on-error --single-transaction --no-owner --no-acl
+  | pg_restore --dbname="$RESTORE_DATABASE_URL" --role="$RESTORE_OWNER_ROLE" --exit-on-error --single-transaction --no-owner --no-acl --no-tablespaces
 
 printf 'Restored encrypted PostgreSQL backup into the verified empty staging database under NOLOGIN owner role %s.\n' "$RESTORE_OWNER_ROLE"
 printf 'Run application integrity checks and reconcile deletion/consent state before exposing the environment.\n'
