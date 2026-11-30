@@ -238,7 +238,9 @@ export async function inspectBackupBundleDirectory(directory, {
       configured: true,
       latest: verification.latest || null,
       ageHours: null,
-      reason: verification.failures?.[0] || 'backup_bundle_verification_failed',
+      reason: verification.failures?.[0]?.includes(':')
+        ? verification.failures[0].slice(verification.failures[0].indexOf(':') + 1)
+        : verification.failures?.[0] || 'backup_bundle_verification_failed',
       checked: verification.checked || 0,
       bundlesChecked: verification.bundlesChecked || 0
     };
