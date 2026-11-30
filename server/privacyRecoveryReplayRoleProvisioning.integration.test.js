@@ -121,8 +121,9 @@ test('replay grant script provisions only the reviewed PostgreSQL table and sequ
       const idType = sequenceTables.has(tableName) ? 'bigserial' : 'integer';
       await adminTarget.query(
         'CREATE TABLE public.' + quoteIdentifier(tableName) +
-        ' (id ' + idType + ' PRIMARY KEY, user_id uuid, consumed_at timestamptz, revoked_at timestamptz, ' +
-        'order_id uuid, recipient_user_id uuid, vault_ref text, ciphertext text)'
+        ' (id ' + idType + ' PRIMARY KEY, user_id uuid, actor_user_id uuid, consumed_at timestamptz, revoked_at timestamptz, ' +
+        'order_id uuid, recipient_user_id uuid, vault_ref text, ciphertext text, event_type text, ' +
+        'consent_version integer, occurred_at timestamptz, recorded_txid bigint)'
       );
     }
     await adminTarget.query('RESET ROLE');
@@ -153,6 +154,7 @@ test('replay grant script provisions only the reviewed PostgreSQL table and sequ
     await replay.query('INSERT INTO public.gift_delivery_order_events DEFAULT VALUES');
     await replay.query('SELECT user_id, consumed_at, revoked_at FROM public.identity_l3_upload_tokens');
     await replay.query('SELECT order_id, recipient_user_id, vault_ref FROM public.gift_address_vault_entries');
+    await replay.query('SELECT user_id, event_type, consent_version, occurred_at, recorded_txid FROM public.profile_voice_intro_consent_events');
     await assert.rejects(
       replay.query('SELECT token_hash FROM public.identity_l3_upload_tokens'),
       /permission denied/
