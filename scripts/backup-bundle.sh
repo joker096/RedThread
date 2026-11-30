@@ -30,6 +30,11 @@ SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
 : "${PRIVACY_RECOVERY_LEDGER_URL:?Set PRIVACY_RECOVERY_LEDGER_URL to the HTTPS off-host Ledger origin}"
 : "${PRIVACY_RECOVERY_LEDGER_HMAC_SECRET:?Set PRIVACY_RECOVERY_LEDGER_HMAC_SECRET in the trusted backup runner}"
 : "${PRIVACY_LEDGER_AGE_RECIPIENT:?Set PRIVACY_LEDGER_AGE_RECIPIENT to an age recipient for the Ledger export}"
+: "${BACKUP_MANIFEST_HMAC_SECRET:?Set BACKUP_MANIFEST_HMAC_SECRET in the trusted backup runner}"
+if [[ "${#BACKUP_MANIFEST_HMAC_SECRET}" -lt 32 ]]; then
+  echo "backup manifest HMAC secret must contain at least 32 characters" >&2
+  exit 1
+fi
 BACKUP_ROOT="${BACKUP_DIR:-./backups/bundles}"
 SNAPSHOT_ID="${BACKUP_SNAPSHOT_ID:-$(date -u +%Y%m%dT%H%M%SZ)_$$}"
 if ! [[ "$SNAPSHOT_ID" =~ ^[A-Za-z0-9_-]{1,64}$ ]]; then
@@ -127,7 +132,19 @@ privacy_ledger_watermark=$LEDGER_WATERMARK
 privacy_ledger_event_count=$LEDGER_EVENT_COUNT
 MANIFEST
 chmod 600 "$BUNDLE_DIR/manifest.txt"
-(cd -- "$BUNDLE_DIR" && sha256sum manifest.txt > manifest.sha256)
+MANIFEST_HMAC="$(node -e '
+  const { createHmac } = require("node:crypto");
+  const { readFileSync } = require("node:fs");
+  process.stdout.write(createHmac("sha256", process.env.BACKUP_MANIFEST_HMAC_SECRET)
+    .update(readFileSync(process.argv[1])).digest("hex"));
+' "$BUNDLE_DIR/manifest.txt")"
+if [[ ! "$MANIFEST_HMAC" =~ ^[[:xdigit:]]{64}$ ]]; then
+  echo "backup manifest authentication could not be generated" >&2
+  exit 1
+fi
+printf '%s\\n' "$MANIFEST_HMAC" > "$BUNDLE_DIR/manifest.hmac"
+chmod 600 "$BUNDLE_DIR/manifest.hmac"
+(cd -- "$BUNDLE_DIR" && sha256sum manifest.txt manifest.hmac > manifest.sha256)
 chmod 600 "$BUNDLE_DIR/manifest.sha256"
 complete=1
 trap - EXIT
