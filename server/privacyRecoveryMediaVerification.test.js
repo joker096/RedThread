@@ -285,6 +285,41 @@ test('verification confirms ad consent is fully revoked and immutable history is
   assert.ok(calls.some(sql => sql.includes('FROM ad_consent_history')));
 });
 
+test('verification rejects resource references on subject-only ad consent events', async () => {
+  const adEvent = {
+    ...event,
+    event_type: 'ad_consent_revoked',
+    resource_ref: 'c'.repeat(64),
+    receipt_event_type: 'ad_consent_revoked',
+    effect_event_type: 'ad_consent_revoked',
+    event_digest: createHash('sha256').update(JSON.stringify([
+      '7', event.event_id, '1', 'ad_consent_revoked',
+      event.subject_ref, 'c'.repeat(64),
+      event.occurred_at.toISOString(), event.received_at.toISOString()
+    ])).digest('hex'),
+    outcome_code: 'ad_consent_revoked',
+    resource_id: null,
+    purge_count: 0
+  };
+  const { pool, calls } = makePool({
+    receiptRows: [adEvent], obligations: [], completionRows: [], profiles: []
+  });
+  await assert.rejects(
+    verifyPrivateMediaPrivacyRecovery({
+      pool, env: isolatedEnv,
+      storageRoots: {
+        private_photo: '/tmp', private_voice_intro: '/tmp',
+        identity_l3_media: '/tmp', identity_l3_temp: '/tmp'
+      },
+      verifyPhysicalAbsence: noPhysicalFilesystem,
+      snapshotLedgerSequence: 6, throughSequence: 7
+    }),
+    /privacy_recovery_verification_effect_missing/
+  );
+  assert.equal(calls.includes('ROLLBACK'), true);
+  assert.equal(calls.includes('COMMIT'), false);
+});
+
 test('verification blocks media retained under a withdrawn or stale voice/L3 consent', async () => {
   const base = {
     env: isolatedEnv,
