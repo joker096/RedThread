@@ -233,6 +233,31 @@ test('physical attestation permits only generated files referenced by restored l
   }
 });
 
+test('physical attestation rejects live database references whose media files are absent', async () => {
+  for (const queueName of ['private_photo', 'private_voice_intro', 'identity_l3_media']) {
+    const { base, roots } = await fixture();
+    try {
+      const filename = queueName === 'private_photo' ? ids.photo + '.jpg'
+        : queueName === 'private_voice_intro' ? ids.voice + '.enc' : ids.l3;
+      const locator = queueName === 'identity_l3_media' ? filename : path.join(roots[queueName], filename);
+      await assert.rejects(
+        verifyPhysicalPurgeAbsence({
+          obligations: [],
+          storageRoots: roots,
+          liveObjectLocators: {
+            private_photo: queueName === 'private_photo' ? [locator] : [],
+            private_voice_intro: queueName === 'private_voice_intro' ? [locator] : [],
+            identity_l3_media: queueName === 'identity_l3_media' ? [locator] : []
+          }
+        }),
+        new RegExp('privacy_recovery_physical_live_object_missing:' + queueName)
+      );
+    } finally {
+      await rm(base, { recursive: true, force: true });
+    }
+  }
+});
+
 test('physical attestation rejects a still-present object even when it is known to a purge queue', async () => {
   const { base, roots } = await fixture();
   try {
