@@ -130,9 +130,9 @@ test('PostgreSQL backup and restore never replay source tablespace assignments',
     readFile(path.join(scriptsDir, 'backup-postgres.sh'), 'utf8'),
     readFile(path.join(scriptsDir, 'restore-postgres.sh'), 'utf8')
   ]);
-  assert.match(backup, /pg_dump[^\\n]*--no-tablespaces/,
+  assert.match(backup, /^pg_dump .*--no-tablespaces \\/m,
     'the archive must not retain source tablespace locations');
-  assert.match(restore, /pg_restore[^\\n]*--no-tablespaces/,
+  assert.match(restore, /^pg_restore .*--no-tablespaces \\/m,
     'restore must independently suppress tablespace creation/selection');
 });
 
