@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { mkdtemp, mkdir, rm, symlink, writeFile } from 'node:fs/promises';
+import { chmod, mkdtemp, mkdir, rm, symlink, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { verifyPhysicalPurgeAbsence } from './privacyRecoveryPhysicalPurgeVerification.js';
@@ -187,6 +187,33 @@ test('physical attestation requires the separate L3 scratch root', async () => {
   }
 });
 
+
+test('physical attestation rejects permissive storage roots and media files', async () => {
+  const { base, roots } = await fixture();
+  try {
+    const photoPath = path.join(roots.private_photo, ids.photo + '.jpg');
+    await writeFile(photoPath, 'world-readable photo', { mode: 0o644 });
+    await assert.rejects(
+      verifyPhysicalPurgeAbsence({
+        obligations: [],
+        storageRoots: roots,
+        liveObjectLocators: { private_photo: [photoPath], private_voice_intro: [], identity_l3_media: [] }
+      }),
+      /privacy_recovery_physical_object_permissions_unsafe:private_photo/
+    );
+    await chmod(roots.private_photo, 0o755);
+    await assert.rejects(
+      verifyPhysicalPurgeAbsence({
+        obligations: [],
+        storageRoots: roots,
+        liveObjectLocators: { private_photo: [], private_voice_intro: [], identity_l3_media: [] }
+      }),
+      /privacy_recovery_physical_storage_root_unsafe:private_photo/
+    );
+  } finally {
+    await rm(base, { recursive: true, force: true });
+  }
+});
 
 test('physical attestation rejects generated UUID objects absent from both obligations and live metadata', async () => {
   for (const queueName of ['private_photo', 'private_voice_intro', 'identity_l3_media']) {
