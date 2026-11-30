@@ -31,15 +31,11 @@ SELECT CASE WHEN :'replay_role' ~ '^vow_restore_replay_[a-z0-9_]{1,36}$' THEN 't
 -- Run only after restoring and migrating the disposable staging database.
 -- The replay login must be pre-created by the database administrator with
 -- NOINHERIT, no role memberships, no other role grantees and no elevated
--- attributes. The owner role below must own the restored application objects.
+-- attributes. The database administrator must grant CONNECT and public-schema
+-- USAGE, revoke TEMP from PUBLIC, and ensure the replay role has no CREATE/TEMP.
+-- The owner role below must own the restored application objects.
 REVOKE ALL PRIVILEGES ON ALL TABLES IN SCHEMA public FROM :"replay_role";
 REVOKE ALL PRIVILEGES ON ALL SEQUENCES IN SCHEMA public FROM :"replay_role";
-REVOKE ALL PRIVILEGES ON SCHEMA public FROM :"replay_role";
-SELECT format('GRANT CONNECT ON DATABASE %I TO %I', current_database(), :'replay_role')
-UNION ALL
-SELECT format('REVOKE CREATE, TEMPORARY ON DATABASE %I FROM %I', current_database(), :'replay_role')
-\gexec
-GRANT USAGE ON SCHEMA public TO :"replay_role";
 
 -- PostgreSQL grants EXECUTE on new functions to PUBLIC by default. Remove
 -- that inherited capability from every SECURITY DEFINER function/procedure
