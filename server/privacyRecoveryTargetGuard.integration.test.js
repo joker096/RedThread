@@ -68,6 +68,24 @@ test('PostgreSQL 16 verifier rejects TEMP grants and pre-existing temporary sche
       readOnlyRole: true
     });
 
+    const definerFunction = 'restore_guard_definer_' + suffix;
+    const definerFunctionIdent = quoteIdentifier(definerFunction);
+    await admin.query(
+      'CREATE FUNCTION public.' + definerFunctionIdent +
+      '() RETURNS integer LANGUAGE sql SECURITY DEFINER AS ' + quoteLiteral('SELECT 1')
+    );
+    await admin.query(
+      'GRANT EXECUTE ON FUNCTION public.' + definerFunctionIdent + '() TO PUBLIC'
+    );
+    await assert.rejects(
+      assertPrivacyRecoveryRestoreTarget(verifier, env),
+      /privacy_recovery_restore_database_role_not_read_only/
+    );
+    await admin.query(
+      'REVOKE EXECUTE ON FUNCTION public.' + definerFunctionIdent + '() FROM PUBLIC'
+    );
+    await assert.doesNotReject(assertPrivacyRecoveryRestoreTarget(verifier, env));
+
     await admin.query('GRANT TEMPORARY ON DATABASE ' + databaseIdent + ' TO ' + roleIdent);
     await assert.rejects(
       assertPrivacyRecoveryRestoreTarget(verifier, env),
