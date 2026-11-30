@@ -254,6 +254,43 @@ export async function verifyPrivateMediaPrivacyRecovery({
     if ((danglingProfilePhotoUrl.rows || []).length) {
       throw new Error('privacy_recovery_verification_profile_photo_reference_missing');
     }
+    const withdrawnVoiceMedia = await client.query(
+      `SELECT intro.id
+         FROM profile_voice_intros intro
+         LEFT JOIN profile_voice_intro_consents consent ON consent.user_id = intro.user_id
+        WHERE consent.user_id IS NULL OR consent.withdrawn_at IS NOT NULL
+        LIMIT 1`
+    );
+    if ((withdrawnVoiceMedia.rows || []).length) {
+      throw new Error('privacy_recovery_verification_voice_media_without_active_consent');
+    }
+    const withdrawnL3Media = await client.query(
+      `SELECT submission.id
+         FROM identity_l3_submissions submission
+         LEFT JOIN identity_l3_consents consent ON consent.user_id = submission.user_id
+        WHERE (
+          submission.status IN ('draft', 'upload_authorized', 'uploaded', 'processing', 'pending_review', 'approved')
+          OR submission.storage_object_key IS NOT NULL
+        )
+          AND (consent.user_id IS NULL OR consent.withdrawn_at IS NOT NULL)
+        LIMIT 1`
+    );
+    if ((withdrawnL3Media.rows || []).length) {
+      throw new Error('privacy_recovery_verification_l3_media_without_active_consent');
+    }
+    const withdrawnL3Tokens = await client.query(
+      `SELECT token.id
+         FROM identity_l3_upload_tokens token
+         LEFT JOIN identity_l3_consents consent ON consent.user_id = token.user_id
+        WHERE token.consumed_at IS NULL
+          AND token.revoked_at IS NULL
+          AND token.expires_at > statement_timestamp()
+          AND (consent.user_id IS NULL OR consent.withdrawn_at IS NOT NULL)
+        LIMIT 1`
+    );
+    if ((withdrawnL3Tokens.rows || []).length) {
+      throw new Error('privacy_recovery_verification_l3_upload_token_without_active_consent');
+    }
     const photoAssets = await client.query('SELECT storage_path FROM photo_assets');
     const voiceIntros = await client.query('SELECT storage_path FROM profile_voice_intros');
     const photoQueue = await client.query('SELECT storage_path FROM private_photo_purge_queue');
