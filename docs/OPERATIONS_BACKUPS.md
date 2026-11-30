@@ -108,7 +108,7 @@ The report covers the private-photo, private-voice-introduction, identity-L3, gi
 
 Exit codes are suitable for cron/monitoring integration: `0` healthy, `1` warning, `2` critical or report failure. Defaults warn when a queue has more than 100 pending jobs or its oldest job is at least 60 minutes old; failed L3 purge jobs and work older than 24 hours are critical. Backup age warns at 26 hours and becomes critical at 48 hours. Thresholds are configurable in `scripts/ops-health-report.js`.
 
-The report checks checksum-sidecar presence and format; it deliberately does not re-hash large backup files on every monitoring run. Verify the actual bytes of every configured encrypted artifact with:
+The health report re-hashes all five artifacts in the latest bundle and verifies its manifest HMAC on each run; it does not decrypt them. `backup:verify` checks every retained v4 bundle and can additionally authenticate/decrypt every archive. Run it after backup creation and before off-site replication:
 
 ```bash
 npm run backup:verify
@@ -310,7 +310,7 @@ Regression tests cover symlink and hardlink members, parent traversal, checksum 
 
 ## Coordinated PostgreSQL + private-media backup bundles
 
-Use the bundle wrapper when a database snapshot and its private-media archive must be retained and restored as one named recovery point. It must run with root privileges because it acquires the exclusive snapshot admission lock. It invokes the existing encrypted streaming backup scripts with one shared snapshot ID while cooperative writers are blocked, then writes a v4 manifest that binds the PostgreSQL archive, all three private-media volume archives and the encrypted Privacy Ledger export to their SHA-256 digests and declares `snapshot_consistency=writer_quiesced`. Existing standalone backup commands remain supported and retain their shared-lock semantics.
+Use the bundle wrapper when a database snapshot, all three private-media volumes and the full Ledger export must be retained and restored as one named recovery point. It must run with root privileges because it acquires the exclusive snapshot admission lock. It invokes the existing encrypted streaming backup scripts with one shared snapshot ID while cooperative writers are blocked, then writes a v4 manifest that binds the PostgreSQL archive, all three private-media volume archives and the encrypted Privacy Ledger export to their SHA-256 digests and declares `snapshot_consistency=writer_quiesced`. Existing standalone backup commands remain supported and retain their shared-lock semantics.
 
 Create a bundle from a trusted root-capable backup runner (prefix with `sudo` when the operator is not already root):
 
