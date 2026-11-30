@@ -92,7 +92,7 @@ This is an export primitive, not a complete restore/replay implementation. The p
 
 Migration `187_privacy_recovery_event_staging.sql` adds an immutable PostgreSQL staging table for off-host events. `server/privacyRecoveryReplay.js` accepts an already verified, complete export and the ledger sequence recorded in the backup manifest. It validates the complete sequence from 1 through the export watermark, stages only events newer than the snapshot watermark in one transaction, and treats exact repeats as idempotent while rejecting sequence/event-ID collisions with different content. UPDATE and DELETE are blocked by database triggers.
 
-This stage is deliberately non-destructive: it does not map pseudonymous references to user/resource IDs and does not delete accounts, revoke consent, purge media, alter ads, or change gift orders. It is a durable quarantine/import step, not replay completion. A restored environment must remain isolated until domain-specific replay services, media reconciliation, and a verified end-to-end recovery drill are implemented. The import helper must only receive events from a successfully checksum-verified and age-decrypted archive.
+This stage is deliberately non-destructive: it does not map pseudonymous references to user/resource IDs or apply any domain action. It is a durable quarantine/import step, not replay completion. The separate media replay coordinator currently supports five event types: private-photo erasure, voice-intro erasure, voice-intro consent withdrawal, L3 consent withdrawal, and temporary gift-address-draft consent withdrawal. Account erasure, advertising-consent revocation, and gift-order consent withdrawal remain unsupported; any such event blocks the whole requested replay range before the first domain write. A restored environment must remain isolated until every imported event is supported, media reconciliation and verification pass, the host isolation prerequisite is evidenced, and an end-to-end recovery drill is complete. The import helper must only receive events from a successfully checksum-verified and age-decrypted archive.
 
 
 
@@ -107,7 +107,7 @@ This stage is deliberately non-destructive: it does not map pseudonymous referen
 
 The function is read-only and accepts candidate rows supplied by a caller; it performs no SQL, filesystem or network operations. Every event is classified as matched, unmatched, ambiguous, or missing a required resource reference. It never guesses across entity types and returns null identifiers for unresolved matches. The pseudonym key must be the same key used when the event was appended. A wrong key therefore yields unmatched references and cannot silently select a different account.
 
-This is a mapping report only. It does not modify restored records, invoke purge workers, or constitute consent/deletion replay. A future replay executor must reject the entire batch unless every event is fully resolved and domain-specific invariants are satisfied. L3 media cleanup remains a subject-level workflow: the existing domain procedure must locate every retained L3 submission for that user and enqueue its purge jobs rather than assuming the event identifies one submission.
+This mapping function remains read-only: it does not modify restored records or invoke purge workers. The separate replay coordinator/executor supports exactly the five event types listed above and validates the entire ordered range before its first write. If any event is unsupported or unresolved, the range is blocked and no supported prefix is partially applied. L3 media cleanup remains a subject-level workflow: the executor locates every retained L3 submission for the mapped user and enqueues its purge jobs rather than assuming the event identifies one submission.
 
 
 ## Isolated read-only recovery inventory
@@ -116,7 +116,7 @@ The command `npm run privacy-recovery:inventory` produces a mapping-readiness re
 
 The report contains candidate counts, event-type/status aggregates and unresolved ledger sequence numbers. It never emits raw user/resource IDs, pseudonym references, storage paths, addresses or event payloads. A sequence gap or any unresolved/ambiguous mapping prevents a ready result. The command performs no SQL writes, domain actions, filesystem operations, media deletion, consent changes or account changes.
 
-This is still only a preflight inventory. A ready report is not permission to replay events or release the restored environment. Account erasure, L3 revocation, advertising consent and gift-order withdrawal each require their existing domain workflows to be integrated and verified separately. In particular, gift order state/payment/address-vault handling must not be bypassed, and account deletion must not be reduced to deleting a users row.
+This is still only a preflight inventory. A ready report is not permission to release the restored environment. The current executor handles private-photo erasure, voice-intro erasure, voice-intro consent withdrawal, L3 consent withdrawal, and gift-address-draft consent withdrawal. The distinct events `account_erasure_requested`, `ad_consent_revoked`, and `gift_order_consent_withdrawn` remain unsupported and block the full replay range before any event is applied. In particular, gift-order state/payment/address-vault handling must not be bypassed, and account deletion must not be reduced to deleting a users row.
 
 
 ## Transactional delivery from the application database
@@ -129,7 +129,7 @@ The private one-shot worker (`npm run privacy-ledger:outbox-worker`) claims rows
 
 The default Compose deployment now runs the private `privacy-recovery-outbox` service every 15 seconds. It waits for migrations, uses the shared writer-admission lock, has no published ports, and is attached only to the backend database network and outbound Ledger egress. The one-shot `npm run privacy-ledger:outbox-worker` command remains available for controlled operations. The operations health report includes pending, processing, retrying and dead-letter counts for this outbox. Alert on any dead row, sustained backlog or missing Ledger configuration.
 
-Before production use, apply migration 240, configure all three Ledger secrets through the deployment secret manager, and verify transaction rollback, retry, duplicate delivery, worker lease expiry, and dead-letter alerting against a staging Ledger.
+Before any live use, apply the complete ordered migration set (including the outbox, automatic-withdrawal intent, replay-context and provenance migrations), configure all three Ledger secrets through the deployment secret manager, and verify transaction rollback, retry, duplicate delivery, worker lease expiry, and dead-letter alerting against a staging Ledger. Production remains disabled until the unsupported replay event types and independent recovery prerequisites are completed.
 
 
 ## Physical private-media verification command
