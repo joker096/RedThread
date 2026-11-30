@@ -36,7 +36,10 @@ cat -- "$archive"
   await chmod(age, 0o700);
   const packed = spawnSync('tar', ['--create', '--file', backup, '--directory', source, '.']);
   assert.equal(packed.status, 0);
-  await writeFile(`${backup}.sha256`, `${(await import('node:crypto')).createHash('sha256').update(await readFile(backup)).digest('hex')}  ${path.basename(backup)}\n`);
+  await chmod(backup, 0o600);
+  await chmod(identity, 0o600);
+  await writeFile(`${backup}.sha256`, `${(await import('node:crypto')).createHash('sha256').update(await readFile(backup)).digest('hex')}  ${path.basename(backup)}\n`, { mode: 0o600 });
+  await chmod(`${backup}.sha256`, 0o600);
   return { root, bin, backup, identity, destination };
 }
 
