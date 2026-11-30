@@ -144,7 +144,7 @@ test('coordinator preflights the full batch before applying a supported prefix',
 });
 
 
-test('coordinator inventories gift-order recipients but keeps gift withdrawal blocked until its domain executor exists', async () => {
+test('coordinator maps and replays recipient-owned gift-order consent withdrawals', async () => {
   const recipientId = userId;
   const orderId = '123e4567-e89b-42d3-a456-426614174099';
   const orderRef = createHmac('sha256', key).update(orderId, 'utf8').digest('hex');
@@ -170,13 +170,13 @@ test('coordinator inventories gift-order recipients but keeps gift withdrawal bl
     }
   });
   assert.equal(calls.includes('SELECT id, recipient_id AS user_id FROM gift_delivery_orders'), true);
-  assert.equal(appliedCount, 0);
+  assert.equal(appliedCount, 1);
   assert.deepEqual(result, {
-    complete: false,
-    processedCount: 0,
+    complete: true,
+    processedCount: 1,
     alreadyAppliedCount: 0,
-    blockedSequence: 1,
-    blockedEventType: 'gift_order_consent_withdrawn',
+    blockedSequence: null,
+    blockedEventType: null,
     throughSequence: 1
   });
 });
@@ -296,8 +296,7 @@ test('coordinator blocks every non-media privacy domain before applying any medi
   const photoRef = createHmac('sha256', key).update(photoId, 'utf8').digest('hex');
   const blockedTypes = [
     'account_erasure_requested',
-    'ad_consent_revoked',
-    'gift_order_consent_withdrawn'
+    'ad_consent_revoked'
   ];
   const draftOrderId = '123e4567-e89b-42d3-a456-426614174088';
   const draftOrderRef = createHmac('sha256', key).update(draftOrderId, 'utf8').digest('hex');
