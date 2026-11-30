@@ -119,6 +119,11 @@ test('verification confirms withdrawn gift address consent and absence of encryp
       if (sql.includes('FROM gift_delivery_orders')) return { rows: [{ recipient_id: event.subject_user_id }], rowCount: 1 };
       if (sql.includes('FROM gift_address_draft_consent_events')) return { rows: [{ action: 'withdrawn' }], rowCount: 1 };
       if (sql.includes('FROM gift_address_drafts')) return { rows: [], rowCount: 0 };
+      if (sql.includes('SELECT storage_path FROM photo_assets')) return { rows: [] };
+      if (sql.includes('SELECT storage_path FROM profile_voice_intros')) return { rows: [] };
+      if (sql.includes('SELECT storage_path FROM private_photo_purge_queue')) return { rows: [] };
+      if (sql.includes('SELECT storage_path FROM private_voice_intro_purge_queue')) return { rows: [] };
+      if (sql.includes('JOIN identity_l3_submissions')) return { rows: [] };
       if (sql.includes('FROM privacy_recovery_replay_purge_obligations')) return { rows: [] };
       if (sql.includes('FROM privacy_recovery_replay_purge_completions')) return { rows: [] };
       if (sql.includes('FROM private_photo_purge_queue')) return { rows: [] };
