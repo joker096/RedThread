@@ -33,7 +33,11 @@ function fakePool({ receipt = null } = {}) {
   const client = {
     async query(sql, params = []) {
       calls.push({ sql, params });
-      if (sql === 'BEGIN' || sql === 'COMMIT' || sql === 'ROLLBACK' || sql.includes('pg_advisory_xact_lock')) return { rowCount: null, rows: [] };
+      if (sql === 'BEGIN' || sql === 'COMMIT' || sql === 'ROLLBACK' ||
+          sql.includes('pg_advisory_xact_lock') ||
+          sql.includes("set_config('app.privacy_recovery_replay_event_id'")) {
+        return { rowCount: null, rows: [] };
+      }
       if (sql.includes("set_config('app.privacy_recovery_replay_event_id'")) return { rowCount: 1, rows: [] };
       if (sql.includes("set_config('app.privacy_recovery_replay_event_id'")) return { rowCount: 1, rows: [] };
       if (sql.includes("set_config('app.privacy_recovery_replay_event_id'")) return { rowCount: 1, rows: [] };
