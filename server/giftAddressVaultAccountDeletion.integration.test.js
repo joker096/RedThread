@@ -162,7 +162,7 @@ test('gift address consent and vault access audit evidence cannot be rewritten o
   const actorId = randomUUID();
   const matchId = randomUUID();
   const orderId = randomUUID();
-  const accessEventId = randomUUID();
+  let accessEventId;
   const idempotencyKey = 'gift-audit-immutability-' + randomUUID();
   try {
     await client.query('BEGIN');
@@ -195,11 +195,13 @@ test('gift address consent and vault access audit evidence cannot be rewritten o
        VALUES ($1, $2, 1, 'granted', $2)`,
       [orderId, recipientId]
     );
-    await client.query(
-      `INSERT INTO gift_address_vault_access_events (id, order_id, actor_user_id, action)
-       VALUES ($1, $2, $3, 'read_for_recipient')`,
-      [accessEventId, orderId, actorId]
+    const accessEvent = await client.query(
+      `INSERT INTO gift_address_vault_access_events (order_id, actor_user_id, action)
+       VALUES ($1, $2, 'read_for_recipient')
+       RETURNING id`,
+      [orderId, actorId]
     );
+    accessEventId = accessEvent.rows[0].id;
 
     const snapshot = await client.query(
       'SELECT actor_user_id, actor_ref FROM gift_address_vault_access_events WHERE id = $1',
