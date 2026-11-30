@@ -30,7 +30,7 @@ printf 'RESTORED-PLAINTEXT-DUMP-FIXTURE'
   await writeFile(psql, `#!/usr/bin/env bash
 set -Eeuo pipefail
 if [[ -n "\${PSQL_SQL_CAPTURE:-}" ]]; then cat > "\${PSQL_SQL_CAPTURE}"; else cat >/dev/null; fi
-printf '%s\\n' "\${PSQL_RESTORE_STATE:-\${PSQL_DATABASE_NAME:-vow_restore_test}|\${PSQL_EMPTY_STATE:-0}|vow_restore_owner_fixture|false|false|false|false|false|false|true|true|true|vow_restore_login_fixture|false|false|false|false|false|true|false|false|false|1|true|true|true|true}"
+printf '%s\\n' "\${PSQL_RESTORE_STATE:-\${PSQL_DATABASE_NAME:-vow_restore_test}|\${PSQL_EMPTY_STATE:-0}|vow_restore_owner_fixture|false|false|false|false|false|false|true|true|true|0|1|true|vow_restore_login_fixture|false|false|false|false|false|true|false|false|false|1|true|true|true|true}"
 `);
   await writeFile(pgRestore, `#!/usr/bin/env bash
 set -Eeuo pipefail
