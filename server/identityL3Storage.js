@@ -502,7 +502,12 @@ export async function sweepIdentityL3OrphanObjects({
       if (error?.code === 'ENOENT') continue;
       throw new IdentityL3StorageError('l3_storage_root_unsafe');
     }
-    if (!stat.isFile() || stat.isSymbolicLink() || now - stat.mtimeMs < olderThanMs) continue;
+    // rename() preserves the temporary file's mtime. A slow upload can
+    // therefore publish an old-looking UUID file moments before the DB row is
+    // committed. ctime is refreshed by publication; require both timestamps to
+    // be old before treating a generated object as an orphan.
+    if (!stat.isFile() || stat.isSymbolicLink() ||
+        now - Math.max(stat.mtimeMs, stat.ctimeMs) < olderThanMs) continue;
     try {
       await unlink(objectPath);
       deletedCount += 1;
