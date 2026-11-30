@@ -1,7 +1,7 @@
 import pg from 'pg';
 import { resolvePrivacyRecoveryMappings } from './privacyRecoveryMapping.js';
 import { applyPrivateMediaPrivacyRecoveryEvent } from './privacyRecoveryMediaExecutor.js';
-import { assertPrivacyRecoveryRestoreTarget, assertPrivacyRecoveryRestoreTargetConfig } from './privacyRecoveryTargetGuard.js';
+import { assertPrivacyRecoveryReplayTarget, assertPrivacyRecoveryRestoreTargetConfig } from './privacyRecoveryTargetGuard.js';
 
 const { Pool } = pg;
 const SUPPORTED_PRIVACY_EVENTS = new Set([
@@ -57,7 +57,7 @@ export async function runPrivateMediaPrivacyRecovery({
   try {
     await client.query('BEGIN TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY');
     transactionOpen = true;
-    await assertPrivacyRecoveryRestoreTarget(client, env);
+    await assertPrivacyRecoveryReplayTarget(client, env);
     const staged = await client.query(
       `SELECT ledger_sequence AS sequence, event_id, event_type, subject_ref, resource_ref
          FROM privacy_recovery_events
