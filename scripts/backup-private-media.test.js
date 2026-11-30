@@ -116,6 +116,8 @@ test('private media backup streams archive into age and stores only encrypted ou
     const archiveName = files.find(name => name.endsWith('.tar.age'));
     assert.ok(archiveName);
     assert.ok(files.includes(`${archiveName}.sha256`));
+    const sidecar = await readFile(path.join(f.backupDir, `${archiveName}.sha256`), 'utf8');
+    assert.ok(sidecar.endsWith('  ' + archiveName + '\\n'), 'checksum sidecar must use a portable relative filename');
     assert.equal(files.some(name => name.endsWith('.tmp') || name.endsWith('.input')), false);
     const encrypted = await readFile(path.join(f.backupDir, archiveName), 'utf8');
     assert.ok(encrypted.startsWith('AGE-ENCRYPTED-FIXTURE:'));
