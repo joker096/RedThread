@@ -112,6 +112,10 @@ SELECT target.database_name || '|' || target.object_count || '|' ||
        coalesce(owner_role.owns_database::text, '') || '|' ||
        coalesce(owner_role.can_create_database::text, '') || '|' ||
        coalesce(owner_role.can_create_public::text, '') || '|' ||
+       coalesce(owner_role.membership_count::text, '') || '|' ||
+       (SELECT count(*) FROM pg_auth_members m WHERE m.roleid = owner_role.oid)::text || '|' ||
+       coalesce((SELECT bool_and(m.member = restore_login.oid)
+                   FROM pg_auth_members m WHERE m.roleid = owner_role.oid), false)::text || '|' ||
        restore_login.rolname::text || '|' ||
        restore_login.rolsuper::text || '|' ||
        restore_login.rolcreatedb::text || '|' ||
@@ -130,7 +134,7 @@ SELECT target.database_name || '|' || target.object_count || '|' ||
   FROM target CROSS JOIN owner_role CROSS JOIN restore_login;
 "
 target_state="$(psql --dbname="$RESTORE_DATABASE_URL" -X -A -t -v ON_ERROR_STOP=1 -v owner_role="$RESTORE_OWNER_ROLE" <<< "$restore_target_sql")"
-IFS='|' read -r target_database target_object_count owner_name owner_login owner_super owner_createdb owner_createrole owner_replication owner_bypassrls owner_owns_database owner_can_create_database owner_can_create_public login_name login_super login_createdb login_createrole login_replication login_bypassrls login_canlogin login_can_create_database login_can_temp login_can_create_public membership_count membership_matches membership_set membership_no_inherit membership_no_admin <<< "$target_state"
+IFS='|' read -r target_database target_object_count owner_name owner_login owner_super owner_createdb owner_createrole owner_replication owner_bypassrls owner_owns_database owner_can_create_database owner_can_create_public owner_membership_count owner_grantee_count owner_grantees_only_login login_name login_super login_createdb login_createrole login_replication login_bypassrls login_canlogin login_can_create_database login_can_temp login_can_create_public membership_count membership_matches membership_set membership_no_inherit membership_no_admin <<< "$target_state"
 if ! [[ "$target_database" =~ ^vow_restore_(test|dst_[a-zA-Z0-9_]+)$ ]]; then
   echo "restore target database name must use the dedicated vow_restore_test or vow_restore_dst_ prefix" >&2
   exit 1
@@ -148,6 +152,8 @@ if [[ "$owner_name" != "$RESTORE_OWNER_ROLE" || "$owner_login" != "false" ||
       "$owner_createrole" != "false" || "$owner_replication" != "false" ||
       "$owner_bypassrls" != "false" || "$owner_owns_database" != "true" ||
       "$owner_can_create_database" != "true" || "$owner_can_create_public" != "true" ||
+      "$owner_membership_count" != "0" || "$owner_grantee_count" != "1" ||
+      "$owner_grantees_only_login" != "true" ||
       "$login_super" != "false" || "$login_createdb" != "false" ||
       "$login_createrole" != "false" || "$login_replication" != "false" ||
       "$login_bypassrls" != "false" || "$login_canlogin" != "true" || "$login_can_create_database" != "false" ||
@@ -156,7 +162,7 @@ if [[ "$owner_name" != "$RESTORE_OWNER_ROLE" || "$owner_login" != "false" ||
       "$membership_set" != "true" || "$membership_no_inherit" != "true" ||
       "$membership_no_admin" != "true" ]]; then
   printf "restore preflight state (database|objects|owner and login grants): %s\\n" "$target_state" >&2
-  echo "restore login/NOLOGIN owner role contract is invalid; refusing to restore" >&2
+  echo "restore login/NOLOGIN owner role membership and privilege contract is invalid; refusing to restore" >&2
   exit 1
 fi
 
