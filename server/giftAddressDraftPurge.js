@@ -8,42 +8,51 @@ export function normalizeGiftAddressDraftPurgeBatchSize(value = DEFAULT_GIFT_ADD
   return size;
 }
 
-/** Deletes expired ciphertext rows from the live store and appends a non-PII expiry event atomically. */
+/** Deletes expired ciphertext rows only after appending their consent-expiry events in the same transaction. */
 export async function purgeExpiredGiftAddressDrafts(pool, {
   batchSize = DEFAULT_GIFT_ADDRESS_DRAFT_PURGE_BATCH_SIZE
 } = {}) {
   const limit = normalizeGiftAddressDraftPurgeBatchSize(batchSize);
   return withPooledTransaction(pool, async client => {
-    const result = await client.query(
-      `WITH due AS (
-         SELECT order_id, recipient_user_id
-           FROM gift_address_drafts
-          WHERE expires_at <= statement_timestamp()
-          ORDER BY expires_at, order_id
-          LIMIT $1
-          FOR UPDATE SKIP LOCKED
-       ), deleted AS (
-         DELETE FROM gift_address_drafts d
-          USING due
-          WHERE d.order_id = due.order_id
-          RETURNING d.order_id, d.recipient_user_id
-       ), expired AS (
-         INSERT INTO gift_address_draft_consent_events
-           (order_id, recipient_user_id, consent_version, action, actor_user_id)
-         SELECT d.order_id, d.recipient_user_id,
-                COALESCE((
-                  SELECT consent_version
-                    FROM gift_address_draft_consent_events c
-                   WHERE c.order_id = d.order_id
-                     AND c.recipient_user_id = d.recipient_user_id
-                   ORDER BY c.id DESC LIMIT 1
-                ), $2), 'expired', NULL
-           FROM deleted d
-         RETURNING order_id
-       )
-       SELECT COUNT(*)::int AS purged FROM expired`,
-      [limit, GIFT_ADDRESS_DRAFT_CONSENT_VERSION]
+    const due = await client.query(
+      `SELECT order_id, recipient_user_id
+         FROM gift_address_drafts
+        WHERE expires_at <= statement_timestamp()
+        ORDER BY expires_at, order_id
+        LIMIT $1
+        FOR UPDATE SKIP LOCKED`,
+      [limit]
     );
-    return { purged: Number(result.rows[0]?.purged || 0) };
+
+    for (const draft of due.rows) {
+      const consent = await client.query(
+        `SELECT action, consent_version
+           FROM gift_address_draft_consent_events
+          WHERE order_id = $1 AND recipient_user_id = $2
+          ORDER BY id DESC LIMIT 1`,
+        [draft.order_id, draft.recipient_user_id]
+      );
+      const latest = consent.rows[0];
+      if (!latest) throw new Error('gift_address_draft_consent_missing');
+      if (latest.action === 'granted') {
+        await client.query(
+          `INSERT INTO gift_address_draft_consent_events
+             (order_id, recipient_user_id, consent_version, action, actor_user_id)
+           VALUES ($1, $2, $3, 'expired', NULL)`,
+          [draft.order_id, draft.recipient_user_id,
+            Number(latest.consent_version) || GIFT_ADDRESS_DRAFT_CONSENT_VERSION]
+        );
+      } else if (!['withdrawn', 'expired'].includes(latest.action)) {
+        throw new Error('gift_address_draft_consent_state_conflict');
+      }
+    }
+
+    const deleted = due.rows.length
+      ? await client.query(
+          'DELETE FROM gift_address_drafts WHERE order_id = ANY($1::uuid[]) RETURNING order_id',
+          [due.rows.map(draft => draft.order_id)]
+        )
+      : { rowCount: 0 };
+    return { purged: Number(deleted.rowCount || 0) };
   });
 }
