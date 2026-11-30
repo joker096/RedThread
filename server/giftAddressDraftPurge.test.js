@@ -29,10 +29,15 @@ test('purge appends consent expiry before deleting expired ciphertext', async ()
   assert.equal(calls[0].sql, 'BEGIN');
   assert.match(calls[1].sql, /FOR UPDATE SKIP LOCKED/);
   assert.match(calls[2].sql, /SELECT action, consent_version/);
-  assert.match(calls[3].sql, /INSERT INTO gift_address_draft_consent_events/);
-  assert.match(calls[3].sql, /'expired'/);
-  assert.match(calls[4].sql, /DELETE FROM gift_address_drafts/);
-  assert.equal(calls[5].sql, 'COMMIT');
+  const expiryInsertIndexes = calls
+    .map((call, index) => call.sql?.includes('INSERT INTO gift_address_draft_consent_events') ? index : -1)
+    .filter(index => index >= 0);
+  assert.equal(expiryInsertIndexes.length, 3);
+  for (const index of expiryInsertIndexes) assert.match(calls[index].sql, /'expired'/);
+  const deleteIndex = calls.findIndex(call => call.sql?.includes('DELETE FROM gift_address_drafts'));
+  assert.ok(deleteIndex > Math.max(...expiryInsertIndexes),
+    'all expiry events must be appended before the payload delete');
+  assert.equal(calls[deleteIndex + 1].sql, 'COMMIT');
   assert.ok(calls.some(call => call.release));
 });
 
