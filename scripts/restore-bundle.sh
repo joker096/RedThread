@@ -68,7 +68,12 @@ case "$FORMAT" in
           "$L3_ARCHIVE" != "identity-l3/vow-private-media-$SNAPSHOT_ID.tar.age" ||
           ! "$PHOTO_SHA256" =~ ^[[:xdigit:]]{64}$ ||
           ! "$VOICE_SHA256" =~ ^[[:xdigit:]]{64}$ ||
-          ! "$L3_SHA256" =~ ^[[:xdigit:]]{64}$ ]]; then
+          ! "$L3_SHA256" =~ ^[[:xdigit:]]{64}$ ||
+          ! "$LEDGER_ARCHIVE" =~ ^privacy-ledger/vow-privacy-ledger-[0-9TZ]+-seq-(0|[1-9][0-9]*)-[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89aAbB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}\.ndjson\.age$ ||
+          ! "$LEDGER_SHA256" =~ ^[[:xdigit:]]{64}$ ||
+          ! "$LEDGER_WATERMARK" =~ ^(0|[1-9][0-9]*)$ ||
+          ! "$LEDGER_EVENT_COUNT" =~ ^(0|[1-9][0-9]*)$ ||
+          "$LEDGER_EVENT_COUNT" != "$LEDGER_WATERMARK" ]]; then
       echo "backup bundle multi-volume manifest declaration is invalid" >&2
       exit 1
     fi
