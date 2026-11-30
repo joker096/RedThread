@@ -353,7 +353,8 @@ test('L3 orphan sweep preserves referenced objects and removes only aged unrefer
     const result = await sweepIdentityL3OrphanObjects({
       root,
       referencedObjectKeys: [referencedKey],
-      olderThanMs: 60 * 60 * 1000
+      olderThanMs: 60 * 60 * 1000,
+      now: Date.now() + 2 * 60 * 60 * 1000
     });
     assert.equal(result.deletedCount, 2);
     assert.deepEqual(await readdir(root), [referencedKey]);
