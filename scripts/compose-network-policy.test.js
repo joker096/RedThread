@@ -31,7 +31,7 @@ test('Docker database network is isolated from the public web proxy container', 
   assert.deepEqual(networksFor('privacy-recovery-outbox'), ['backend', 'egress']);
   assert.deepEqual(networksFor('private-media-orphan-sweep'), ['backend']);
   const mediaOrphanWorker = serviceBlock('private-media-orphan-sweep');
-  assert.match(mediaOrphanWorker, /cap_drop: \\[ALL\\]/);
+  assert.match(mediaOrphanWorker, /cap_drop: \[ALL\]/);
   assert.match(mediaOrphanWorker, /no-new-privileges:true/);
   assert.match(mediaOrphanWorker, /read_only: true/);
   assert.match(mediaOrphanWorker, /PHOTO_STORAGE_DIR/);
