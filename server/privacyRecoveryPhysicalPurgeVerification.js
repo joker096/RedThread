@@ -222,6 +222,7 @@ export async function verifyPhysicalPurgeAbsence({
       if (!objectInfo?.isFile() || (objectInfo.mode & 0o077) !== 0) {
         throw new Error('privacy_recovery_physical_object_permissions_unsafe:' + queueName);
       }
+      const objectPath = path.join(path.resolve(root), entry.name);
       const locator = queueName === 'identity_l3_media' ? entry.name : objectPath;
       const objectDigest = digest(locator);
       if (expectedDigests.has(objectDigest)) {
