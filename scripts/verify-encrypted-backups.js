@@ -142,7 +142,7 @@ export async function verifyEncryptedBackupDirectory(directory, {
 }
 
 function parseV4BundleManifest(manifestText, directoryName) {
-  const lines = manifestText.split(/\\r?\\n/);
+  const lines = manifestText.split(/\r?\n/);
   if (lines.at(-1) === '') lines.pop();
   if (lines.length !== 15 || lines[0] !== 'format=vow-backup-bundle-v4') {
     throw new Error('backup_bundle_manifest_format_invalid');
@@ -176,7 +176,7 @@ function parseV4BundleManifest(manifestText, directoryName) {
       throw new Error('backup_bundle_artifact_path_invalid');
     }
   }
-  if (!/^privacy-ledger\\/vow-privacy-ledger-[0-9TZ]+-seq-(0|[1-9][0-9]*)-[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89aAbB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}\\.ndjson\\.age$/.test(artifacts[4].relativePath)) {
+  if (!/^privacy-ledger\/vow-privacy-ledger-[0-9TZ]+-seq-(0|[1-9][0-9]*)-[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89aAbB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}\.ndjson\.age$/.test(artifacts[4].relativePath)) {
     throw new Error('backup_bundle_ledger_path_invalid');
   }
   for (const artifact of artifacts) {
@@ -209,11 +209,11 @@ async function verifyBundleManifest(bundleDirectory, { manifestHmacSecret }) {
   const [manifestBytes, checksumText, hmacText] = await Promise.all([
     readFile(manifestPath), readFile(checksumPath, 'utf8'), readFile(hmacPath, 'utf8')
   ]);
-  const checksumLines = checksumText.trimEnd().split(/\\r?\\n/);
+  const checksumLines = checksumText.trimEnd().split(/\r?\n/);
   const expectedChecksumNames = new Set(['manifest.txt', 'manifest.hmac']);
   if (checksumLines.length !== 2) throw new Error('backup_bundle_manifest_checksum_invalid');
   for (const line of checksumLines) {
-    const match = line.match(/^([a-f0-9]{64})\\s+\\*?(manifest\\.txt|manifest\\.hmac)$/i);
+    const match = line.match(/^([a-f0-9]{64})\s+\\*?(manifest\.txt|manifest\.hmac)$/i);
     if (!match || !expectedChecksumNames.delete(match[2])) {
       throw new Error('backup_bundle_manifest_checksum_invalid');
     }
@@ -292,7 +292,7 @@ export async function verifyEncryptedBackupBundleDirectory(directory, {
         if (archiveInfo.isSymbolicLink() || !archiveInfo.isFile()) throw new Error('backup_bundle_archive_not_a_regular_file');
         if (checksumInfo.isSymbolicLink() || !checksumInfo.isFile()) throw new Error('backup_bundle_checksum_not_a_regular_file');
         const checksumText = await readFile(checksumPath, 'utf8');
-        const checksumMatch = checksumText.match(/^([a-f0-9]{64})\\s+\\*?([^\\r\\n]+)\\s*$/i);
+        const checksumMatch = checksumText.match(/^([a-f0-9]{64})\s+\\*?([^\r\n]+)\s*$/i);
         if (!checksumMatch || checksumMatch[2] !== path.basename(artifact.relativePath)) {
           throw new Error('backup_bundle_checksum_malformed_or_filename_mismatch');
         }
