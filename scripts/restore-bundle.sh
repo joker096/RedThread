@@ -273,11 +273,19 @@ ARCHIVE_FILE="$POSTGRES_FILE" AGE_IDENTITY_FILE="$AGE_IDENTITY_FILE" \
   bash "$SCRIPT_DIR/restore-postgres.sh"
 
 if [[ "$FORMAT" == "format=vow-backup-bundle-v4" ]]; then
-  mkdir -m 700 -- "$RESTORE_DESTINATION"
+  media_staging_temp="$(mktemp -d "$destination_parent/.$destination_name.restore.XXXXXX")"
+  chmod 700 -- "$media_staging_temp"
+  : > "$media_staging_temp/.vow-restore-pending"
+  chmod 600 -- "$media_staging_temp/.vow-restore-pending"
+  mv -- "$media_staging_temp" "$RESTORE_DESTINATION"
+  media_staging_temp=""
   media_root_created=1
   media_restore_complete=0
   cleanup_media_root() {
     status=$?
+    if [[ -n "$media_staging_temp" && -d "$media_staging_temp" ]]; then
+      rm -rf -- "$media_staging_temp"
+    fi
     if [[ "$media_restore_complete" -ne 1 && "$media_root_created" -eq 1 ]]; then
       rm -rf -- "$RESTORE_DESTINATION"
     fi
@@ -293,8 +301,6 @@ if [[ "$FORMAT" == "format=vow-backup-bundle-v4" ]]; then
   restore_volume "$BUNDLE_DIR/$PHOTO_ARCHIVE" "$RESTORE_DESTINATION/private-photo"
   restore_volume "$BUNDLE_DIR/$VOICE_ARCHIVE" "$RESTORE_DESTINATION/private-voice-intro"
   restore_volume "$BUNDLE_DIR/$L3_ARCHIVE" "$RESTORE_DESTINATION/identity-l3"
-  : > "$RESTORE_DESTINATION/.vow-restore-pending"
-  chmod 600 "$RESTORE_DESTINATION/.vow-restore-pending"
   media_restore_complete=1
   trap - EXIT
 else
