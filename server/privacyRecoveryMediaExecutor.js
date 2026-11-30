@@ -178,7 +178,9 @@ export async function applyPrivateMediaPrivacyRecoveryEvent({
 
     // Recheck after acquiring the same user lock used by live mutations. This
     // closes the concurrent-retry window between the initial receipt lookup
-    // and the domain-row lock.
+    // and the domain-row lock. The isolated restore admission gate excludes
+    // external writers, so the per-user/pair advisory locks serialize replay
+    // without requiring UPDATE grants merely to SELECT FOR UPDATE on assets.
     const concurrentReceipt = await client.query(
       `SELECT ledger_sequence, event_id, event_digest, event_type, outcome_code
          FROM privacy_recovery_replay_receipts
@@ -204,7 +206,7 @@ export async function applyPrivateMediaPrivacyRecoveryEvent({
         "SELECT set_config('app.identity_l3_actor_user_id', '', true), set_config('app.identity_l3_reason_code', 'consent_withdrawn', true)"
       );
       const consent = await client.query(
-        'SELECT consent_version, withdrawn_at FROM identity_l3_consents WHERE user_id = $1 FOR UPDATE',
+        'SELECT consent_version, withdrawn_at FROM identity_l3_consents WHERE user_id = $1',
         [mapping.subjectUserId]
       );
       if (consent.rowCount !== 1 || consent.rows[0].withdrawn_at) {
@@ -240,7 +242,7 @@ export async function applyPrivateMediaPrivacyRecoveryEvent({
               OR storage_object_key IS NOT NULL
             )
           ORDER BY created_at, id
-          FOR UPDATE`,
+`,
         [mapping.subjectUserId]
       );
       for (const submission of submissions.rows) {
@@ -283,7 +285,7 @@ export async function applyPrivateMediaPrivacyRecoveryEvent({
              ON j.submission_id = s.id
           WHERE s.user_id = $1 AND s.storage_object_key IS NOT NULL
           ORDER BY s.created_at, s.id
-          FOR UPDATE OF s`,
+`,
         [mapping.subjectUserId]
       );
       for (const job of jobs.rows) {
@@ -297,7 +299,7 @@ export async function applyPrivateMediaPrivacyRecoveryEvent({
     } else if (kind === 'photos') {
       const root = await assertPhotoRoot(photoStorageRoot);
       const asset = await client.query(
-        'SELECT id, user_id, storage_path FROM photo_assets WHERE id = $1 FOR UPDATE',
+        'SELECT id, user_id, storage_path FROM photo_assets WHERE id = $1',
         [mapping.resourceId]
       );
       if (asset.rowCount !== 1 || asset.rows[0].user_id !== mapping.subjectUserId) {
@@ -308,7 +310,7 @@ export async function applyPrivateMediaPrivacyRecoveryEvent({
       purgeQueueName = 'private_photo';
       purgeStoragePaths = [asset.rows[0].storage_path];
       const profile = await client.query(
-        'SELECT photo_urls FROM profiles WHERE user_id = $1 FOR UPDATE',
+        'SELECT photo_urls FROM profiles WHERE user_id = $1',
         [mapping.subjectUserId]
       );
       if (profile.rowCount !== 1) throw new Error('privacy_recovery_photo_profile_missing');
@@ -325,7 +327,7 @@ export async function applyPrivateMediaPrivacyRecoveryEvent({
     } else if (kind === 'voice') {
       const root = await ensurePrivateVoiceIntroStorageRoot(voiceStorageRoot);
       const asset = await client.query(
-        'SELECT id, user_id, storage_path FROM profile_voice_intros WHERE id = $1 FOR UPDATE',
+        'SELECT id, user_id, storage_path FROM profile_voice_intros WHERE id = $1',
         [mapping.resourceId]
       );
       if (asset.rowCount !== 1 || asset.rows[0].user_id !== mapping.subjectUserId) {
@@ -413,7 +415,7 @@ export async function applyPrivateMediaPrivacyRecoveryEvent({
                 consent_withdrawn_at, dispatched_at
            FROM gift_delivery_orders
           WHERE id = $1 AND recipient_id = $2
-          FOR UPDATE`,
+`,
         [mapping.resourceId, mapping.subjectUserId]
       );
       const order = selected.rows[0];
@@ -466,14 +468,14 @@ export async function applyPrivateMediaPrivacyRecoveryEvent({
     } else {
       const root = await ensurePrivateVoiceIntroStorageRoot(voiceStorageRoot);
       const consent = await client.query(
-        'SELECT consent_version, withdrawn_at FROM profile_voice_intro_consents WHERE user_id = $1 FOR UPDATE',
+        'SELECT consent_version, withdrawn_at FROM profile_voice_intro_consents WHERE user_id = $1',
         [mapping.subjectUserId]
       );
       if (consent.rowCount !== 1 || consent.rows[0].withdrawn_at) {
         throw new Error('privacy_recovery_voice_consent_state_conflict');
       }
       const assets = await client.query(
-        'SELECT id, storage_path FROM profile_voice_intros WHERE user_id = $1 ORDER BY id FOR UPDATE',
+        'SELECT id, storage_path FROM profile_voice_intros WHERE user_id = $1 ORDER BY id',
         [mapping.subjectUserId]
       );
       for (const asset of assets.rows) resolvePrivateVoiceIntroPath(asset.storage_path, root);
