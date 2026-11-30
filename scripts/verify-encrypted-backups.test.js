@@ -1,13 +1,16 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, rm, writeFile, symlink } from 'node:fs/promises';
-import { createHash } from 'node:crypto';
+import { createHash, createHmac } from 'node:crypto';
 import path from 'node:path';
 import os from 'node:os';
 import {
   verifyEncryptedBackupDirectory,
+  verifyEncryptedBackupBundleDirectory,
   verifyConfiguredEncryptedBackups
 } from './verify-encrypted-backups.js';
+
+const manifestSecret = 'bundle-manifest-test-secret-with-at-least-32-bytes';
 
 async function addBackup(root, name, bytes) {
   const archive = path.join(root, name);
@@ -15,6 +18,54 @@ async function addBackup(root, name, bytes) {
   const digest = createHash('sha256').update(bytes).digest('hex');
   await writeFile(archive + '.sha256', digest + '  ' + name + '\n');
   return archive;
+}
+
+async function addBundle(root, snapshotId = '20261130T120000Z') {
+  const bundleDir = path.join(root, snapshotId);
+  const ledgerName = 'vow-privacy-ledger-20261130T120000Z-seq-1-11111111-1111-4111-8111-111111111111.ndjson.age';
+  const artifacts = [
+    { key: 'postgres', directory: 'postgres', name: `vow-postgres-${snapshotId}.dump.age`, bytes: 'postgres ciphertext' },
+    { key: 'private_photo', directory: 'private-photo', name: `vow-private-media-${snapshotId}.tar.age`, bytes: 'photo ciphertext' },
+    { key: 'private_voice_intro', directory: 'private-voice-intro', name: `vow-private-media-${snapshotId}.tar.age`, bytes: 'voice ciphertext' },
+    { key: 'identity_l3', directory: 'identity-l3', name: `vow-private-media-${snapshotId}.tar.age`, bytes: 'L3 ciphertext' },
+    { key: 'privacy_ledger', directory: 'privacy-ledger', name: ledgerName, bytes: 'Ledger ciphertext' }
+  ];
+  const digests = {};
+  for (const artifact of artifacts) {
+    const directory = path.join(bundleDir, artifact.directory);
+    await mkdir(directory, { recursive: true });
+    const archivePath = path.join(directory, artifact.name);
+    await writeFile(archivePath, artifact.bytes);
+    const digest = createHash('sha256').update(artifact.bytes).digest('hex');
+    digests[artifact.key] = digest;
+    await writeFile(archivePath + '.sha256', digest + '  ' + artifact.name + '\n');
+  }
+  const manifest = [
+    'format=vow-backup-bundle-v4',
+    'snapshot_id=' + snapshotId,
+    'snapshot_consistency=writer_quiesced',
+    'postgres_archive=postgres/' + artifacts[0].name,
+    'postgres_sha256=' + digests.postgres,
+    'private_photo_archive=private-photo/' + artifacts[1].name,
+    'private_photo_sha256=' + digests.private_photo,
+    'private_voice_intro_archive=private-voice-intro/' + artifacts[2].name,
+    'private_voice_intro_sha256=' + digests.private_voice_intro,
+    'identity_l3_archive=identity-l3/' + artifacts[3].name,
+    'identity_l3_sha256=' + digests.identity_l3,
+    'privacy_ledger_archive=privacy-ledger/' + ledgerName,
+    'privacy_ledger_sha256=' + digests.privacy_ledger,
+    'privacy_ledger_watermark=1',
+    'privacy_ledger_event_count=1',
+    ''
+  ].join('\n');
+  const hmac = createHmac('sha256', manifestSecret).update(manifest).digest('hex') + '\n';
+  await writeFile(path.join(bundleDir, 'manifest.txt'), manifest);
+  await writeFile(path.join(bundleDir, 'manifest.hmac'), hmac);
+  const manifestDigest = createHash('sha256').update(manifest).digest('hex');
+  const hmacDigest = createHash('sha256').update(hmac).digest('hex');
+  await writeFile(path.join(bundleDir, 'manifest.sha256'),
+    manifestDigest + '  manifest.txt\n' + hmacDigest + '  manifest.hmac\n');
+  return { bundleDir, artifacts, manifest };
 }
 
 test('verifies actual encrypted backup bytes against a matching sidecar', async () => {
@@ -86,7 +137,7 @@ test('reports missing configuration separately from verified backups', async () 
   const report = await verifyConfiguredEncryptedBackups({});
   assert.equal(report.status, 'not_configured');
   assert.ok(report.results.every(result => result.status === 'not_configured'));
-  assert.deepEqual(report.results.map(result => result.name), ['postgres', 'privatePhoto', 'privateVoice', 'identityL3']);
+  assert.deepEqual(report.results.map(result => result.name), ['bundle', 'postgres', 'privatePhoto', 'privateVoice', 'identityL3']);
 });
 
 test('partial backup configuration is not reported as fully verified', async () => {
@@ -99,8 +150,67 @@ test('partial backup configuration is not reported as fully verified', async () 
     });
     assert.equal(report.status, 'partially_configured');
     assert.deepEqual(report.results.map(result => result.status), [
-      'verified', 'not_configured', 'not_configured', 'not_configured'
+      'not_configured', 'verified', 'not_configured', 'not_configured', 'not_configured'
     ]);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test('verifies every authenticated v4 bundle artifact and validates all five encrypted payload types', async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'vow-backup-bundle-verify-'));
+  const identity = path.join(root, 'age-identity.txt');
+  try {
+    const { artifacts } = await addBundle(root);
+    await writeFile(identity, 'AGE-SECRET-KEY-TEST');
+    const calls = [];
+    const result = await verifyEncryptedBackupBundleDirectory(root, {
+      manifestHmacSecret: manifestSecret,
+      ageIdentityFile: identity,
+      archiveValidator: async (...args) => { calls.push(args); }
+    });
+    assert.equal(result.status, 'verified');
+    assert.equal(result.checked, 5);
+    assert.equal(result.bundlesChecked, 1);
+    assert.equal(result.cryptographicallyChecked, 5);
+    assert.deepEqual(calls.map(call => call[2]), ['postgres', 'tar', 'tar', 'tar', 'ledger']);
+    assert.equal(result.latest, '20261130T120000Z');
+    assert.equal(artifacts.length, 5);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test('bundle verifier rejects a recomputed public checksum when manifest HMAC is stale', async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'vow-backup-bundle-hmac-'));
+  try {
+    const { bundleDir, manifest } = await addBundle(root);
+    const tampered = manifest.replace('snapshot_consistency=writer_quiesced', 'snapshot_consistency=best_effort_non_atomic');
+    await writeFile(path.join(bundleDir, 'manifest.txt'), tampered);
+    const manifestDigest = createHash('sha256').update(tampered).digest('hex');
+    const hmac = await readFile(path.join(bundleDir, 'manifest.hmac'));
+    const hmacDigest = createHash('sha256').update(hmac).digest('hex');
+    await writeFile(path.join(bundleDir, 'manifest.sha256'),
+      manifestDigest + '  manifest.txt\n' + hmacDigest + '  manifest.hmac\n');
+    const result = await verifyEncryptedBackupBundleDirectory(root, { manifestHmacSecret: manifestSecret });
+    assert.equal(result.status, 'failed');
+    assert.ok(result.failures.some(reason => reason.includes('backup_bundle_manifest_authentication_failed')));
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test('configured v4 bundle is the complete backup set even without legacy per-volume directories', async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'vow-backup-bundle-configured-'));
+  try {
+    await addBundle(root);
+    const report = await verifyConfiguredEncryptedBackups({
+      OPS_BACKUP_BUNDLE_DIR: root,
+      BACKUP_MANIFEST_HMAC_SECRET: manifestSecret
+    });
+    assert.equal(report.status, 'verified');
+    assert.equal(report.results[0].name, 'bundle');
+    assert.equal(report.results[0].checked, 5);
   } finally {
     await rm(root, { recursive: true, force: true });
   }
