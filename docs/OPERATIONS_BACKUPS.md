@@ -110,15 +110,15 @@ The report covers private-photo and voice purge queues, identity-L3 purge jobs, 
 CREATE ROLE vow_ops_reader LOGIN PASSWORD '<secret>' NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;
 GRANT CONNECT ON DATABASE vow_app TO vow_ops_reader;
 GRANT USAGE ON SCHEMA public TO vow_ops_reader;
-GRANT SELECT ON TABLE
-  private_photo_purge_queue,
-  private_voice_intro_purge_queue,
-  identity_l3_media_purge_jobs,
-  privacy_recovery_ledger_outbox,
-  privacy_recovery_ledger_intents,
-  privacy_recovery_operations,
-  gift_address_drafts
-TO vow_ops_reader;
+GRANT SELECT (created_at, next_attempt_at, attempts)
+  ON private_photo_purge_queue, private_voice_intro_purge_queue TO vow_ops_reader;
+GRANT SELECT (created_at, status, next_attempt_at, attempts)
+  ON identity_l3_media_purge_jobs TO vow_ops_reader;
+GRANT SELECT (created_at, status, next_attempt_at, lease_expires_at, attempts)
+  ON privacy_recovery_ledger_outbox TO vow_ops_reader;
+GRANT SELECT (created_at) ON privacy_recovery_ledger_intents TO vow_ops_reader;
+GRANT SELECT (created_at, status) ON privacy_recovery_operations TO vow_ops_reader;
+GRANT SELECT (expires_at) ON gift_address_drafts TO vow_ops_reader;
 REVOKE TEMPORARY ON DATABASE vow_app FROM vow_ops_reader;
 ```
 
