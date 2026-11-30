@@ -3,6 +3,7 @@ import { lstat, realpath } from 'node:fs/promises';
 import path from 'node:path';
 import { acquireGiftSafetyPairLock, acquireGiftSafetyUserLocks } from './giftOrderCreationService.js';
 import { withdrawGiftAddressDraft } from './giftAddressDraftService.js';
+import { revokeGiftAddressVaultEntry } from './giftAddressVault.js';
 import { GIFT_ADDRESS_DRAFT_CONSENT_VERSION } from './giftAddressDraft.js';
 import { assertPrivacyRecoveryRestoreTarget, assertPrivacyRecoveryRestoreTargetConfig } from './privacyRecoveryTargetGuard.js';
 import { resolvePrivatePhotoPath, queuePrivatePhotoPurges } from './photoPurge.js';
@@ -18,7 +19,8 @@ const EVENT_OUTCOMES = Object.freeze({
   voice_intro_erasure_requested: ['voice_intro_erasure_queued', 'voice'],
   voice_intro_consent_withdrawn: ['voice_intro_consent_withdrawn', 'voice_consent'],
   identity_l3_consent_withdrawn: ['identity_l3_consent_withdrawn', 'identity_l3_consent'],
-  gift_address_draft_consent_withdrawn: ['gift_address_draft_consent_withdrawn', 'gift_address_draft']
+  gift_address_draft_consent_withdrawn: ['gift_address_draft_consent_withdrawn', 'gift_address_draft'],
+  gift_order_consent_withdrawn: ['gift_order_consent_withdrawn', 'gift_order_consent']
 });
 
 function canonicalEvent(row) {
@@ -142,7 +144,7 @@ export async function applyPrivateMediaPrivacyRecoveryEvent({
     assertMapping(staged, mapping, pseudonymKey);
     const [outcome, kind] = EVENT_OUTCOMES[mapping.eventType];
     let giftOrder = null;
-    if (kind === 'gift_address_draft') {
+    if (kind === 'gift_address_draft' || kind === 'gift_order_consent') {
       const order = await client.query(
         'SELECT sender_id, recipient_id FROM gift_delivery_orders WHERE id = $1 AND recipient_id = $2',
         [mapping.resourceId, mapping.subjectUserId]
@@ -347,6 +349,52 @@ export async function applyPrivateMediaPrivacyRecoveryEvent({
         consentVersion: GIFT_ADDRESS_DRAFT_CONSENT_VERSION
       });
       if (!withdrawn.withdrawn) throw new Error('privacy_recovery_gift_address_draft_withdrawal_conflict');
+      replayEffectResourceId = mapping.resourceId;
+    } else if (kind === 'gift_order_consent') {
+      const selected = await client.query(
+        `SELECT id, sender_id, recipient_id, status, payment_status,
+                consent_withdrawn_at, dispatched_at
+           FROM gift_delivery_orders
+          WHERE id = $1 AND recipient_id = $2
+          FOR UPDATE`,
+        [mapping.resourceId, mapping.subjectUserId]
+      );
+      const order = selected.rows[0];
+      if (!order ||
+          !['recipient_accepted', 'address_verified'].includes(order.status) ||
+          order.consent_withdrawn_at != null ||
+          order.dispatched_at != null ||
+          !['not_started', 'failed', 'voided'].includes(order.payment_status)) {
+        throw new Error('privacy_recovery_gift_order_consent_state_conflict');
+      }
+      const updated = await client.query(
+        `UPDATE gift_delivery_orders
+            SET status = 'cancelled',
+                consent_withdrawn_at = $3,
+                address_vault_ref = NULL,
+                address_verified_at = NULL,
+                updated_at = statement_timestamp()
+          WHERE id = $1
+            AND recipient_id = $2
+            AND status IN ('recipient_accepted', 'address_verified')
+            AND consent_withdrawn_at IS NULL
+          RETURNING id`,
+        [mapping.resourceId, mapping.subjectUserId, staged.occurred_at]
+      );
+      if (updated.rowCount !== 1) {
+        throw new Error('privacy_recovery_gift_order_consent_state_conflict');
+      }
+      await revokeGiftAddressVaultEntry(client, {
+        orderId: mapping.resourceId,
+        recipientUserId: mapping.subjectUserId,
+        actorUserId: mapping.subjectUserId
+      });
+      await client.query(
+        `INSERT INTO gift_delivery_order_events
+           (order_id, actor_user_id, actor_type, event_type, from_status, to_status, created_at)
+         VALUES ($1, $2, 'recipient', 'consent_withdrawn', $3, 'cancelled', $4)`,
+        [mapping.resourceId, mapping.subjectUserId, order.status, staged.occurred_at]
+      );
       replayEffectResourceId = mapping.resourceId;
     } else {
       const root = await ensurePrivateVoiceIntroStorageRoot(voiceStorageRoot);
