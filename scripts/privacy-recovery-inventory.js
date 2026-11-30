@@ -10,7 +10,8 @@ const DOMAIN_REPLAY_EVENT_TYPES = new Set([
   'voice_intro_consent_withdrawn',
   'identity_l3_consent_withdrawn',
   'gift_address_draft_consent_withdrawn',
-  'gift_order_consent_withdrawn'
+  'gift_order_consent_withdrawn',
+  'ad_consent_revoked'
 ]);
 
 function assertIsolatedRestoreEnvironment(env) {
