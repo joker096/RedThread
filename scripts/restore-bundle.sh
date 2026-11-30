@@ -318,6 +318,15 @@ if [[ "$FORMAT" == "format=vow-backup-bundle-v4" ]]; then
     local destination="$2"
     ARCHIVE_FILE="$archive_file" AGE_IDENTITY_FILE="$AGE_IDENTITY_FILE" \
       RESTORE_DESTINATION="$destination" bash "$SCRIPT_DIR/restore-private-media.sh"
+    # The bundle root owns the single activation marker. Per-volume markers
+    # are only for standalone restores and would be misclassified as orphan
+    # objects by the physical inventory once the three volumes are assembled.
+    if [[ ! -f "$destination/.vow-restore-pending" || -L "$destination/.vow-restore-pending" ]]; then
+      echo "restored media volume is missing its pending marker" >&2
+      return 1
+    fi
+    rm -- "$destination/.vow-restore-pending"
+    sync -f "$destination"
   }
   restore_volume "$BUNDLE_DIR/$PHOTO_ARCHIVE" "$RESTORE_DESTINATION/private-photo"
   restore_volume "$BUNDLE_DIR/$VOICE_ARCHIVE" "$RESTORE_DESTINATION/private-voice-intro"
