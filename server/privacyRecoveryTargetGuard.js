@@ -165,7 +165,7 @@ export async function assertPrivacyRecoveryReplayTarget(client, env = process.en
                WHERE n.nspname <> 'information_schema'
                  AND n.nspname NOT LIKE 'pg_%'
                  AND c.relkind IN ('r', 'p', 'v', 'm', 'f')
-                 AND (n.nspname <> 'public' OR c.relname <> ALL($1::text[]))
+                 AND (n.nspname <> 'public' OR c.relname <> ALL($2::text[]))
                  AND (
                    has_table_privilege(current_user, c.oid, 'INSERT') OR
                    has_table_privilege(current_user, c.oid, 'UPDATE') OR
