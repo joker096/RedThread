@@ -114,9 +114,9 @@ test('replay grant script provisions only the reviewed PostgreSQL table and sequ
     targetAdminUrl.pathname = '/' + databaseName;
     adminTarget = new Client({ connectionString: targetAdminUrl.toString() });
     await adminTarget.connect();
-    await adminTarget.query('SET ROLE ' + ownerRoleIdent);
     await adminTarget.query('GRANT USAGE ON SCHEMA public TO ' + replayRoleIdent);
     await adminTarget.query('GRANT CONNECT ON DATABASE ' + databaseIdent + ' TO ' + replayRoleIdent);
+    await adminTarget.query('SET ROLE ' + ownerRoleIdent);
     for (const tableName of tables) {
       const idType = sequenceTables.has(tableName) ? 'bigserial' : 'integer';
       await adminTarget.query(
