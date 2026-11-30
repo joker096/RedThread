@@ -255,3 +255,11 @@ test("ledger accepts gift-order consent withdrawal only with its exact pseudonym
     assert.deepEqual(invalidDb.rows, []);
   }
 });
+
+test("ledger rejects a non-hexadecimal subject reference before persistence", async () => {
+  const db = new FakeLedgerDb();
+  const body = eventPayload({ subject_ref: "g".repeat(64) });
+  const response = await handleRequest(await signedRequest("POST", "https://ledger.test/v1/events", body), { ...env, LEDGER_DB: db });
+  assert.equal(response.status, 400);
+  assert.deepEqual(db.rows, []);
+});
