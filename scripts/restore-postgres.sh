@@ -27,7 +27,23 @@ for file in "$ARCHIVE_FILE" "$CHECKSUM_FILE" "$AGE_IDENTITY_FILE"; do
     echo "archive, checksum and age identity must be regular non-symlink files" >&2
     exit 1
   fi
+  mode="$(stat -c '%a' -- "$file")"
+  if ! [[ "$mode" =~ ^[0-7]{3,4}$ ]] || (( (8#$mode & 077) != 0 )); then
+    echo "archive, checksum and age identity must not be accessible by group or other users" >&2
+    exit 1
+  fi
 done
+archive_size="$(stat -c '%s' -- "$ARCHIVE_FILE")"
+checksum_size="$(stat -c '%s' -- "$CHECKSUM_FILE")"
+identity_size="$(stat -c '%s' -- "$AGE_IDENTITY_FILE")"
+if ! [[ "$archive_size" =~ ^[0-9]+$ && "$checksum_size" =~ ^[0-9]+$ &&
+        "$identity_size" =~ ^[0-9]+$ ]] ||
+   (( archive_size < 1 || archive_size > 1099511627776 ||
+      checksum_size < 1 || checksum_size > 4096 ||
+      identity_size < 1 || identity_size > 65536 )); then
+  echo "PostgreSQL restore input size is outside the configured safe bounds" >&2
+  exit 1
+fi
 
 expected_checksum="$(awk 'NR == 1 { print $1 }' "$CHECKSUM_FILE")"
 if ! [[ "$expected_checksum" =~ ^[[:xdigit:]]{64}$ ]]; then
