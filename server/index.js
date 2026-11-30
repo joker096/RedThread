@@ -2793,7 +2793,8 @@ app.post('/api/photos', validateRequestOrigin, requireSession, profileActionLimi
     if(!profile.rows[0]){await client.query('ROLLBACK');return res.status(404).json({error:'profile_not_found'});}
     if((profile.rows[0].photo_urls||[]).length>=6){await client.query('ROLLBACK');return res.status(400).json({error:'photo_limit_reached'});}
     await mkdir(photoStorageDir,{recursive:true,mode:0o700});
-    await writeFile(filePath,clean.buffer,{flag:'wx',mode:0o600}); fileWritten=true;
+    fileWritten = true; // writeFile may leave a partial file when it rejects.
+    await writeFile(filePath,clean.buffer,{flag:'wx',mode:0o600});
     await client.query('INSERT INTO photo_assets (id,user_id,storage_path,mime_type,byte_size,width,height,review_status) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)',[id,req.authUser.id,filePath,clean.mimeType,clean.buffer.length,clean.width,clean.height,moderation.status]);
     if (moderation.status === 'approved') await client.query('INSERT INTO moderation_audit_log (action,target_type,target_id,reason,details) VALUES ($1,$2,$3,$4,$5::jsonb)', ['photo_ai_approved', 'photo', id, moderation.reason, JSON.stringify({ userId: req.authUser.id, engine: moderation.engine, confidence: moderation.confidence, flags: moderation.flags })]);
     await client.query("UPDATE profiles SET photo_urls=COALESCE(photo_urls,'{}') || ARRAY[$2]::text[],updated_at=statement_timestamp() WHERE user_id=$1",[req.authUser.id,photoUrl]);
@@ -2874,8 +2875,8 @@ app.put('/api/profiles/me/voice-intro', validateRequestOrigin, requireSession, p
         [req.authUser.id]
       );
       await ensurePrivateVoiceIntroStorageDirectory();
+      fileWritten = true; // writeFile may leave a partial file when it rejects.
       await writeFile(filePath, encrypted, { flag: 'wx', mode: 0o600 });
-      fileWritten = true;
       if (previous.rows[0]?.storage_path) {
         await queuePrivateVoiceIntroPurges(client, [previous.rows[0].storage_path]);
       }
