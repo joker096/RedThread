@@ -185,6 +185,10 @@ printf '%s\n' "$MANIFEST_HMAC" > "$BUNDLE_DIR/manifest.hmac"
 chmod 600 "$BUNDLE_DIR/manifest.hmac"
 (cd -- "$BUNDLE_DIR" && sha256sum manifest.txt manifest.hmac > manifest.sha256)
 chmod 600 "$BUNDLE_DIR/manifest.sha256"
+# Do not report a successful backup until encrypted artifacts, manifests and
+# the new bundle directory entry have been flushed to the backing filesystem.
+sync -f "$BUNDLE_DIR"
+sync -f "$BACKUP_ROOT"
 complete=1
 trap - EXIT
 printf 'Created encrypted Vow backup bundle under exclusive writer quiescence: %s\n' "$BUNDLE_DIR"
