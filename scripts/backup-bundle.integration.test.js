@@ -14,6 +14,7 @@ const backupBundleScript = path.join(scriptsDir, 'backup-bundle.sh');
 const admissionScript = path.join(scriptsDir, 'privacy-recovery-admission.sh');
 const restoreBundleScript = path.join(scriptsDir, 'restore-bundle.sh');
 const stagingConfirmation = 'I_UNDERSTAND_THIS_IS_A_DISPOSABLE_STAGING_DATABASE';
+const manifestSecret = 'backup-manifest-test-secret-at-least-32-bytes';
 
 function run(command, args, env, timeout = 150_000) {
   const pg16Bin = '/usr/lib/postgresql/16/bin';
@@ -280,7 +281,8 @@ test('backup artifact pair restores PostgreSQL and private media into isolated s
       NODE_ENV: 'test',
       PRIVACY_RECOVERY_LEDGER_URL: ledgerUrl,
       PRIVACY_RECOVERY_LEDGER_HMAC_SECRET: ledgerSecret,
-      PRIVACY_LEDGER_AGE_RECIPIENT: recipient
+      PRIVACY_LEDGER_AGE_RECIPIENT: recipient,
+      BACKUP_MANIFEST_HMAC_SECRET: manifestSecret
     });
     const bundleDir = path.join(backupRoot, snapshotId);
     const bundleOwner = rootRun(['chown', '-R', `${writerUid}:${sharedGid}`, bundleDir]);
@@ -307,7 +309,8 @@ test('backup artifact pair restores PostgreSQL and private media into isolated s
       RESTORE_DATABASE_URL: targetUrl,
       RESTORE_CONFIRM_STAGING: stagingConfirmation,
       RESTORE_OWNER_ROLE: ownerRole,
-      RESTORE_DESTINATION: restoredMedia
+      RESTORE_DESTINATION: restoredMedia,
+      BACKUP_MANIFEST_HMAC_SECRET: manifestSecret
     });
 
     target = new Client({ connectionString: targetAdminUrl });
@@ -451,8 +454,12 @@ test('coordinated restore rejects a tampered bundled Privacy Ledger export befor
       ''
     ].join('\n');
     await writeFile(path.join(bundleDir, 'manifest.txt'), manifest, { mode: 0o600 });
+    const manifestHmac = createHmac('sha256', manifestSecret).update(manifest).digest('hex') + '\n';
+    await writeFile(path.join(bundleDir, 'manifest.hmac'), manifestHmac, { mode: 0o600 });
     const manifestDigest = createHash('sha256').update(manifest).digest('hex');
-    await writeFile(path.join(bundleDir, 'manifest.sha256'), manifestDigest + '  manifest.txt\n', { mode: 0o600 });
+    const hmacDigest = createHash('sha256').update(manifestHmac).digest('hex');
+    await writeFile(path.join(bundleDir, 'manifest.sha256'),
+      manifestDigest + '  manifest.txt\n' + hmacDigest + '  manifest.hmac\n', { mode: 0o600 });
 
     await writeFile(ledgerPath, 'tampered-encrypted-ledger');
     const result = spawnSync('bash', [restoreBundleScript], {
@@ -465,11 +472,66 @@ test('coordinated restore rejects a tampered bundled Privacy Ledger export befor
         RESTORE_DATABASE_URL: 'postgres://restore.invalid/never_opened',
         RESTORE_CONFIRM_STAGING: stagingConfirmation,
         RESTORE_OWNER_ROLE: 'vow_restore_owner_ledger_tamper',
-        RESTORE_DESTINATION: destination
+        RESTORE_DESTINATION: destination,
+        BACKUP_MANIFEST_HMAC_SECRET: manifestSecret
       }
     });
     assert.notEqual(result.status, 0);
     assert.match(result.stderr, /privacy Ledger archive checksum does not match/);
+    await assert.rejects(readFile(path.join(destination, '.vow-restore-pending')));
+  } finally {
+    await rm(temporaryRoot, { recursive: true, force: true });
+  }
+});
+
+test('restore rejects a substituted v3 manifest even when its public checksum is recomputed', async () => {
+  const temporaryRoot = await mkdtemp(path.join(os.tmpdir(), 'vow-backup-manifest-tamper-'));
+  const bundleDir = path.join(temporaryRoot, 'bundle');
+  const identityFile = path.join(temporaryRoot, 'age-identity.txt');
+  try {
+    await mkdir(bundleDir, { recursive: true, mode: 0o700 });
+    await writeFile(identityFile, 'synthetic-age-identity', { mode: 0o600 });
+    const original = [
+      'format=vow-backup-bundle-v3',
+      'snapshot_id=manifest_tamper',
+      'snapshot_consistency=writer_quiesced',
+      'postgres_archive=postgres/vow-postgres-manifest_tamper.dump.age',
+      'postgres_sha256=' + 'a'.repeat(64),
+      'private_media_archive=private-media/vow-private-media-manifest_tamper.tar.age',
+      'private_media_sha256=' + 'b'.repeat(64),
+      'privacy_ledger_archive=privacy-ledger/vow-privacy-ledger-20261129T120000Z-seq-1-11111111-1111-4111-8111-111111111111.ndjson.age',
+      'privacy_ledger_sha256=' + 'c'.repeat(64),
+      'privacy_ledger_watermark=1',
+      'privacy_ledger_event_count=1',
+      ''
+    ].join('\n');
+    const hmac = createHmac('sha256', manifestSecret).update(original).digest('hex') + '\n';
+    await writeFile(path.join(bundleDir, 'manifest.txt'), original, { mode: 0o600 });
+    await writeFile(path.join(bundleDir, 'manifest.hmac'), hmac, { mode: 0o600 });
+    const tampered = original.replace('privacy_ledger_watermark=1', 'privacy_ledger_watermark=2');
+    await writeFile(path.join(bundleDir, 'manifest.txt'), tampered, { mode: 0o600 });
+    const manifestDigest = createHash('sha256').update(tampered).digest('hex');
+    const hmacDigest = createHash('sha256').update(hmac).digest('hex');
+    await writeFile(path.join(bundleDir, 'manifest.sha256'),
+      manifestDigest + '  manifest.txt\n' + hmacDigest + '  manifest.hmac\n', { mode: 0o600 });
+
+    const destination = path.join(temporaryRoot, 'restore-target');
+    const result = spawnSync('bash', [restoreBundleScript], {
+      encoding: 'utf8',
+      timeout: 15_000,
+      env: {
+        ...process.env,
+        BACKUP_BUNDLE_DIR: bundleDir,
+        AGE_IDENTITY_FILE: identityFile,
+        RESTORE_DATABASE_URL: 'postgres://restore.invalid/never_opened',
+        RESTORE_CONFIRM_STAGING: stagingConfirmation,
+        RESTORE_OWNER_ROLE: 'vow_restore_owner_manifest_tamper',
+        RESTORE_DESTINATION: destination,
+        BACKUP_MANIFEST_HMAC_SECRET: manifestSecret
+      }
+    });
+    assert.notEqual(result.status, 0);
+    assert.match(result.stderr, /backup bundle manifest authentication failed/);
     await assert.rejects(readFile(path.join(destination, '.vow-restore-pending')));
   } finally {
     await rm(temporaryRoot, { recursive: true, force: true });
