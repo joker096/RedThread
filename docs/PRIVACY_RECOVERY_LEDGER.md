@@ -116,6 +116,17 @@ The inventory and domain executor must not share a PostgreSQL role. The inventor
 
 Provision the replay login through the database administrator on the disposable staging cluster. It must be a direct login role with no memberships, no superuser/CREATEDB/CREATEROLE/REPLICATION/BYPASSRLS attributes, no database TEMP or CREATE privileges, and no ownership of restored objects. Grant it CONNECT to the staging database only. Do not grant the replay role to any other role.
 
+For example, create it with a newly generated password stored only in the staging secret manager:
+
+```sql
+CREATE ROLE vow_restore_replay_<suffix>
+  LOGIN NOINHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE
+  NOREPLICATION NOBYPASSRLS PASSWORD '<staging-secret>';
+GRANT CONNECT ON DATABASE vow_restore_dst_<suffix>
+  TO vow_restore_replay_<suffix>;
+```
+
+
 After migrations have completed, connect to the staging database through the dedicated restore login, switch to the NOLOGIN database owner, and grant the reviewed table/sequence scope:
 
 ```sh
