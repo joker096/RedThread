@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { assertPrivacyRecoveryRestoreTarget, assertPrivacyRecoveryRestoreTargetConfig } from './privacyRecoveryTargetGuard.js';
 import { verifyPhysicalPurgeAbsence } from './privacyRecoveryPhysicalPurgeVerification.js';
+import { AD_CONSENT_VERSION } from './adConsentPreferences.js';
 
 const OUTCOMES = Object.freeze({
   private_photo_erasure_requested: ['photo_erasure_queued', 'photos'],
@@ -275,7 +276,7 @@ export async function verifyPrivateMediaPrivacyRecovery({
       const row = preferences.rows[0];
       if (!row || row.ads_consent !== false || row.date_offers_consent !== false ||
           row.wedding_offers_consent !== false || row.marriage_planning_opt_in !== false ||
-          Number(row.consent_version) !== 1 ||
+          Number(row.consent_version) !== AD_CONSENT_VERSION ||
           !row.category_consents || typeof row.category_consents !== 'object' ||
           Array.isArray(row.category_consents) || Object.keys(row.category_consents).length !== 0) {
         throw new Error('privacy_recovery_verification_ad_consent_not_revoked');
@@ -288,7 +289,7 @@ export async function verifyPrivateMediaPrivacyRecovery({
         [effect.subject_user_id]
       );
       const snapshot = history.rows[0]?.preferences;
-      if (history.rowCount !== 1 || Number(history.rows[0].consent_version) !== 1 ||
+      if (history.rowCount !== 1 || Number(history.rows[0].consent_version) !== AD_CONSENT_VERSION ||
           !snapshot || snapshot.adsConsent !== false ||
           snapshot.dateOffersConsent !== false || snapshot.weddingOffersConsent !== false ||
           snapshot.marriagePlanningOptIn !== false ||
