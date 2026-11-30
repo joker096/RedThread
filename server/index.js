@@ -2806,7 +2806,7 @@ app.post('/api/photos', validateRequestOrigin, requireSession, profileActionLimi
       fileWritten, commitAttempted, filePath, unlinkFile: unlink
     });
     if (cleanup === 'retained_commit_outcome_unknown') {
-      console.warn('Photo upload file retained for delayed orphan reconciliation');
+      console.warn('Photo upload file retained for operator orphan reconciliation');
     } else if (cleanup === 'cleanup_failed') {
       console.error('Photo upload rollback cleanup failed');
     }
@@ -2900,7 +2900,7 @@ app.put('/api/profiles/me/voice-intro', validateRequestOrigin, requireSession, p
         fileWritten, commitAttempted, filePath, unlinkFile: unlink
       });
       if (cleanup === 'retained_commit_outcome_unknown') {
-        console.warn('Voice intro upload file retained for delayed orphan reconciliation');
+        console.warn('Voice intro upload file retained for operator orphan reconciliation');
       } else if (cleanup === 'cleanup_failed') {
         console.error('Voice intro upload rollback cleanup failed');
       }
