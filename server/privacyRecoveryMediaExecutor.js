@@ -48,10 +48,22 @@ function assertMapping(row, mapping, pseudonymKey) {
   assertUuid(mapping.subjectUserId, 'privacy_recovery_subject_mapping_invalid');
   const subjectRef = createHmac('sha256', pseudonymKey).update(mapping.subjectUserId, 'utf8').digest('hex');
   if (subjectRef !== String(row.subject_ref).toLowerCase()) throw new Error('privacy_recovery_subject_mapping_mismatch');
-  if (!['voice_intro_consent_withdrawn', 'identity_l3_consent_withdrawn', 'ad_consent_revoked'].includes(row.event_type)) {
+  const subjectOnlyEvent = [
+    'voice_intro_consent_withdrawn',
+    'identity_l3_consent_withdrawn',
+    'ad_consent_revoked'
+  ].includes(row.event_type);
+  if (subjectOnlyEvent) {
+    if (row.resource_ref != null || mapping.resourceId != null) {
+      throw new Error('privacy_recovery_unexpected_resource_mapping');
+    }
+  } else {
     assertUuid(mapping.resourceId, 'privacy_recovery_resource_mapping_invalid');
+    if (typeof row.resource_ref !== 'string') {
+      throw new Error('privacy_recovery_resource_reference_missing');
+    }
     const resourceRef = createHmac('sha256', pseudonymKey).update(mapping.resourceId, 'utf8').digest('hex');
-    if (resourceRef !== String(row.resource_ref || '').toLowerCase()) throw new Error('privacy_recovery_resource_mapping_mismatch');
+    if (resourceRef !== row.resource_ref.toLowerCase()) throw new Error('privacy_recovery_resource_mapping_mismatch');
   }
 }
 
