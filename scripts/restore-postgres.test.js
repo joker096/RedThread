@@ -18,6 +18,8 @@ async function fixture() {
   await mkdir(bin);
   await writeFile(archive, 'AGE-ENCRYPTED-POSTGRES-FIXTURE');
   await writeFile(identity, 'AGE-SECRET-IDENTITY-FIXTURE');
+  await chmod(archive, 0o600);
+  await chmod(identity, 0o600);
 
   const age = path.join(bin, 'age');
   const psql = path.join(bin, 'psql');
@@ -41,7 +43,8 @@ printf '%s\\n' "$*" > "\${RESTORE_ARGS_CAPTURE}"
   for (const file of [age, psql, pgRestore]) await chmod(file, 0o700);
   const { createHash } = await import('node:crypto');
   const digest = createHash('sha256').update(await readFile(archive)).digest('hex');
-  await writeFile(`${archive}.sha256`, `${digest}  ${path.basename(archive)}\\n`);
+  await writeFile(`${archive}.sha256`, `${digest}  ${path.basename(archive)}\\n`, { mode: 0o600 });
+  await chmod(`${archive}.sha256`, 0o600);
   return { root, bin, archive, identity, capture, pgRestoreArgs: `${capture}.args`, psqlSqlCapture };
 }
 
@@ -140,6 +143,29 @@ test('PostgreSQL restore refuses an owner role granted to anyone other than the 
     const result = run(f, { PSQL_RESTORE_STATE: state });
     assert.notEqual(result.status, 0);
     assert.match(result.stderr, /owner role membership and privilege contract/);
+    await assert.rejects(readFile(f.capture));
+  } finally {
+    await rm(f.root, { recursive: true, force: true });
+  }
+});
+
+test('PostgreSQL restore refuses group/world-readable archive, checksum or identity files', async () => {
+  const f = await fixture();
+  try {
+    await chmod(f.archive, 0o644);
+    const archiveResult = run(f);
+    assert.notEqual(archiveResult.status, 0);
+    assert.match(archiveResult.stderr, /not be accessible by group or other users/);
+    await chmod(f.archive, 0o600);
+    await chmod(f.identity, 0o644);
+    const identityResult = run(f);
+    assert.notEqual(identityResult.status, 0);
+    assert.match(identityResult.stderr, /not be accessible by group or other users/);
+    await chmod(f.identity, 0o600);
+    await chmod(f.archive + '.sha256', 0o644);
+    const checksumResult = run(f);
+    assert.notEqual(checksumResult.status, 0);
+    assert.match(checksumResult.stderr, /not be accessible by group or other users/);
     await assert.rejects(readFile(f.capture));
   } finally {
     await rm(f.root, { recursive: true, force: true });
