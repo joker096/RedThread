@@ -213,7 +213,7 @@ async function verifyBundleManifest(bundleDirectory, { manifestHmacSecret }) {
   const expectedChecksumNames = new Set(['manifest.txt', 'manifest.hmac']);
   if (checksumLines.length !== 2) throw new Error('backup_bundle_manifest_checksum_invalid');
   for (const line of checksumLines) {
-    const match = line.match(/^([a-f0-9]{64})\s+\\*?(manifest\.txt|manifest\.hmac)$/i);
+    const match = line.match(/^([a-f0-9]{64})\s+\*?(manifest\.txt|manifest\.hmac)$/i);
     if (!match || !expectedChecksumNames.delete(match[2])) {
       throw new Error('backup_bundle_manifest_checksum_invalid');
     }
@@ -292,7 +292,7 @@ export async function verifyEncryptedBackupBundleDirectory(directory, {
         if (archiveInfo.isSymbolicLink() || !archiveInfo.isFile()) throw new Error('backup_bundle_archive_not_a_regular_file');
         if (checksumInfo.isSymbolicLink() || !checksumInfo.isFile()) throw new Error('backup_bundle_checksum_not_a_regular_file');
         const checksumText = await readFile(checksumPath, 'utf8');
-        const checksumMatch = checksumText.match(/^([a-f0-9]{64})\s+\\*?([^\r\n]+)\s*$/i);
+        const checksumMatch = checksumText.match(/^([a-f0-9]{64})\s+\*?([^\r\n]+)\s*$/i);
         if (!checksumMatch || checksumMatch[2] !== path.basename(artifact.relativePath)) {
           throw new Error('backup_bundle_checksum_malformed_or_filename_mismatch');
         }
