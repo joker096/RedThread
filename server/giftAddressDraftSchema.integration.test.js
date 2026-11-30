@@ -336,6 +336,47 @@ test('temporary gift address drafts are isolated, consent-bound, and purged on s
       'account tombstoning must stage its automatic draft-withdrawal Ledger intent');
     assert.equal(accountIntent.rows[0].subject_user_id, recipientId);
 
+    // Replaying the same imported off-host withdrawal must preserve the
+    // original unknown actor and must not create a second outbound Ledger intent.
+    await client.query('BEGIN');
+    const replayEventId = randomUUID();
+    await client.query(
+      `INSERT INTO privacy_recovery_events
+         (ledger_sequence, event_id, schema_version, event_type, subject_ref, resource_ref, occurred_at, received_at)
+       VALUES (
+         (SELECT COALESCE(MAX(ledger_sequence), 0) + 1 FROM privacy_recovery_events),
+         $1, 1, 'gift_address_draft_consent_withdrawn', $2, $3, NOW(), NOW()
+       )`,
+      [replayEventId, 'a'.repeat(64), 'b'.repeat(64)]
+    );
+    await client.query(
+      "SELECT set_config('app.privacy_recovery_replay_event_id', $1, true)",
+      [replayEventId]
+    );
+    const intentCountBeforeReplay = await client.query(
+      'SELECT COUNT(*)::int AS count FROM privacy_recovery_ledger_intents WHERE resource_id = $1',
+      [accountDeleteOrderId]
+    );
+    await client.query(
+      `INSERT INTO gift_address_draft_consent_events
+         (order_id, recipient_user_id, consent_version, action, actor_user_id)
+       VALUES ($1, $2, 1, 'withdrawn', NULL)`,
+      [accountDeleteOrderId, recipientId]
+    );
+    const replayedConsent = await client.query(
+      'SELECT actor_user_id, actor_ref FROM gift_address_draft_consent_events WHERE order_id = $1 ORDER BY id DESC LIMIT 1',
+      [accountDeleteOrderId]
+    );
+    assert.equal(replayedConsent.rows[0].actor_user_id, null);
+    assert.equal(replayedConsent.rows[0].actor_ref, null);
+    const intentCountAfterReplay = await client.query(
+      'SELECT COUNT(*)::int AS count FROM privacy_recovery_ledger_intents WHERE resource_id = $1',
+      [accountDeleteOrderId]
+    );
+    assert.equal(intentCountAfterReplay.rows[0].count, intentCountBeforeReplay.rows[0].count,
+      'replay must not emit a duplicate automatic-withdrawal intent');
+    await client.query('ROLLBACK');
+
     // A non-recipient actor can be erased without rewriting immutable consent history.
     await client.query('BEGIN');
     await client.query(
