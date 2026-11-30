@@ -192,15 +192,39 @@ export async function assertPrivacyRecoveryReplayTarget(client, env = process.en
                  AND c.relkind = 'S'
                  AND has_sequence_privilege(current_user, c.oid, 'UPDATE')
             ) AS has_sequence_update_privileges,
-            EXISTS (
-              SELECT 1
-                FROM pg_class c
-                JOIN pg_namespace n ON n.oid = c.relnamespace
-               WHERE n.nspname <> 'information_schema'
-                 AND n.nspname NOT LIKE 'pg_%'
-                 AND c.relkind IN ('r', 'p', 'v', 'm', 'f', 'S')
-                 AND c.relowner = r.oid
-            ) AS owns_relations,
+            (
+              EXISTS (
+                SELECT 1
+                  FROM pg_class c
+                  JOIN pg_namespace n ON n.oid = c.relnamespace
+                 WHERE n.nspname <> 'information_schema'
+                   AND n.nspname NOT LIKE 'pg_%'
+                   AND c.relkind IN ('r', 'p', 'v', 'm', 'f', 'S')
+                   AND c.relowner = r.oid
+              ) OR EXISTS (
+                SELECT 1
+                  FROM pg_proc p
+                  JOIN pg_namespace n ON n.oid = p.pronamespace
+                 WHERE n.nspname <> 'information_schema'
+                   AND n.nspname NOT LIKE 'pg_%'
+                   AND p.proowner = r.oid
+              ) OR EXISTS (
+                SELECT 1
+                  FROM pg_type t
+                  JOIN pg_namespace n ON n.oid = t.typnamespace
+                 WHERE n.nspname <> 'information_schema'
+                   AND n.nspname NOT LIKE 'pg_%'
+                   AND t.typowner = r.oid
+              ) OR EXISTS (
+                SELECT 1
+                  FROM pg_namespace n
+                 WHERE n.nspname <> 'information_schema'
+                   AND n.nspname NOT LIKE 'pg_%'
+                   AND n.nspowner = r.oid
+              ) OR EXISTS (
+                SELECT 1 FROM pg_extension e WHERE e.extowner = r.oid
+              )
+            ) AS owns_database_objects,
             EXISTS (
               SELECT 1
                 FROM pg_namespace n
@@ -234,7 +258,7 @@ export async function assertPrivacyRecoveryReplayTarget(client, env = process.en
       role.rolbypassrls || !role.rolcanlogin || role.has_role_memberships || role.has_role_grantees ||
       role.has_relation_write_outside_allowlist || role.has_unsafe_relation_privileges ||
       role.has_sequence_write_outside_allowlist || role.has_sequence_update_privileges ||
-      role.owns_relations || role.has_schema_create_privileges ||
+      role.owns_database_objects || role.has_schema_create_privileges ||
       role.has_security_definer_execute_privileges || role.has_database_create_privilege ||
       role.has_database_temp_privilege || role.has_existing_temp_schema) {
     throw new Error('privacy_recovery_replay_database_role_privileges_invalid');
