@@ -5,6 +5,7 @@ import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import pg from 'pg';
+import { verifyEncryptedBackupBundleDirectory } from './verify-encrypted-backups.js';
 
 const { Pool } = pg;
 
@@ -195,11 +196,57 @@ export async function inspectBackupDirectory(directory, {
   };
 }
 
+export async function inspectBackupBundleDirectory(directory, {
+  manifestHmacSecret = process.env.BACKUP_MANIFEST_HMAC_SECRET,
+  now = new Date(),
+  thresholds = OPS_HEALTH_DEFAULTS
+} = {}) {
+  if (!directory) return { status: 'not_configured', configured: false, latest: null, ageHours: null, reason: null };
+  const verification = await verifyEncryptedBackupBundleDirectory(directory, {
+    name: 'bundle',
+    manifestHmacSecret,
+    latestOnly: true
+  });
+  if (verification.status !== 'verified' || !Number.isFinite(verification.latestMtimeMs)) {
+    return {
+      status: 'critical',
+      configured: true,
+      latest: verification.latest || null,
+      ageHours: null,
+      reason: verification.failures?.[0] || 'backup_bundle_verification_failed',
+      checked: verification.checked || 0,
+      bundlesChecked: verification.bundlesChecked || 0
+    };
+  }
+  const ageHours = Math.max(0, (now.getTime() - verification.latestMtimeMs) / 3_600_000);
+  let status = 'healthy';
+  let reason = null;
+  if (ageHours >= thresholds.backupCriticalAgeHours) {
+    status = 'critical';
+    reason = 'latest_backup_exceeds_critical_age';
+  } else if (ageHours >= thresholds.backupWarnAgeHours) {
+    status = 'warning';
+    reason = 'latest_backup_exceeds_warning_age';
+  }
+  return {
+    status,
+    configured: true,
+    latest: verification.latest,
+    ageHours: Math.round(ageHours * 10) / 10,
+    manifest: 'authenticated',
+    artifactsChecked: verification.checked,
+    bundlesChecked: verification.bundlesChecked,
+    reason
+  };
+}
+
 export async function collectOpsHealth({
   databaseUrl = process.env.DATABASE_URL,
   pool: suppliedPool,
   now = new Date(),
   thresholds = OPS_HEALTH_DEFAULTS,
+  backupBundleDir = process.env.OPS_BACKUP_BUNDLE_DIR,
+  backupManifestHmacSecret = process.env.BACKUP_MANIFEST_HMAC_SECRET,
   postgresBackupDir = process.env.OPS_POSTGRES_BACKUP_DIR,
   privatePhotoBackupDir = process.env.OPS_PRIVATE_PHOTO_BACKUP_DIR,
   privateVoiceBackupDir = process.env.OPS_PRIVATE_VOICE_BACKUP_DIR,
@@ -215,8 +262,9 @@ export async function collectOpsHealth({
   });
 
   try {
-    const [queueResult, postgresBackup, privatePhotoBackup, privateVoiceBackup, identityL3Backup] = await Promise.all([
+    const [queueResult, bundleBackup, postgresBackup, privatePhotoBackup, privateVoiceBackup, identityL3Backup] = await Promise.all([
       pool.query(QUEUE_SQL),
+      inspectBackupBundleDirectory(backupBundleDir, { manifestHmacSecret: backupManifestHmacSecret, now, thresholds }),
       inspectBackupDirectory(postgresBackupDir, { archivePattern: /^vow-postgres-.*\.dump\.age$/, now, thresholds }),
       inspectBackupDirectory(privatePhotoBackupDir, { archivePattern: /^vow-private-media-.*\.tar\.age$/, now, thresholds }),
       inspectBackupDirectory(privateVoiceBackupDir, { archivePattern: /^vow-private-media-.*\.tar\.age$/, now, thresholds }),
@@ -224,24 +272,26 @@ export async function collectOpsHealth({
     ]);
     const queues = queueResult.rows.map(row => evaluateQueueHealth(row, { now, thresholds }));
     const backups = {
+      bundle: bundleBackup,
       postgres: postgresBackup,
       privatePhoto: privatePhotoBackup,
       privateVoice: privateVoiceBackup,
       identityL3: identityL3Backup
     };
-    const unconfiguredBackups = Object.entries(backups)
-      .filter(([, backup]) => backup.status === 'not_configured')
-      .map(([name]) => name);
+    const unconfiguredBackups = bundleBackup.status === 'not_configured' ? ['bundle'] : [];
+    const configuredBackupStatuses = Object.values(backups)
+      .filter(backup => backup.status !== 'not_configured')
+      .map(backup => backup.status);
     const status = combineStatus([
       ...queues.map(queue => queue.status),
-      ...Object.values(backups).filter(backup => backup.status !== 'not_configured').map(backup => backup.status),
+      ...configuredBackupStatuses,
       ...(requireBackups && unconfiguredBackups.length > 0 ? ['critical'] : [])
     ]);
     return {
       generatedAt: now.toISOString(),
       status,
       configurationIssues: requireBackups && unconfiguredBackups.length > 0
-        ? ['backup_locations_not_configured:' + unconfiguredBackups.join(',')]
+        ? ['backup_bundle_not_configured']
         : [],
       queues,
       backups
