@@ -277,7 +277,7 @@ if [[ "$FORMAT" == "format=vow-backup-bundle-v4" ]]; then
   chmod 700 -- "$media_staging_temp"
   : > "$media_staging_temp/.vow-restore-pending"
   chmod 600 -- "$media_staging_temp/.vow-restore-pending"
-  mv -- "$media_staging_temp" "$RESTORE_DESTINATION"
+  mv -T -- "$media_staging_temp" "$RESTORE_DESTINATION"
   media_staging_temp=""
   media_root_created=1
   media_restore_complete=0
