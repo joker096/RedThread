@@ -99,6 +99,10 @@ test('PostgreSQL restore preflight counts database-scoped objects outside ordina
         'restore preflight must count ' + catalog + ' objects');
     }
     assert.match(sql, /FROM pg_am[\s\S]+amname NOT IN/);
+    assert.match(sql, /pg_auth_members m WHERE m.member = r.oid/,
+      'restore owner must not inherit any role memberships');
+    assert.match(sql, /pg_auth_members m WHERE m.roleid = owner_role.oid/,
+      'restore owner must be granted only to the restore login');
   } finally {
     await rm(f.root, { recursive: true, force: true });
   }
