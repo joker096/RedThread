@@ -8,7 +8,8 @@ const OUTCOMES = Object.freeze({
   voice_intro_consent_withdrawn: ['voice_intro_consent_withdrawn', 'voice_consent'],
   identity_l3_consent_withdrawn: ['identity_l3_consent_withdrawn', 'identity_l3_consent'],
   gift_address_draft_consent_withdrawn: ['gift_address_draft_consent_withdrawn', 'gift_address_draft'],
-  gift_order_consent_withdrawn: ['gift_order_consent_withdrawn', 'gift_order_consent']
+  gift_order_consent_withdrawn: ['gift_order_consent_withdrawn', 'gift_order_consent'],
+  ad_consent_revoked: ['ad_consent_revoked', 'ad_consent']
 });
 
 function eventDigest(row) {
@@ -83,10 +84,10 @@ export async function verifyPrivateMediaPrivacyRecovery({
           row.outcome_code !== expected[0] || row.event_digest !== eventDigest(row)) {
         throw new Error('privacy_recovery_verification_receipt_mismatch');
       }
-      const zeroPurge = ['voice_consent', 'gift_address_draft', 'gift_order_consent'].includes(expected[1]);
+      const zeroPurge = ['voice_consent', 'gift_address_draft', 'gift_order_consent', 'ad_consent'].includes(expected[1]);
       const resourceMissing = ['voice_consent', 'identity_l3_consent'].includes(expected[1])
         ? row.resource_id !== null
-        : expected[1] === 'gift_address_draft' ? !row.resource_id : !row.resource_id;
+        : ['gift_address_draft', 'gift_order_consent'].includes(expected[1]) ? !row.resource_id : !row.resource_id;
       const purgeCount = Number(row.purge_count);
       if (!row.subject_user_id || resourceMissing ||
           !Number.isSafeInteger(purgeCount) || purgeCount < 0 ||
@@ -241,6 +242,40 @@ export async function verifyPrivateMediaPrivacyRecovery({
       if (audit.rowCount !== 1 || audit.rows[0].to_status !== 'cancelled' ||
           !['recipient_accepted', 'address_verified'].includes(audit.rows[0].from_status)) {
         throw new Error('privacy_recovery_verification_gift_order_withdrawal_audit_missing');
+      }
+    }
+
+    const adConsentEffects = effects.filter(row => row.event_type === 'ad_consent_revoked');
+    for (const effect of adConsentEffects) {
+      const preferences = await client.query(
+        `SELECT ads_consent, date_offers_consent, wedding_offers_consent,
+                marriage_planning_opt_in, category_consents, consent_version
+           FROM ad_consent_preferences
+          WHERE user_id = $1`,
+        [effect.subject_user_id]
+      );
+      const row = preferences.rows[0];
+      if (!row || row.ads_consent !== false || row.date_offers_consent !== false ||
+          row.wedding_offers_consent !== false || row.marriage_planning_opt_in !== false ||
+          Number(row.consent_version) !== 1 ||
+          !row.category_consents || typeof row.category_consents !== 'object' ||
+          Array.isArray(row.category_consents) || Object.keys(row.category_consents).length !== 0) {
+        throw new Error('privacy_recovery_verification_ad_consent_not_revoked');
+      }
+      const history = await client.query(
+        `SELECT preferences, consent_version
+           FROM ad_consent_history
+          WHERE user_id = $1
+          ORDER BY id DESC LIMIT 1`,
+        [effect.subject_user_id]
+      );
+      const snapshot = history.rows[0]?.preferences;
+      if (history.rowCount !== 1 || Number(history.rows[0].consent_version) !== 1 ||
+          !snapshot || snapshot.adsConsent !== false ||
+          snapshot.dateOffersConsent !== false || snapshot.weddingOffersConsent !== false ||
+          snapshot.marriagePlanningOptIn !== false ||
+          !snapshot.categoryConsents || Object.keys(snapshot.categoryConsents).length !== 0) {
+        throw new Error('privacy_recovery_verification_ad_consent_history_missing');
       }
     }
 
@@ -424,6 +459,7 @@ export async function verifyPrivateMediaPrivacyRecovery({
       verifiedVoiceConsentWithdrawalCount: consentEffects.length,
       verifiedGiftAddressDraftWithdrawalCount: giftDraftEffects.length,
       verifiedGiftOrderConsentWithdrawalCount: giftOrderConsentEffects.length,
+      verifiedAdConsentRevocationCount: adConsentEffects.length,
       verifiedPurgeObligationCount: obligationRows.length,
       verifiedPurgeCompletionCount: completionRows.length,
       verifiedPendingLedgerIntentCount: 0,
