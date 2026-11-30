@@ -23,7 +23,7 @@ async function ageFile(filePath, now = Date.now()) {
 }
 
 function makePool({
-  photoLive = [], photoQueued = [], voiceLive = [], voiceQueued = [],
+  photoLive = [], photoQueued = [], photoVisible = [], voiceLive = [], voiceQueued = [],
   voiceMigration = [], voiceMigrationActive = false, failReferenceQuery = false
 } = {}) {
   const calls = [];
@@ -46,7 +46,8 @@ function makePool({
           if (sql.includes('FROM photo_assets')) {
             return { rows: [{
               live: photoLive.includes(values[0]),
-              queued: photoQueued.includes(values[0])
+              queued: photoQueued.includes(values[0]),
+              visible: photoVisible.includes(values[1])
             }] };
           }
           if (sql.includes('FROM profile_voice_intros')) {
@@ -108,6 +109,24 @@ test('orphan sweep preserves live media and files already assigned to purge queu
     assert.deepEqual(result, { scanned: 2, deleted: 0, skipped: 2, failures: 0 });
     await access(photoPath);
     await access(voicePath);
+  } finally {
+    await rm(f.base, { recursive: true, force: true });
+  }
+});
+
+test('orphan sweep preserves photo files still referenced by profile visibility URLs', async () => {
+  const f = await fixture();
+  try {
+    const photoPath = path.join(f.photoRoot, photoId + '.jpg');
+    await writeFile(photoPath, 'profile-visible photo');
+    await ageFile(photoPath);
+    const pool = makePool({ photoVisible: ['/api/photos/' + photoId] });
+    const result = await sweepPrivateMediaOrphans(pool, {
+      photoStorageRoot: f.photoRoot,
+      voiceIntroStorageRoot: f.voiceRoot
+    });
+    assert.deepEqual(result, { scanned: 1, deleted: 0, skipped: 1, failures: 0 });
+    await access(photoPath);
   } finally {
     await rm(f.base, { recursive: true, force: true });
   }
