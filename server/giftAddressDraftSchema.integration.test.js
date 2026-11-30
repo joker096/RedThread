@@ -534,6 +534,7 @@ test('automatic gift-draft withdrawals enqueue Ledger intents while validated re
   const replayOrderId = randomUUID();
   const invalidOrderId = randomUUID();
   const automaticOrderId = randomUUID();
+  const safetyOrderId = randomUUID();
   const replayEventId = randomUUID();
   const invalidEventId = randomUUID();
   const sequence = (BigInt(Date.now()) * 1000n + BigInt(Math.floor(Math.random() * 1000))).toString();
@@ -550,7 +551,7 @@ test('automatic gift-draft withdrawals enqueue Ledger intents while validated re
        VALUES ($1, LEAST($2::uuid, $3::uuid), GREATEST($2::uuid, $3::uuid), 'active', NOW())`,
       [matchId, senderId, recipientId]
     );
-    for (const orderId of [replayOrderId, invalidOrderId, automaticOrderId]) {
+    for (const orderId of [replayOrderId, invalidOrderId, automaticOrderId, safetyOrderId]) {
       await client.query(
         `INSERT INTO gift_delivery_orders
            (id, match_id, sender_id, recipient_id, product_name_snapshot, product_category,
@@ -617,6 +618,36 @@ test('automatic gift-draft withdrawals enqueue Ledger intents while validated re
     await client.query("SELECT set_config('app.privacy_recovery_replay_event_id', '', true)");
     await client.query("SELECT set_config('app.privacy_recovery_replay_subject_user_id', '', true)");
     await client.query("SELECT set_config('app.privacy_recovery_replay_resource_id', '', true)");
+    // A granted consent must be revoked even if no encrypted draft was ever uploaded.
+    const noPayloadDraft = await client.query(
+      'SELECT order_id FROM gift_address_drafts WHERE order_id = $1',
+      [safetyOrderId]
+    );
+    assert.equal(noPayloadDraft.rowCount, 0);
+    await client.query(
+      `UPDATE gift_delivery_orders
+          SET status = 'cancelled', consent_withdrawn_at = NOW()
+        WHERE id = $1`,
+      [safetyOrderId]
+    );
+    const safetyConsent = await client.query(
+      `SELECT action, actor_user_id
+         FROM gift_address_draft_consent_events
+        WHERE order_id = $1
+        ORDER BY id DESC LIMIT 1`,
+      [safetyOrderId]
+    );
+    assert.equal(safetyConsent.rows[0].action, 'withdrawn');
+    assert.equal(safetyConsent.rows[0].actor_user_id, null);
+    const safetyIntent = await client.query(
+      'SELECT event_type, subject_user_id, resource_id FROM privacy_recovery_ledger_intents WHERE resource_id = $1',
+      [safetyOrderId]
+    );
+    assert.equal(safetyIntent.rowCount, 1);
+    assert.equal(safetyIntent.rows[0].event_type, 'gift_address_draft_consent_withdrawn');
+    assert.equal(safetyIntent.rows[0].subject_user_id, recipientId);
+    assert.equal(safetyIntent.rows[0].resource_id, safetyOrderId);
+
     const automaticWithdrawal = await client.query(
       `INSERT INTO gift_address_draft_consent_events
          (order_id, recipient_user_id, consent_version, action, actor_user_id)
