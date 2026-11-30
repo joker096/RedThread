@@ -124,7 +124,8 @@ export async function ensurePrivateVoiceIntroStorageRoot(storageRoot, { create =
       info = await lstat(current);
     } catch (error) {
       if (error?.code !== 'ENOENT' || !create) throw error;
-      await mkdir(current, { mode });
+      try { await mkdir(current, { mode }); }
+      catch (mkdirError) { if (mkdirError?.code !== 'EEXIST') throw mkdirError; }
       info = await lstat(current);
     }
     if (!info.isDirectory() || info.isSymbolicLink()) {
