@@ -407,3 +407,73 @@ test('executor accepts an already-withdrawn gift draft event after enclosing ord
   assert.equal(calls.some(call => call.sql.includes('INSERT INTO privacy_recovery_replay_receipts')), true);
   assert.equal(calls.some(call => call.sql.includes('INSERT INTO privacy_recovery_replay_effects')), true);
 });
+
+
+test('executor replays ad consent revocation as a complete opt-out with immutable history', async () => {
+  const { createHmac } = await import('node:crypto');
+  const userId = '123e4567-e89b-42d3-a456-426614174060';
+  const eventId = '123e4567-e89b-42d3-a456-426614174061';
+  const key = 'ad-consent-replay-test-key-material-long-enough-32';
+  const occurredAt = new Date('2026-11-14T08:00:00.000Z');
+  const receivedAt = new Date('2026-11-14T08:00:01.000Z');
+  const subjectRef = createHmac('sha256', key).update(userId, 'utf8').digest('hex');
+  const adEvent = {
+    ledger_sequence: '81', event_id: eventId, schema_version: 1,
+    event_type: 'ad_consent_revoked', subject_ref: subjectRef, resource_ref: null,
+    occurred_at: occurredAt, received_at: receivedAt
+  };
+  const calls = [];
+  const client = {
+    async query(sql, params = []) {
+      calls.push({ sql, params });
+      if (sql === 'BEGIN' || sql === 'COMMIT' || sql === 'ROLLBACK' ||
+          sql.includes('pg_advisory_xact_lock')) return { rowCount: null, rows: [] };
+      if (sql.includes('SELECT current_database() AS database_name')) return { rowCount: 1, rows: [{
+        database_name: 'vow_restore_test', database_role: 'vow_restore_runner'
+      }] };
+      if (sql.includes('FROM pg_roles r')) return { rowCount: 1, rows: [{
+        rolsuper: false, rolcreatedb: false, rolcreaterole: false, rolreplication: false,
+        rolbypassrls: false, rolcanlogin: true, has_role_memberships: false,
+        has_relation_write_privileges: false, has_column_write_privileges: false,
+        has_sequence_write_privileges: false, has_schema_create_privileges: false,
+        has_database_create_privilege: false
+      }] };
+      if (sql.includes('FROM privacy_recovery_replay_receipts')) return { rowCount: 0, rows: [] };
+      if (sql.includes('FROM privacy_recovery_events')) return { rowCount: 1, rows: [adEvent] };
+      if (sql === 'SELECT id FROM users WHERE id = $1') return { rowCount: 1, rows: [{ id: userId }] };
+      if (sql.includes('INSERT INTO ad_consent_preferences')) return { rowCount: 1, rows: [] };
+      if (sql.includes('INSERT INTO ad_consent_history')) return { rowCount: 1, rows: [] };
+      if (sql.includes('INSERT INTO privacy_recovery_replay_receipts')) return { rowCount: 1, rows: [] };
+      if (sql.includes('INSERT INTO privacy_recovery_replay_effects')) return { rowCount: 1, rows: [] };
+      throw new Error('unexpected_query:' + sql);
+    },
+    release() {}
+  };
+  const result = await applyPrivateMediaPrivacyRecoveryEvent({
+    pool: { async connect() { return client; } },
+    mapping: {
+      sequence: '81', eventId, eventType: adEvent.event_type,
+      status: 'matched', subjectUserId: userId, resourceId: null
+    },
+    env: isolatedEnv,
+    pseudonymKey: key
+  });
+  assert.deepEqual(result, {
+    applied: true, alreadyApplied: false,
+    outcome: 'ad_consent_revoked'
+  });
+  const preferenceWrite = calls.find(call => call.sql.includes('INSERT INTO ad_consent_preferences'));
+  assert.deepEqual(preferenceWrite.params, [userId, 1]);
+  assert.match(preferenceWrite.sql, /ads_consent = FALSE/);
+  assert.match(preferenceWrite.sql, /category_consents = '\{\}'::jsonb/);
+  const historyWrite = calls.find(call => call.sql.includes('INSERT INTO ad_consent_history'));
+  assert.deepEqual(historyWrite.params, [
+    userId, 1,
+    JSON.stringify({
+      adsConsent: false, dateOffersConsent: false, weddingOffersConsent: false,
+      marriagePlanningOptIn: false, categoryConsents: {}
+    }),
+    occurredAt
+  ]);
+  assert.ok(calls.some(call => call.sql.includes('INSERT INTO privacy_recovery_replay_receipts')));
+});
