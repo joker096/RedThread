@@ -41,7 +41,7 @@ REVOKE ALL PRIVILEGES ON SCHEMA public FROM :"replay_role";
 SELECT format('GRANT CONNECT ON DATABASE %I TO %I', current_database(), :'replay_role')
 UNION ALL
 SELECT format('REVOKE CREATE, TEMPORARY ON DATABASE %I FROM %I', current_database(), :'replay_role')
-\\gexec
+\gexec
 
 GRANT USAGE ON SCHEMA public TO :"replay_role";
 
