@@ -69,7 +69,6 @@ WITH target AS (
          + (SELECT count(*) FROM pg_default_acl)
          + (SELECT count(*) FROM pg_event_trigger)
          + (SELECT count(*) FROM pg_transform)
-         + (SELECT count(*) FROM pg_user_mapping)
          + (SELECT count(*) FROM pg_subscription)
          + (SELECT count(*) FROM pg_replication_origin)
          + (SELECT count(*) FROM pg_parameter_acl)
