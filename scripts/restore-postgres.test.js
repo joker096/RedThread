@@ -14,6 +14,7 @@ async function fixture() {
   const archive = path.join(root, 'backup.dump.age');
   const identity = path.join(root, 'identity.txt');
   const capture = path.join(root, 'restored.dump');
+  const psqlSqlCapture = path.join(root, 'restore-preflight.sql');
   await mkdir(bin);
   await writeFile(archive, 'AGE-ENCRYPTED-POSTGRES-FIXTURE');
   await writeFile(identity, 'AGE-SECRET-IDENTITY-FIXTURE');
@@ -28,6 +29,7 @@ printf 'RESTORED-PLAINTEXT-DUMP-FIXTURE'
 `);
   await writeFile(psql, `#!/usr/bin/env bash
 set -Eeuo pipefail
+if [[ -n "${PSQL_SQL_CAPTURE:-}" ]]; then cat > "$PSQL_SQL_CAPTURE"; else cat >/dev/null; fi
 printf '%s\\n' "\${PSQL_RESTORE_STATE:-\${PSQL_DATABASE_NAME:-vow_restore_test}|\${PSQL_EMPTY_STATE:-0}|vow_restore_owner_fixture|false|false|false|false|false|false|true|true|true|vow_restore_login_fixture|false|false|false|false|false|true|false|false|false|1|true|true|true|true}"
 `);
   await writeFile(pgRestore, `#!/usr/bin/env bash
