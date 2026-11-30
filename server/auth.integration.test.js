@@ -2027,11 +2027,20 @@ test('auth API supports registration, session lookup, logout and login', {
       const waitForQueuedProfileOperations = async expected => {
         for (let attempt = 0; attempt < 100; attempt += 1) {
           const blocked = await photoRaceDb.query(
-            `SELECT COUNT(*)::int AS count
-             FROM pg_stat_activity
-             WHERE datname = current_database()
-               AND wait_event_type = 'Lock'
-               AND query LIKE '%gift-safety-user:%'`
+            `WITH lock_key AS (
+               SELECT hashtext('gift-safety-user:' || $1::uuid::text)::bigint AS key
+             )
+             SELECT COUNT(*)::int AS count
+               FROM pg_locks l
+               JOIN pg_stat_activity a ON a.pid = l.pid
+               CROSS JOIN lock_key k
+              WHERE a.datname = current_database()
+                AND l.locktype = 'advisory'
+                AND l.granted = FALSE
+                AND l.classid = ((k.key >> 32) & 4294967295)::oid
+                AND l.objid = (k.key & 4294967295)::oid
+                AND l.objsubid = 1`,
+            [registered.user.id]
           );
           if (blocked.rows[0].count >= expected) return;
           await new Promise(resolve => setTimeout(resolve, 50));
