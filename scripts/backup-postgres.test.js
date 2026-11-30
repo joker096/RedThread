@@ -75,7 +75,8 @@ rm -f "$temporary_input"
     const directoryMetadata = await stat(backupDir);
     assert.equal(directoryMetadata.mode & 0o777, 0o700, 'backup directory must be owner-accessible only');
 
-    const checksum = spawnSync('sha256sum', ['--check', path.join(backupDir, `${backupName}.sha256`)], {
+    const checksum = spawnSync('sha256sum', ['--check', `${backupName}.sha256`], {
+      cwd: backupDir,
       encoding: 'utf8'
     });
     assert.equal(checksum.status, 0, checksum.stderr || checksum.stdout);
