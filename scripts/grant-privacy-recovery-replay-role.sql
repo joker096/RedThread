@@ -20,7 +20,7 @@ SET ROLE :"owner_role";
   \quit 2
 \endif
 
-SELECT :'replay_role' ~ '^vow_restore_replay_[a-z0-9_]{1,48}$' AS replay_role_valid
+SELECT :'replay_role' ~ '^vow_restore_replay_[a-z0-9_]{1,36}$' AS replay_role_valid
 \gset
 \if :replay_role_valid
 \else
