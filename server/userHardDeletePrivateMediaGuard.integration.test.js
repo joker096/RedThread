@@ -132,6 +132,21 @@ test('physical user/provider deletion cannot cascade private object metadata bef
     await client.query('ROLLBACK TO SAVEPOINT before_unverified_provider_document_delete');
     await client.query('RELEASE SAVEPOINT before_unverified_provider_document_delete');
 
+    for (const statement of [
+      'TRUNCATE TABLE provider_verification_documents',
+      'TRUNCATE TABLE partner_providers CASCADE'
+    ]) {
+      await client.query('SAVEPOINT before_rejected_provider_truncate');
+      await assert.rejects(
+        client.query(statement),
+        error => error.code === '55000' &&
+          error.constraint === 'provider_verification_document_purge_required',
+        'TRUNCATE must not bypass the provider-document physical purge guard'
+      );
+      await client.query('ROLLBACK TO SAVEPOINT before_rejected_provider_truncate');
+      await client.query('RELEASE SAVEPOINT before_rejected_provider_truncate');
+    }
+
     const retainedProviderDocument = await client.query(
       'SELECT private_storage_key FROM provider_verification_documents WHERE id = $1',
       [documentId]
