@@ -336,6 +336,14 @@ test('backup artifact pair restores PostgreSQL and private media into isolated s
       RESTORE_DESTINATION: restoredMedia,
       BACKUP_MANIFEST_HMAC_SECRET: manifestSecret
     });
+    await readFile(path.join(restoredMedia, '.vow-restore-pending'));
+    for (const volume of ['private-photo', 'private-voice-intro', 'identity-l3']) {
+      await assert.rejects(
+        readFile(path.join(restoredMedia, volume, '.vow-restore-pending')),
+        { code: 'ENOENT' },
+        'only the bundle root may retain the activation marker; media inventories must contain only actual objects'
+      );
+    }
 
     target = new Client({ connectionString: targetAdminUrl });
     await target.connect();
