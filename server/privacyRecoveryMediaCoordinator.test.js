@@ -62,6 +62,7 @@ test('coordinator stops at the first unsupported event without replaying later e
     alreadyAppliedCount: 0,
     blockedSequence: 1,
     blockedEventType: 'account_erasure_requested',
+    blockedReason: 'manual_reconciliation_required',
     throughSequence: 2
   });
   assert.equal(calls.includes('COMMIT'), true);
