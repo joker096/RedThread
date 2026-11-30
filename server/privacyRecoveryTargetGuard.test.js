@@ -104,6 +104,7 @@ test('restore target refuses a role with any elevated or write capability', asyn
     { rolcanlogin: false },
     { has_role_memberships: true },
     { has_role_grantees: true },
+    { has_role_grantees: true },
     { has_relation_write_privileges: true },
     { has_column_write_privileges: true },
     { has_sequence_write_privileges: true },
@@ -136,7 +137,8 @@ test('replay target accepts only a dedicated role with writes confined to the ex
     has_unsafe_relation_privileges: false,
     has_sequence_write_outside_allowlist: false,
     has_sequence_update_privileges: false,
-    owns_database_objects: false
+    owns_database_objects: false,
+    has_role_grantees: false
   };
   const client = clientFor(
     replayEnv.PRIVACY_RECOVERY_RESTORE_DATABASE_NAME,
