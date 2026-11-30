@@ -31,7 +31,7 @@ const noPhysicalFilesystem = async () => {};
 
 function makePool({ receiptRows = [event], obligations = [{
   ledger_sequence: '7', queue_name: 'private_photo', storage_path_sha256: pathDigest
-}], queuePaths = [], voiceQueuePaths = [], completionRows = [{ ledger_sequence: '7', queue_name: 'private_photo', storage_path_sha256: pathDigest }], remainingPhotos = [], livePhotoPaths = [], liveVoicePaths = [], profiles = [{ user_id: event.subject_user_id, photo_urls: [] }], l3ConsentRows = [{ withdrawn_at: new Date('2026-11-18T00:00:00.000Z') }], l3TokenRows = [], l3SubmissionRows = [], l3PurgeJobRows = [], l3QueuedObjectRows = [], pendingLedgerIntentRows = [], undeliveredOutboxRows = [], unappliedOperationRows = [] } = {}) {
+}], queuePaths = [], voiceQueuePaths = [], completionRows = [{ ledger_sequence: '7', queue_name: 'private_photo', storage_path_sha256: pathDigest }], remainingPhotos = [], livePhotoPaths = [], liveVoicePaths = [], profiles = [{ user_id: event.subject_user_id, photo_urls: [] }], l3ConsentRows = [{ withdrawn_at: new Date('2026-11-18T00:00:00.000Z') }], l3TokenRows = [], l3SubmissionRows = [], l3PurgeJobRows = [], l3QueuedObjectRows = [], pendingLedgerIntentRows = [], undeliveredOutboxRows = [], unappliedOperationRows = [], expiredGiftDraftRows = [] } = {}) {
   const calls = [];
   const client = {
     async query(sql) {
@@ -49,6 +49,8 @@ function makePool({ receiptRows = [event], obligations = [{
       if (sql.includes('FROM photo_assets')) return { rows: remainingPhotos };
       if (sql.includes('FROM profile_voice_intros')) return { rows: liveVoicePaths.map(storage_path => ({ storage_path })) };
       if (sql.includes('FROM profiles')) return { rows: profiles, rowCount: profiles.length };
+      if (sql.includes('expires_at <= statement_timestamp()') && sql.includes('FROM gift_address_drafts')) return { rows: expiredGiftDraftRows };
+      if (sql.includes('FROM gift_address_drafts')) return { rows: [] };
       if (sql.includes('FROM privacy_recovery_ledger_intents')) return { rows: pendingLedgerIntentRows };
       if (sql.includes('FROM privacy_recovery_ledger_outbox')) return { rows: undeliveredOutboxRows };
       if (sql.includes('FROM privacy_recovery_operations')) return { rows: unappliedOperationRows };
@@ -183,6 +185,23 @@ test('verification refuses activation while a purge obligation remains in the op
   await assert.rejects(
     verifyPrivateMediaPrivacyRecovery({ pool, env: isolatedEnv, storageRoots: { private_photo: '/tmp', private_voice_intro: '/tmp', identity_l3_media: '/tmp', identity_l3_temp: '/tmp' }, verifyPhysicalAbsence: noPhysicalFilesystem, snapshotLedgerSequence: 6, throughSequence: 7 }),
     /privacy_recovery_verification_purge_still_queued/
+  );
+  assert.equal(calls.includes('ROLLBACK'), true);
+  assert.equal(calls.includes('COMMIT'), false);
+});
+
+test('verification refuses activation while a restored gift-address draft has expired', async () => {
+  const { pool, calls } = makePool({
+    expiredGiftDraftRows: [{ order_id: '123e4567-e89b-42d3-a456-426614174030' }]
+  });
+  await assert.rejects(
+    verifyPrivateMediaPrivacyRecovery({
+      pool, env: isolatedEnv,
+      storageRoots: { private_photo: '/tmp', private_voice_intro: '/tmp', identity_l3_media: '/tmp', identity_l3_temp: '/tmp' },
+      verifyPhysicalAbsence: noPhysicalFilesystem,
+      snapshotLedgerSequence: 6, throughSequence: 7
+    }),
+    /privacy_recovery_verification_expired_gift_address_draft_remains/
   );
   assert.equal(calls.includes('ROLLBACK'), true);
   assert.equal(calls.includes('COMMIT'), false);
