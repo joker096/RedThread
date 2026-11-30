@@ -894,3 +894,104 @@ test('account and match safety transitions revoke draft consent even without cip
     await pool.end();
   }
 });
+
+
+test('safety cleanup locks an order before a concurrent draft insert can commit', {
+  skip: !process.env.DATABASE_URL,
+  timeout: 15_000
+}, async () => {
+  const pool = new Pool({ connectionString: process.env.DATABASE_URL, max: 2 });
+  const cleanupClient = await pool.connect();
+  const insertClient = await pool.connect();
+  await cleanupClient.query('SELECT pg_advisory_lock(434236)');
+  const senderId = randomUUID();
+  const recipientId = randomUUID();
+  const matchId = randomUUID();
+  const orderId = randomUUID();
+  try {
+    await cleanupClient.query('BEGIN');
+    await cleanupClient.query(
+      `INSERT INTO users (id, email, role, status, email_verified_at)
+       VALUES ($1, $2, 'member', 'active', NOW()), ($3, $4, 'member', 'active', NOW())`,
+      [senderId, `race-sender-${senderId}@example.invalid`,
+        recipientId, `race-recipient-${recipientId}@example.invalid`]
+    );
+    await cleanupClient.query(
+      `INSERT INTO matches (id, user_a_id, user_b_id, status, created_at)
+       VALUES ($1, LEAST($2::uuid, $3::uuid), GREATEST($2::uuid, $3::uuid), 'active', NOW())`,
+      [matchId, senderId, recipientId]
+    );
+    await cleanupClient.query(
+      `INSERT INTO gift_delivery_orders
+         (id, match_id, sender_id, recipient_id, product_name_snapshot, product_category,
+          total_minor_units, currency, idempotency_key, status, payment_status,
+          recipient_consent_at, recipient_consent_version)
+       VALUES ($1, $2, $3, $4, 'Safety lock race', 'chocolate',
+               1000, 'GEL', $5, 'recipient_accepted', 'not_started', NOW(), 1)`,
+      [orderId, matchId, senderId, recipientId, 'safety-lock-race-' + orderId]
+    );
+    await cleanupClient.query(
+      `INSERT INTO gift_address_draft_consent_events
+         (order_id, recipient_user_id, consent_version, action, actor_user_id)
+       VALUES ($1, $2, 1, 'granted', $2)`,
+      [orderId, recipientId]
+    );
+    await cleanupClient.query('COMMIT');
+
+    const insertPid = (await insertClient.query('SELECT pg_backend_pid() AS pid')).rows[0].pid;
+    await cleanupClient.query('BEGIN');
+    await cleanupClient.query(
+      'SELECT purge_gift_address_drafts_for_safety_scope($1, $2)',
+      [senderId, recipientId]
+    );
+
+    await insertClient.query('BEGIN');
+    let insertSettled = false;
+    const insertPromise = insertClient.query(
+      `INSERT INTO gift_address_drafts
+         (order_id, recipient_user_id, key_version, nonce, auth_tag, ciphertext, expires_at)
+       VALUES ($1, $2, 'draft-v1', $3, $4, $5, NOW() + INTERVAL '1 hour')`,
+      [orderId, recipientId, Buffer.alloc(12, 41), Buffer.alloc(16, 42), Buffer.from('encrypted-draft')]
+    ).finally(() => { insertSettled = true; });
+
+    let blockedByOrderLock = false;
+    for (let attempt = 0; attempt < 80; attempt += 1) {
+      const activity = await cleanupClient.query(
+        'SELECT wait_event_type FROM pg_stat_activity WHERE pid = $1',
+        [insertPid]
+      );
+      if (activity.rows[0]?.wait_event_type === 'Lock') {
+        blockedByOrderLock = true;
+        break;
+      }
+      await new Promise(resolve => setTimeout(resolve, 20));
+    }
+    assert.equal(blockedByOrderLock, true, 'draft insert must wait for the safety cleanup order lock');
+    assert.equal(insertSettled, false, 'draft insert must not commit while cleanup holds the order lock');
+
+    await cleanupClient.query('COMMIT');
+    await assert.rejects(insertPromise, error =>
+      error.code === '23514' && /gift address draft is not authorized/.test(error.message)
+    );
+    await insertClient.query('ROLLBACK');
+    const draft = await cleanupClient.query(
+      'SELECT order_id FROM gift_address_drafts WHERE order_id = $1',
+      [orderId]
+    );
+    assert.equal(draft.rowCount, 0);
+    const consent = await cleanupClient.query(
+      'SELECT action FROM gift_address_draft_consent_events WHERE order_id = $1 ORDER BY id DESC LIMIT 1',
+      [orderId]
+    );
+    assert.equal(consent.rows[0].action, 'withdrawn');
+  } catch (error) {
+    await cleanupClient.query('ROLLBACK').catch(() => {});
+    await insertClient.query('ROLLBACK').catch(() => {});
+    throw error;
+  } finally {
+    await cleanupClient.query('SELECT pg_advisory_unlock(434236)').catch(() => {});
+    insertClient.release();
+    cleanupClient.release();
+    await pool.end();
+  }
+});
