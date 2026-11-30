@@ -275,8 +275,8 @@ test('backup artifact pair restores PostgreSQL and private media into isolated s
     // The backup-boundary preflight deliberately requires these privacy
     // tables; this fixture database models a fully drained, migrated source.
     await source.query('CREATE TABLE privacy_recovery_ledger_intents (event_id uuid PRIMARY KEY)');
-    await source.query('CREATE TABLE privacy_recovery_ledger_outbox (event_id uuid PRIMARY KEY, status text NOT NULL)');
-    await source.query('CREATE TABLE privacy_recovery_operations (operation_id uuid PRIMARY KEY, status text NOT NULL)');
+    await source.query('CREATE TABLE privacy_recovery_ledger_outbox (event_id uuid PRIMARY KEY, status text NOT NULL, ledger_sequence bigint)');
+    await source.query('CREATE TABLE privacy_recovery_operations (operation_id uuid PRIMARY KEY, status text NOT NULL, ledger_sequence bigint)');
     await source.query('CREATE TABLE gift_address_drafts (id uuid PRIMARY KEY, expires_at timestamptz NOT NULL)');
     await source.end();
     source = undefined;
