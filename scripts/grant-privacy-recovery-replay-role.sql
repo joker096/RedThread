@@ -1,0 +1,97 @@
+\\set ON_ERROR_STOP on
+\\if :{?replay_role}
+\\else
+  \\echo 'Set replay_role to a pre-created vow_restore_replay_* LOGIN role'
+  \\quit 2
+\\endif
+
+SELECT :'replay_role' ~ '^vow_restore_replay_[a-z0-9_]{1,48}$' AS replay_role_valid
+\\gset
+\\if :replay_role_valid
+\\else
+  \\echo 'Replay role must use the dedicated vow_restore_replay_ prefix'
+  \\quit 2
+\\endif
+
+-- Run after restoring and migrating the disposable staging database, connected
+-- as its NOLOGIN owner role (SET ROLE vow_restore_owner_*). The replay login
+-- must be pre-created by the database administrator, have no role memberships,
+-- and have no privileges other than these grants and ordinary SELECT access.
+GRANT USAGE ON SCHEMA public TO :"replay_role";
+
+GRANT SELECT ON TABLE
+  public.privacy_recovery_events,
+  public.privacy_recovery_replay_receipts,
+  public.users,
+  public.matches,
+  public.user_blocks,
+  public.user_reports,
+  public.user_safety_screenings,
+  public.profiles,
+  public.photo_assets,
+  public.profile_voice_intros,
+  public.profile_voice_intro_consents,
+  public.identity_l3_consents,
+  public.identity_l3_submissions,
+  public.identity_l3_upload_tokens,
+  public.identity_l3_media_purge_jobs,
+  public.gift_delivery_orders,
+  public.gift_address_draft_consent_events,
+  public.gift_address_drafts,
+  public.gift_address_vault_entries,
+  public.ad_consent_preferences
+TO :"replay_role";
+
+GRANT INSERT ON TABLE
+  public.privacy_recovery_replay_receipts,
+  public.privacy_recovery_replay_effects,
+  public.privacy_recovery_replay_purge_obligations,
+  public.gift_delivery_order_events,
+  public.gift_address_draft_consent_events,
+  public.gift_address_vault_access_events,
+  public.ad_consent_history,
+  public.identity_l3_consent_events,
+  public.profile_voice_intro_consent_events,
+  public.private_photo_purge_queue,
+  public.private_voice_intro_purge_queue
+TO :"replay_role";
+
+GRANT UPDATE ON TABLE
+  public.gift_delivery_orders,
+  public.ad_consent_preferences,
+  public.identity_l3_consents,
+  public.identity_l3_upload_tokens,
+  public.identity_l3_submissions,
+  public.identity_l3_media_purge_jobs,
+  public.profiles,
+  public.profile_voice_intro_consents
+TO :"replay_role";
+
+GRANT DELETE ON TABLE
+  public.gift_address_drafts,
+  public.gift_address_vault_entries,
+  public.photo_assets,
+  public.profile_voice_intros
+TO :"replay_role";
+
+-- nextval() is required for the append-only audit and purge-queue rows.
+-- USAGE is sufficient; the replay role deliberately receives no sequence
+-- UPDATE privilege (setval()).
+SELECT format('GRANT USAGE ON SEQUENCE %s TO %I', sequence_name, :'replay_role')
+  FROM (
+    SELECT pg_get_serial_sequence(format('public.%I', table_name), 'id') AS sequence_name
+      FROM (VALUES
+        ('gift_delivery_order_events'),
+        ('gift_address_draft_consent_events'),
+        ('gift_address_vault_access_events'),
+        ('ad_consent_history'),
+        ('identity_l3_consent_events'),
+        ('profile_voice_intro_consent_events'),
+        ('private_photo_purge_queue'),
+        ('private_voice_intro_purge_queue')
+      ) AS sequence_tables(table_name)
+  ) AS sequences
+ WHERE sequence_name IS NOT NULL
+\\gexec
+
+\\echo 'Granted allowlisted privacy-recovery replay privileges.'
