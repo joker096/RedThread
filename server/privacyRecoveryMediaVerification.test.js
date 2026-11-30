@@ -31,7 +31,7 @@ const noPhysicalFilesystem = async () => {};
 
 function makePool({ receiptRows = [event], obligations = [{
   ledger_sequence: '7', queue_name: 'private_photo', storage_path_sha256: pathDigest
-}], queuePaths = [], voiceQueuePaths = [], completionRows = [{ ledger_sequence: '7', queue_name: 'private_photo', storage_path_sha256: pathDigest }], remainingPhotos = [], livePhotoPaths = [], liveVoicePaths = [], profiles = [{ user_id: event.subject_user_id, photo_urls: [] }], l3ConsentRows = [{ consent_version: 2, withdrawn_at: new Date('2026-11-18T00:00:00.000Z') }], l3TokenRows = [], l3SubmissionRows = [], l3PurgeJobRows = [], l3QueuedObjectRows = [], pendingLedgerIntentRows = [], undeliveredOutboxRows = [], unappliedOperationRows = [], expiredGiftDraftRows = [], giftOrderRows = [], giftVaultRows = [], giftAuditRows = [], danglingProfilePhotoUrls = [], withdrawnVoiceMediaRows = [], withdrawnL3MediaRows = [], withdrawnL3TokenRows = [] } = {}) {
+}], queuePaths = [], voiceQueuePaths = [], completionRows = [{ ledger_sequence: '7', queue_name: 'private_photo', storage_path_sha256: pathDigest }], remainingPhotos = [], livePhotoPaths = [], liveVoicePaths = [], profiles = [{ user_id: event.subject_user_id, photo_urls: [] }], l3ConsentRows = [{ consent_version: 2, withdrawn_at: new Date('2026-11-18T00:00:00.000Z') }], l3TokenRows = [], l3SubmissionRows = [], l3PurgeJobRows = [], l3QueuedObjectRows = [], pendingLedgerIntentRows = [], undeliveredOutboxRows = [], unappliedOperationRows = [], expiredGiftDraftRows = [], giftOrderRows = [], giftVaultRows = [], giftAuditRows = [], adConsentRows = [], adConsentHistoryRows = [], danglingProfilePhotoUrls = [], withdrawnVoiceMediaRows = [], withdrawnL3MediaRows = [], withdrawnL3TokenRows = [] } = {}) {
   const calls = [];
   const client = {
     async query(sql) {
@@ -53,6 +53,8 @@ function makePool({ receiptRows = [event], obligations = [{
       if (sql.includes('FROM profiles')) return { rows: profiles, rowCount: profiles.length };
       if (sql.includes('expires_at <= statement_timestamp()') && sql.includes('FROM gift_address_drafts')) return { rows: expiredGiftDraftRows };
       if (sql.includes('FROM gift_delivery_orders')) return { rows: giftOrderRows, rowCount: giftOrderRows.length };
+      if (sql.includes('FROM ad_consent_preferences')) return { rows: adConsentRows, rowCount: adConsentRows.length };
+      if (sql.includes('FROM ad_consent_history')) return { rows: adConsentHistoryRows, rowCount: adConsentHistoryRows.length };
       if (sql.includes('FROM gift_address_vault_entries')) return { rows: giftVaultRows, rowCount: giftVaultRows.length };
       if (sql.includes('FROM gift_delivery_order_events')) return { rows: giftAuditRows, rowCount: giftAuditRows.length };
       if (sql.includes('FROM gift_address_drafts')) return { rows: [] };
@@ -90,6 +92,8 @@ test('post-replay verification confirms receipt, deleted metadata, hidden photo 
     verifiedVoiceErasureCount: 0,
     verifiedVoiceConsentWithdrawalCount: 0,
     verifiedGiftAddressDraftWithdrawalCount: 0,
+    verifiedGiftOrderConsentWithdrawalCount: 0,
+    verifiedAdConsentRevocationCount: 0,
     verifiedPurgeObligationCount: 1,
     verifiedPurgeCompletionCount: 1,
     verifiedPendingLedgerIntentCount: 0,
@@ -222,6 +226,62 @@ test('verification confirms gift order consent withdrawal, vault removal and pay
   assert.equal(result.verifiedGiftOrderConsentWithdrawalCount, 1);
   assert.equal(calls.some(sql => sql.includes('FROM gift_address_vault_entries')), true);
   assert.equal(calls.some(sql => sql.includes("event_type = 'consent_withdrawn'")), true);
+});
+
+test('verification confirms ad consent is fully revoked and immutable history is appended', async () => {
+  const occurredAt = new Date('2026-11-14T08:00:00.000Z');
+  const adEvent = {
+    ...event,
+    event_type: 'ad_consent_revoked',
+    resource_ref: null,
+    receipt_event_type: 'ad_consent_revoked',
+    effect_event_type: 'ad_consent_revoked',
+    event_digest: createHash('sha256').update(JSON.stringify([
+      '7', event.event_id, '1', 'ad_consent_revoked',
+      event.subject_ref, null,
+      occurredAt.toISOString(), event.received_at.toISOString()
+    ])).digest('hex'),
+    outcome_code: 'ad_consent_revoked',
+    occurred_at: occurredAt,
+    resource_id: null,
+    purge_count: 0
+  };
+  const allOff = {
+    adsConsent: false,
+    dateOffersConsent: false,
+    weddingOffersConsent: false,
+    marriagePlanningOptIn: false,
+    categoryConsents: {}
+  };
+  const { pool, calls } = makePool({
+    receiptRows: [adEvent],
+    obligations: [],
+    completionRows: [],
+    profiles: [],
+    adConsentRows: [{
+      ads_consent: false,
+      date_offers_consent: false,
+      wedding_offers_consent: false,
+      marriage_planning_opt_in: false,
+      category_consents: {},
+      consent_version: 1
+    }],
+    adConsentHistoryRows: [{ preferences: allOff, consent_version: 1 }]
+  });
+  const result = await verifyPrivateMediaPrivacyRecovery({
+    pool, env: isolatedEnv,
+    storageRoots: {
+      private_photo: '/tmp', private_voice_intro: '/tmp',
+      identity_l3_media: '/tmp', identity_l3_temp: '/tmp'
+    },
+    verifyPhysicalAbsence: noPhysicalFilesystem,
+    snapshotLedgerSequence: 6,
+    throughSequence: 7
+  });
+  assert.equal(result.complete, true);
+  assert.equal(result.verifiedAdConsentRevocationCount, 1);
+  assert.ok(calls.some(sql => sql.includes('FROM ad_consent_preferences')));
+  assert.ok(calls.some(sql => sql.includes('FROM ad_consent_history')));
 });
 
 test('verification blocks media retained under a withdrawn or stale voice/L3 consent', async () => {
