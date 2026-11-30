@@ -118,6 +118,16 @@ test('temporary gift address drafts are isolated, consent-bound, and purged on s
       [accountDeleteOrderId, recipientId, nonce, tag, ciphertext]
     );
 
+    await client.query('SAVEPOINT reject_draft_delete_without_withdrawal');
+    await assert.rejects(
+      client.query('DELETE FROM gift_address_drafts WHERE order_id = $1', [orderId]),
+      error => error.code === '23514' &&
+        error.constraint === 'gift_address_draft_delete_requires_terminal_consent',
+      'raw ciphertext deletion must not leave the latest consent granted'
+    );
+    await client.query('ROLLBACK TO SAVEPOINT reject_draft_delete_without_withdrawal');
+    await client.query('RELEASE SAVEPOINT reject_draft_delete_without_withdrawal');
+
     await client.query('SAVEPOINT immutable_consent');
     await assert.rejects(
       client.query(
@@ -504,6 +514,20 @@ test('temporary gift address drafts are isolated, consent-bound, and purged on s
     await client.query('ALTER TABLE gift_address_draft_consent_events DISABLE TRIGGER gift_address_draft_consent_events_immutable').catch(() => {});
     await client.query('ALTER TABLE gift_delivery_order_events DISABLE TRIGGER gift_delivery_order_events_append_only').catch(() => {});
     await client.query('ALTER TABLE gift_delivery_orders DISABLE TRIGGER gift_delivery_orders_no_delete').catch(() => {});
+    await client.query(
+      `INSERT INTO gift_address_draft_consent_events
+         (order_id, recipient_user_id, consent_version, action, actor_user_id)
+       SELECT d.order_id, d.recipient_user_id, latest.consent_version, 'withdrawn', NULL
+         FROM gift_address_drafts d
+         JOIN LATERAL (
+           SELECT action, consent_version
+             FROM gift_address_draft_consent_events
+            WHERE order_id = d.order_id AND recipient_user_id = d.recipient_user_id
+            ORDER BY id DESC LIMIT 1
+         ) latest ON latest.action = 'granted'
+        WHERE d.order_id = ANY($1::uuid[])`,
+      [[orderId, ttlOrderId, accountDeleteOrderId, matchPurgeOrderId]]
+    ).catch(() => {});
     await client.query('DELETE FROM privacy_recovery_ledger_intents WHERE resource_id = ANY($1::uuid[])', [[orderId, ttlOrderId, accountDeleteOrderId, matchPurgeOrderId]]).catch(() => {});
     await client.query('DELETE FROM gift_address_drafts WHERE order_id = ANY($1::uuid[])', [[orderId, ttlOrderId, accountDeleteOrderId, matchPurgeOrderId]]).catch(() => {});
     await client.query('DELETE FROM gift_address_draft_consent_events WHERE order_id = ANY($1::uuid[])', [[orderId, ttlOrderId, accountDeleteOrderId, matchPurgeOrderId]]).catch(() => {});
