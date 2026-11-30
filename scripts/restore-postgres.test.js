@@ -189,17 +189,17 @@ test('PostgreSQL restore refuses group/world-readable archive, checksum or ident
     await chmod(f.archive, 0o644);
     const archiveResult = run(f);
     assert.notEqual(archiveResult.status, 0);
-    assert.match(archiveResult.stderr, /not be accessible by group or other users/);
+    assert.match(archiveResult.stderr, /restore inputs must be private regular files/);
     await chmod(f.archive, 0o600);
     await chmod(f.identity, 0o644);
     const identityResult = run(f);
     assert.notEqual(identityResult.status, 0);
-    assert.match(identityResult.stderr, /not be accessible by group or other users/);
+    assert.match(identityResult.stderr, /restore inputs must be private regular files/);
     await chmod(f.identity, 0o600);
     await chmod(f.archive + '.sha256', 0o644);
     const checksumResult = run(f);
     assert.notEqual(checksumResult.status, 0);
-    assert.match(checksumResult.stderr, /not be accessible by group or other users/);
+    assert.match(checksumResult.stderr, /restore inputs must be private regular files/);
     await assert.rejects(readFile(f.capture));
   } finally {
     await rm(f.root, { recursive: true, force: true });
