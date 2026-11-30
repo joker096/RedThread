@@ -81,8 +81,8 @@ async function sweepKind(pool, {
              EXISTS (
                SELECT 1
                  FROM profiles p
-                 CROSS JOIN LATERAL unnest(COALESCE(p.photo_urls, ARRAY[]::text[])) AS photo_url
-                WHERE lower(photo_url) = lower($2)
+                 CROSS JOIN LATERAL unnest(COALESCE(p.photo_urls, ARRAY[]::text[])) AS urls(photo_url)
+                WHERE lower(urls.photo_url) = lower($2)
              ) AS visible`,
           [target, '/api/photos/' + objectId]
         )
