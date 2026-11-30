@@ -22,35 +22,74 @@ command -v pg_restore >/dev/null 2>&1 || { echo "pg_restore is required" >&2; ex
 command -v psql >/dev/null 2>&1 || { echo "psql is required" >&2; exit 1; }
 
 CHECKSUM_FILE="${CHECKSUM_FILE:-${ARCHIVE_FILE}.sha256}"
-for file in "$ARCHIVE_FILE" "$CHECKSUM_FILE" "$AGE_IDENTITY_FILE"; do
-  if [[ ! -f "$file" || -L "$file" ]]; then
-    echo "archive, checksum and age identity must be regular non-symlink files" >&2
-    exit 1
-  fi
-  mode="$(stat -c '%a' -- "$file")"
-  if ! [[ "$mode" =~ ^[0-7]{3,4}$ ]] || (( (8#$mode & 077) != 0 )); then
-    echo "archive, checksum and age identity must not be accessible by group or other users" >&2
-    exit 1
-  fi
-done
-archive_size="$(stat -c '%s' -- "$ARCHIVE_FILE")"
-checksum_size="$(stat -c '%s' -- "$CHECKSUM_FILE")"
-identity_size="$(stat -c '%s' -- "$AGE_IDENTITY_FILE")"
-if ! [[ "$archive_size" =~ ^[0-9]+$ && "$checksum_size" =~ ^[0-9]+$ &&
-        "$identity_size" =~ ^[0-9]+$ ]] ||
-   (( archive_size < 1 || archive_size > 1099511627776 ||
-      checksum_size < 1 || checksum_size > 4096 ||
-      identity_size < 1 || identity_size > 65536 )); then
-  echo "PostgreSQL restore input size is outside the configured safe bounds" >&2
-  exit 1
-fi
+command -v python3 >/dev/null 2>&1 || { echo "python3 is required for race-safe restore input snapshots" >&2; exit 1; }
 
-expected_checksum="$(awk 'NR == 1 { print $1 }' "$CHECKSUM_FILE")"
+# Snapshot the archive, checksum and identity through O_NOFOLLOW descriptors.
+# Hashing and decrypting these private copies avoids path replacement between
+# validation and the later age/pg_restore pipeline.
+work_dir="$(mktemp -d "${TMPDIR:-/tmp}/vow-postgres-restore.XXXXXX")"
+chmod 700 "$work_dir"
+restore_complete=0
+cleanup_restore_inputs() {
+  status=$?
+  rm -rf -- "$work_dir"
+  return "$status"
+}
+trap cleanup_restore_inputs EXIT
+
+archive_snapshot="$work_dir/archive.dump.age"
+checksum_snapshot="$work_dir/archive.sha256"
+identity_snapshot="$work_dir/age.identity"
+python3 - "$ARCHIVE_FILE" "$archive_snapshot" "$CHECKSUM_FILE" "$checksum_snapshot" "$AGE_IDENTITY_FILE" "$identity_snapshot" <<'PY'
+import os, stat, sys
+
+pairs = [
+    (sys.argv[1], sys.argv[2], 1099511627776),
+    (sys.argv[3], sys.argv[4], 4096),
+    (sys.argv[5], sys.argv[6], 65536),
+]
+flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0)
+for source, destination, max_size in pairs:
+    source_fd = os.open(source, flags)
+    destination_fd = None
+    try:
+        metadata = os.fstat(source_fd)
+        if not stat.S_ISREG(metadata.st_mode) or metadata.st_mode & 0o077:
+            raise ValueError("restore inputs must be private regular files")
+        if metadata.st_size < 1 or metadata.st_size > max_size:
+            raise ValueError("PostgreSQL restore input size is outside the configured safe bounds")
+        destination_fd = os.open(
+            destination,
+            os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0),
+            0o600,
+        )
+        copied = 0
+        while True:
+            chunk = os.read(source_fd, min(1024 * 1024, max_size - copied + 1))
+            if not chunk:
+                break
+            copied += len(chunk)
+            if copied > max_size:
+                raise ValueError("restore input grew beyond the configured size limit")
+            view = memoryview(chunk)
+            while view:
+                written = os.write(destination_fd, view)
+                view = view[written:]
+        if copied != metadata.st_size:
+            raise ValueError("restore input changed while being snapshotted")
+        os.fsync(destination_fd)
+    finally:
+        os.close(source_fd)
+        if destination_fd is not None:
+            os.close(destination_fd)
+PY
+
+expected_checksum="$(awk 'NR == 1 { print $1 }' "$checksum_snapshot")"
 if ! [[ "$expected_checksum" =~ ^[[:xdigit:]]{64}$ ]]; then
   echo "backup checksum file is malformed" >&2
   exit 1
 fi
-actual_checksum="$(sha256sum "$ARCHIVE_FILE" | awk '{ print $1 }')"
+actual_checksum="$(sha256sum "$archive_snapshot" | awk '{ print $1 }')"
 if [[ "$actual_checksum" != "$expected_checksum" ]]; then
   echo "backup checksum verification failed" >&2
   exit 1
@@ -185,7 +224,7 @@ fi
 
 # Decrypted bytes stay in the pipe. pg_restore explicitly SET ROLEs to the
 # dedicated NOLOGIN owner; the restore login never owns restored objects.
-age --decrypt --identity "$AGE_IDENTITY_FILE" "$ARCHIVE_FILE" \
+age --decrypt --identity "$identity_snapshot" "$archive_snapshot" \
   | pg_restore --dbname="$RESTORE_DATABASE_URL" --role="$RESTORE_OWNER_ROLE" --exit-on-error --single-transaction --no-owner --no-acl --no-tablespaces
 
 printf 'Restored encrypted PostgreSQL backup into the verified empty staging database under NOLOGIN owner role %s.\n' "$RESTORE_OWNER_ROLE"
