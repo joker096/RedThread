@@ -150,6 +150,38 @@ test('PostgreSQL backup restores through real age and pg_restore into an isolate
     );
     assert.deepEqual(owner.rows, [{ rolname: ownerRole, rolcanlogin: false, owns_fixture: true }]);
 
+    // A large object is database content but is not represented in pg_class.
+    // The restore preflight must refuse it even when every ordinary schema/table
+    // has been removed from the staging target.
+    await target.query('DROP TABLE restore_drill_fixture');
+    const largeObject = await target.query('SELECT lo_create(0) AS oid');
+    const largeObjectOid = largeObject.rows[0].oid;
+    await target.end();
+    target = undefined;
+    const refusedLargeObject = spawnSync('bash', [restoreScript], {
+      encoding: 'utf8',
+      env: {
+        ...process.env,
+        ARCHIVE_FILE: path.join(backupDir, archiveName),
+        AGE_IDENTITY_FILE: identityFile,
+        RESTORE_DATABASE_URL: targetUrl,
+        RESTORE_CONFIRM_STAGING: stagingConfirmation,
+        RESTORE_OWNER_ROLE: ownerRole
+      }
+    });
+    assert.notEqual(refusedLargeObject.status, 0,
+      'a target containing only a large object must not be considered empty');
+    assert.match(refusedLargeObject.stderr, /not an empty staging database/);
+    target = new Client({ connectionString: targetAdminUrl });
+    await target.connect();
+    const preservedLargeObject = await target.query(
+      'SELECT oid FROM pg_largeobject_metadata WHERE oid = $1',
+      [largeObjectOid]
+    );
+    assert.deepEqual(preservedLargeObject.rows, [{ oid: largeObjectOid }],
+      'refused restore must preserve the pre-existing large object');
+    await target.query('SELECT lo_unlink($1)', [largeObjectOid]);
+
     await target.query('CREATE TABLE restore_target_sentinel (id integer PRIMARY KEY)');
     await target.query('INSERT INTO restore_target_sentinel (id) VALUES (99)');
     await target.end();
