@@ -291,12 +291,11 @@ test('coordinator delegates unresolved resource mapping to receipt-first executo
 });
 
 
-test('coordinator blocks every non-media privacy domain before applying any media prefix', async () => {
+test('coordinator blocks account erasure before applying any supported prefix', async () => {
   const photoId = '123e4567-e89b-42d3-a456-426614174005';
   const photoRef = createHmac('sha256', key).update(photoId, 'utf8').digest('hex');
   const blockedTypes = [
-    'account_erasure_requested',
-    'ad_consent_revoked'
+    'account_erasure_requested'
   ];
   const draftOrderId = '123e4567-e89b-42d3-a456-426614174088';
   const draftOrderRef = createHmac('sha256', key).update(draftOrderId, 'utf8').digest('hex');
@@ -367,6 +366,40 @@ test('coordinator replays subject-only L3 consent withdrawal events', async () =
     sequence: '1',
     eventId: '123e4567-e89b-42d3-a456-426614174000',
     eventType: 'identity_l3_consent_withdrawn',
+    status: 'matched',
+    subjectUserId: userId,
+    resourceId: null
+  }]);
+});
+
+
+test('coordinator replays subject-only ad consent revocation events', async () => {
+  const applied = [];
+  const { pool } = poolFor({
+    events: [{
+      sequence: '1',
+      event_id: '123e4567-e89b-42d3-a456-426614174070',
+      event_type: 'ad_consent_revoked',
+      subject_ref: subjectRef,
+      resource_ref: null
+    }]
+  });
+  const result = await runPrivateMediaPrivacyRecovery({
+    pool,
+    env: isolatedEnv,
+    snapshotLedgerSequence: 0,
+    throughSequence: 1,
+    applyEvent: async input => {
+      applied.push(input.mapping);
+      return { applied: true, alreadyApplied: false, outcome: 'ad_consent_revoked' };
+    }
+  });
+  assert.equal(result.complete, true);
+  assert.equal(result.processedCount, 1);
+  assert.deepEqual(applied, [{
+    sequence: '1',
+    eventId: '123e4567-e89b-42d3-a456-426614174070',
+    eventType: 'ad_consent_revoked',
     status: 'matched',
     subjectUserId: userId,
     resourceId: null
