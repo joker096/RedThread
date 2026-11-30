@@ -33,7 +33,7 @@ test('temporary gift address drafts are isolated, consent-bound, and purged on s
         EXISTS (SELECT 1 FROM pg_trigger WHERE tgname = 'user_blocks_purge_gift_address_drafts' AND NOT tgisinternal) AS block_purge,
         EXISTS (SELECT 1 FROM pg_trigger WHERE tgname = 'user_reports_purge_gift_address_drafts' AND NOT tgisinternal) AS report_purge,
         EXISTS (SELECT 1 FROM pg_trigger WHERE tgname = 'user_safety_screenings_purge_gift_address_drafts' AND NOT tgisinternal) AS screening_purge,
-        pg_get_functiondef('purge_gift_address_drafts_for_safety_scope(uuid,uuid)'::regprocedure) LIKE '%ORDER BY o.id%' AND pg_get_functiondef('purge_gift_address_drafts_for_safety_scope(uuid,uuid)'::regprocedure) LIKE '%FOR UPDATE%' AS safety_scope_order_lock,
+        pg_get_functiondef('purge_gift_address_drafts_for_safety_scope(uuid,uuid)'::regprocedure) LIKE '%revoke_gift_address_draft_consents_for_orders%' AND pg_get_functiondef('revoke_gift_address_draft_consents_for_orders(uuid[])'::regprocedure) LIKE '%ORDER BY o.id%' AND pg_get_functiondef('revoke_gift_address_draft_consents_for_orders(uuid[])'::regprocedure) LIKE '%FOR UPDATE%' AS safety_scope_order_lock,
         to_regclass('privacy_recovery_ledger_intents') IS NOT NULL AS ledger_intents,
         EXISTS (SELECT 1 FROM pg_trigger WHERE tgname = 'gift_draft_auto_withdrawal_ledger_intent' AND NOT tgisinternal) AS ledger_intent_trigger
     `);
