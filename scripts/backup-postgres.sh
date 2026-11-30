@@ -66,7 +66,7 @@ pg_dump --dbname="$DATABASE_URL" --format=custom --no-owner --no-acl \
   | age --encrypt --recipient "$BACKUP_AGE_RECIPIENT" --output "$temporary_file"
 chmod 600 "$temporary_file"
 mv -- "$temporary_file" "$backup_file"
-sha256sum "$backup_file" > "$backup_file.sha256"
+(cd -- "$BACKUP_DIR" && sha256sum "$(basename "$backup_file")" > "$(basename "$backup_file").sha256")
 chmod 600 "$backup_file.sha256"
 find "$BACKUP_DIR" -maxdepth 1 -type f -name 'vow-postgres-*.dump.age*' -mtime "+$RETENTION_DAYS" -delete
 printf 'Created encrypted backup: %s\n' "$backup_file"
