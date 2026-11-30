@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  assertPrivacyRecoveryReplayTarget,
   assertPrivacyRecoveryRestoreTarget,
   assertPrivacyRecoveryRestoreTargetConfig
 } from './privacyRecoveryTargetGuard.js';
@@ -121,6 +122,79 @@ test('restore target refuses a role with any elevated or write capability', asyn
       /privacy_recovery_restore_database_role_not_read_only/
     );
   }
+});
+
+test('replay target accepts only a dedicated role with writes confined to the executor allowlist', async () => {
+  const replayEnv = {
+    ...env,
+    PRIVACY_RECOVERY_RESTORE_DATABASE_ROLE: 'vow_restore_replay_01'
+  };
+  const safeReplayRole = {
+    ...readonlyRole,
+    has_relation_write_outside_allowlist: false,
+    has_unsafe_relation_privileges: false,
+    has_sequence_write_outside_allowlist: false,
+    has_sequence_update_privileges: false,
+    owns_relations: false
+  };
+  const client = clientFor(
+    replayEnv.PRIVACY_RECOVERY_RESTORE_DATABASE_NAME,
+    replayEnv.PRIVACY_RECOVERY_RESTORE_DATABASE_ROLE,
+    safeReplayRole
+  );
+  assert.deepEqual(await assertPrivacyRecoveryReplayTarget(client, replayEnv), {
+    databaseName: replayEnv.PRIVACY_RECOVERY_RESTORE_DATABASE_NAME,
+    databaseRole: replayEnv.PRIVACY_RECOVERY_RESTORE_DATABASE_ROLE,
+    replayRole: true,
+    writeScope: 'allowlisted'
+  });
+  assert.equal(client.calls.length, 2);
+  assert.match(client.calls[1], /has_relation_write_outside_allowlist/);
+  assert.match(client.calls[1], /has_unsafe_relation_privileges/);
+  assert.match(client.calls[1], /owns_relations/);
+});
+
+test('replay target rejects any write privilege outside the allowlist or any dangerous capability', async () => {
+  const replayEnv = {
+    ...env,
+    PRIVACY_RECOVERY_RESTORE_DATABASE_ROLE: 'vow_restore_replay_01'
+  };
+  const dangerous = [
+    { rolsuper: true },
+    { rolcreatedb: true },
+    { rolcreaterole: true },
+    { rolreplication: true },
+    { rolbypassrls: true },
+    { rolcanlogin: false },
+    { has_role_memberships: true },
+    { has_relation_write_outside_allowlist: true },
+    { has_unsafe_relation_privileges: true },
+    { has_sequence_write_outside_allowlist: true },
+    { has_sequence_update_privileges: true },
+    { owns_relations: true },
+    { has_schema_create_privileges: true },
+    { has_security_definer_execute_privileges: true },
+    { has_database_create_privilege: true },
+    { has_database_temp_privilege: true },
+    { has_existing_temp_schema: true }
+  ];
+  for (const override of dangerous) {
+    await assert.rejects(
+      assertPrivacyRecoveryReplayTarget(clientFor(
+        replayEnv.PRIVACY_RECOVERY_RESTORE_DATABASE_NAME,
+        replayEnv.PRIVACY_RECOVERY_RESTORE_DATABASE_ROLE,
+        { ...readonlyRole, ...override }
+      ), replayEnv),
+      /privacy_recovery_replay_database_role_privileges_invalid/
+    );
+  }
+});
+
+test('replay target refuses a role name outside the dedicated replay prefix', async () => {
+  await assert.rejects(
+    assertPrivacyRecoveryReplayTarget(clientFor(), env),
+    /privacy_recovery_replay_role_name_invalid/
+  );
 });
 
 test('restore target refuses missing database identity or role privilege results', async () => {
