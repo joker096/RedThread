@@ -100,6 +100,11 @@ for source, destination, max_size in pairs:
             os.close(destination_fd)
 PY
 
+# Pin the copied key to an inherited descriptor and remove its directory entry
+# before decrypting; only the encrypted archive/checksum remain as temp files.
+exec 7< "$identity_snapshot"
+rm -- "$identity_snapshot"
+
 expected_checksum="$(awk 'NR == 1 { print $1 }' "$checksum_snapshot")"
 if ! [[ "$expected_checksum" =~ ^[[:xdigit:]]{64}$ ]]; then
   echo "backup checksum file is malformed" >&2
@@ -183,8 +188,9 @@ mkdir -m 700 -- "$destination"
 destination_created=1
 
 # Decrypt only into tar's input stream; never create a plaintext archive file.
-age --decrypt --identity "$identity_snapshot" "$archive_snapshot" \
+age --decrypt --identity /proc/self/fd/7 "$archive_snapshot" \
   | tar --extract --file=- --directory="$destination" --no-same-owner --no-same-permissions
+exec 7<&-
 
 : > "$destination/.vow-restore-pending"
 chmod 600 "$destination/.vow-restore-pending"
