@@ -17,7 +17,7 @@ const digest = createHash('sha256').update(JSON.stringify([
   '42', event.event_id, '1', event.event_type, event.subject_ref, event.resource_ref,
   event.occurred_at.toISOString(), event.received_at.toISOString()
 ])).digest('hex');
-const isolatedEnv = { NODE_ENV: 'test', PRIVACY_RECOVERY_RESTORE_ISOLATED: 'true', PRIVACY_RECOVERY_RESTORE_DATABASE_NAME: 'vow_restore_test', PRIVACY_RECOVERY_RESTORE_DATABASE_ROLE: 'vow_restore_runner', PRIVACY_RECOVERY_RESTORE_CONFIRMATION: 'ISOLATED_RESTORE_ONLY' };
+const isolatedEnv = { NODE_ENV: 'test', PRIVACY_RECOVERY_RESTORE_ISOLATED: 'true', PRIVACY_RECOVERY_RESTORE_DATABASE_NAME: 'vow_restore_test', PRIVACY_RECOVERY_RESTORE_DATABASE_ROLE: 'vow_restore_replay_test', PRIVACY_RECOVERY_RESTORE_CONFIRMATION: 'ISOLATED_RESTORE_ONLY' };
 
 const mapping = {
   sequence: '42',
@@ -38,8 +38,8 @@ function fakePool({ receipt = null } = {}) {
           sql.includes("set_config('app.privacy_recovery_replay_event_id'")) {
         return { rowCount: null, rows: [] };
       }
-      if (sql.includes('SELECT current_database() AS database_name')) return { rowCount: 1, rows: [{ database_name: 'vow_restore_test', database_role: 'vow_restore_runner' }] };
-      if (sql.includes('FROM pg_roles r')) return { rows: [{ rolsuper: false, rolcreatedb: false, rolcreaterole: false, rolreplication: false, rolbypassrls: false, rolcanlogin: true, has_role_memberships: false, has_relation_write_privileges: false, has_column_write_privileges: false, has_sequence_write_privileges: false, has_schema_create_privileges: false, has_database_create_privilege: false }], rowCount: 1 };
+      if (sql.includes('SELECT current_database() AS database_name')) return { rowCount: 1, rows: [{ database_name: 'vow_restore_test', database_role: 'vow_restore_replay_test' }] };
+      if (sql.includes('FROM pg_roles r')) return { rows: [{ rolsuper: false, rolcreatedb: false, rolcreaterole: false, rolreplication: false, rolbypassrls: false, rolcanlogin: true, has_role_memberships: false, has_relation_write_outside_allowlist: false, has_unsafe_relation_privileges: false, has_sequence_write_outside_allowlist: false, has_sequence_update_privileges: false, owns_relations: false, has_relation_write_privileges: false, has_column_write_privileges: false, has_sequence_write_privileges: false, has_schema_create_privileges: false, has_security_definer_execute_privileges: false, has_database_create_privilege: false, has_database_temp_privilege: false, has_existing_temp_schema: false }], rowCount: 1 };
       if (sql.includes('FROM privacy_recovery_replay_receipts')) {
         return { rowCount: receipt ? 1 : 0, rows: receipt ? [receipt] : [] };
       }
@@ -126,13 +126,13 @@ test('executor replays gift address draft consent withdrawal under recipient and
           sql.includes("set_config('app.privacy_recovery_replay_event_id'")) {
         return { rowCount: null, rows: [] };
       }
-      if (sql.includes('SELECT current_database() AS database_name')) return { rowCount: 1, rows: [{ database_name: 'vow_restore_test', database_role: 'vow_restore_runner' }] };
+      if (sql.includes('SELECT current_database() AS database_name')) return { rowCount: 1, rows: [{ database_name: 'vow_restore_test', database_role: 'vow_restore_replay_test' }] };
       if (sql.includes('FROM pg_roles r')) return { rowCount: 1, rows: [{
         rolsuper: false, rolcreatedb: false, rolcreaterole: false, rolreplication: false,
         rolbypassrls: false, rolcanlogin: true, has_role_memberships: false,
         has_relation_write_privileges: false, has_column_write_privileges: false,
-        has_sequence_write_privileges: false, has_schema_create_privileges: false,
-        has_database_create_privilege: false
+        has_sequence_write_privileges: false, has_schema_create_privileges: false, has_security_definer_execute_privileges: false,
+        has_database_create_privilege: false, has_database_temp_privilege: false, has_existing_temp_schema: false
       }] };
       if (sql.includes('FROM privacy_recovery_replay_receipts')) return { rowCount: 0, rows: [] };
       if (sql.includes('FROM privacy_recovery_events')) return { rowCount: 1, rows: [giftEvent] };
@@ -213,14 +213,14 @@ test('executor replays gift order consent withdrawal, clears vault access and pr
           sql.includes('pg_advisory_xact_lock') ||
           sql.includes("set_config('app.privacy_recovery_replay_event_id'")) return { rowCount: null, rows: [] };
       if (sql.includes('SELECT current_database() AS database_name')) return { rowCount: 1, rows: [{
-        database_name: 'vow_restore_test', database_role: 'vow_restore_runner'
+        database_name: 'vow_restore_test', database_role: 'vow_restore_replay_test'
       }] };
       if (sql.includes('FROM pg_roles r')) return { rowCount: 1, rows: [{
         rolsuper: false, rolcreatedb: false, rolcreaterole: false, rolreplication: false,
         rolbypassrls: false, rolcanlogin: true, has_role_memberships: false,
         has_relation_write_privileges: false, has_column_write_privileges: false,
-        has_sequence_write_privileges: false, has_schema_create_privileges: false,
-        has_database_create_privilege: false
+        has_sequence_write_privileges: false, has_schema_create_privileges: false, has_security_definer_execute_privileges: false,
+        has_database_create_privilege: false, has_database_temp_privilege: false, has_existing_temp_schema: false
       }] };
       if (sql.includes('FROM privacy_recovery_replay_receipts')) return { rowCount: 0, rows: [] };
       if (sql.includes('FROM privacy_recovery_events')) return { rowCount: 1, rows: [giftEvent] };
@@ -293,14 +293,14 @@ test('executor refuses gift order consent replay when payment is active or uncer
       if (sql === 'BEGIN' || sql === 'COMMIT' || sql === 'ROLLBACK' ||
           sql.includes('pg_advisory_xact_lock')) return { rowCount: null, rows: [] };
       if (sql.includes('SELECT current_database() AS database_name')) return { rowCount: 1, rows: [{
-        database_name: 'vow_restore_test', database_role: 'vow_restore_runner'
+        database_name: 'vow_restore_test', database_role: 'vow_restore_replay_test'
       }] };
       if (sql.includes('FROM pg_roles r')) return { rowCount: 1, rows: [{
         rolsuper: false, rolcreatedb: false, rolcreaterole: false, rolreplication: false,
         rolbypassrls: false, rolcanlogin: true, has_role_memberships: false,
         has_relation_write_privileges: false, has_column_write_privileges: false,
-        has_sequence_write_privileges: false, has_schema_create_privileges: false,
-        has_database_create_privilege: false
+        has_sequence_write_privileges: false, has_schema_create_privileges: false, has_security_definer_execute_privileges: false,
+        has_database_create_privilege: false, has_database_temp_privilege: false, has_existing_temp_schema: false
       }] };
       if (sql.includes('FROM privacy_recovery_replay_receipts')) return { rowCount: 0, rows: [] };
       if (sql.includes('FROM privacy_recovery_events')) return { rowCount: 1, rows: [giftEvent] };
@@ -364,14 +364,14 @@ test('executor accepts an already-withdrawn gift draft event after enclosing ord
       if (sql === 'BEGIN' || sql === 'COMMIT' || sql === 'ROLLBACK' ||
           sql.includes('pg_advisory_xact_lock')) return { rowCount: null, rows: [] };
       if (sql.includes('SELECT current_database() AS database_name')) return { rowCount: 1, rows: [{
-        database_name: 'vow_restore_test', database_role: 'vow_restore_runner'
+        database_name: 'vow_restore_test', database_role: 'vow_restore_replay_test'
       }] };
       if (sql.includes('FROM pg_roles r')) return { rowCount: 1, rows: [{
         rolsuper: false, rolcreatedb: false, rolcreaterole: false, rolreplication: false,
         rolbypassrls: false, rolcanlogin: true, has_role_memberships: false,
         has_relation_write_privileges: false, has_column_write_privileges: false,
-        has_sequence_write_privileges: false, has_schema_create_privileges: false,
-        has_database_create_privilege: false
+        has_sequence_write_privileges: false, has_schema_create_privileges: false, has_security_definer_execute_privileges: false,
+        has_database_create_privilege: false, has_database_temp_privilege: false, has_existing_temp_schema: false
       }] };
       if (sql.includes('FROM privacy_recovery_replay_receipts')) return { rowCount: 0, rows: [] };
       if (sql.includes('FROM privacy_recovery_events')) return { rowCount: 1, rows: [giftEvent] };
@@ -429,14 +429,14 @@ test('executor replays ad consent revocation as a complete opt-out with immutabl
       if (sql === 'BEGIN' || sql === 'COMMIT' || sql === 'ROLLBACK' ||
           sql.includes('pg_advisory_xact_lock')) return { rowCount: null, rows: [] };
       if (sql.includes('SELECT current_database() AS database_name')) return { rowCount: 1, rows: [{
-        database_name: 'vow_restore_test', database_role: 'vow_restore_runner'
+        database_name: 'vow_restore_test', database_role: 'vow_restore_replay_test'
       }] };
       if (sql.includes('FROM pg_roles r')) return { rowCount: 1, rows: [{
         rolsuper: false, rolcreatedb: false, rolcreaterole: false, rolreplication: false,
         rolbypassrls: false, rolcanlogin: true, has_role_memberships: false,
         has_relation_write_privileges: false, has_column_write_privileges: false,
-        has_sequence_write_privileges: false, has_schema_create_privileges: false,
-        has_database_create_privilege: false
+        has_sequence_write_privileges: false, has_schema_create_privileges: false, has_security_definer_execute_privileges: false,
+        has_database_create_privilege: false, has_database_temp_privilege: false, has_existing_temp_schema: false
       }] };
       if (sql.includes('FROM privacy_recovery_replay_receipts')) return { rowCount: 0, rows: [] };
       if (sql.includes('FROM privacy_recovery_events')) return { rowCount: 1, rows: [adEvent] };
@@ -499,14 +499,14 @@ test('executor rejects subject-only ad consent events carrying a resource refere
         return { rowCount: null, rows: [] };
       }
       if (sql.includes('SELECT current_database() AS database_name')) return { rowCount: 1, rows: [{
-        database_name: 'vow_restore_test', database_role: 'vow_restore_runner'
+        database_name: 'vow_restore_test', database_role: 'vow_restore_replay_test'
       }] };
       if (sql.includes('FROM pg_roles r')) return { rowCount: 1, rows: [{
         rolsuper: false, rolcreatedb: false, rolcreaterole: false, rolreplication: false,
         rolbypassrls: false, rolcanlogin: true, has_role_memberships: false,
         has_relation_write_privileges: false, has_column_write_privileges: false,
-        has_sequence_write_privileges: false, has_schema_create_privileges: false,
-        has_database_create_privilege: false
+        has_sequence_write_privileges: false, has_schema_create_privileges: false, has_security_definer_execute_privileges: false,
+        has_database_create_privilege: false, has_database_temp_privilege: false, has_existing_temp_schema: false
       }] };
       if (sql.includes('FROM privacy_recovery_replay_receipts')) return { rowCount: 0, rows: [] };
       if (sql.includes('FROM privacy_recovery_events')) return { rowCount: 1, rows: [badEvent] };
