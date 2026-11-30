@@ -364,9 +364,32 @@ test('temporary gift address drafts are isolated, consent-bound, and purged on s
        )`,
       [replayEventId, 'a'.repeat(64), 'b'.repeat(64)]
     );
+    await client.query('SAVEPOINT mismatched_replay_mapping');
     await client.query(
-      "SELECT set_config('app.privacy_recovery_replay_event_id', $1, true)",
-      [replayEventId]
+      `SELECT
+         set_config('app.privacy_recovery_replay_event_id', $1, true),
+         set_config('app.privacy_recovery_replay_subject_user_id', $2, true),
+         set_config('app.privacy_recovery_replay_resource_id', $3, true)`,
+      [replayEventId, senderId, accountDeleteOrderId]
+    );
+    await assert.rejects(
+      client.query(
+        `INSERT INTO gift_address_draft_consent_events
+           (order_id, recipient_user_id, consent_version, action, actor_user_id)
+         VALUES ($1, $2, 1, 'withdrawn', NULL)`,
+        [accountDeleteOrderId, recipientId]
+      ),
+      error => error.code === '23514',
+      'an imported event cannot suppress Ledger staging when its replay subject context names another user'
+    );
+    await client.query('ROLLBACK TO SAVEPOINT mismatched_replay_mapping');
+    await client.query('RELEASE SAVEPOINT mismatched_replay_mapping');
+    await client.query(
+      `SELECT
+         set_config('app.privacy_recovery_replay_event_id', $1, true),
+         set_config('app.privacy_recovery_replay_subject_user_id', $2, true),
+         set_config('app.privacy_recovery_replay_resource_id', $3, true)`,
+      [replayEventId, recipientId, accountDeleteOrderId]
     );
     const intentCountBeforeReplay = await client.query(
       'SELECT COUNT(*)::int AS count FROM privacy_recovery_ledger_intents WHERE resource_id = $1',
