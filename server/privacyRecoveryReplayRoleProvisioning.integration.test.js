@@ -120,7 +120,9 @@ test('replay grant script provisions only the reviewed PostgreSQL table and sequ
     for (const tableName of tables) {
       const idType = sequenceTables.has(tableName) ? 'bigserial' : 'integer';
       await adminTarget.query(
-        'CREATE TABLE public.' + quoteIdentifier(tableName) + ' (id ' + idType + ' PRIMARY KEY)'
+        'CREATE TABLE public.' + quoteIdentifier(tableName) +
+        ' (id ' + idType + ' PRIMARY KEY, user_id uuid, consumed_at timestamptz, revoked_at timestamptz, ' +
+        'order_id uuid, recipient_user_id uuid, vault_ref text, ciphertext text)'
       );
     }
     await adminTarget.query('RESET ROLE');
@@ -149,6 +151,16 @@ test('replay grant script provisions only the reviewed PostgreSQL table and sequ
 
     await replay.query('INSERT INTO public.privacy_recovery_replay_receipts (id) VALUES (1)');
     await replay.query('INSERT INTO public.gift_delivery_order_events DEFAULT VALUES');
+    await replay.query('SELECT user_id, consumed_at, revoked_at FROM public.identity_l3_upload_tokens');
+    await replay.query('SELECT order_id, recipient_user_id, vault_ref FROM public.gift_address_vault_entries');
+    await assert.rejects(
+      replay.query('SELECT token_hash FROM public.identity_l3_upload_tokens'),
+      /permission denied/
+    );
+    await assert.rejects(
+      replay.query('SELECT ciphertext FROM public.gift_address_vault_entries'),
+      /permission denied/
+    );
     await assert.rejects(
       replay.query('UPDATE public.privacy_recovery_replay_receipts SET id = 2 WHERE id = 1'),
       /permission denied/
