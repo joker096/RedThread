@@ -71,8 +71,31 @@ async function readPrivateRoot(root, queueName) {
       throw new Error('privacy_recovery_physical_storage_root_changed:' + queueName);
     }
     try {
-      return await readdir('/proc/self/fd/' + handle.fd, { withFileTypes: true });
-    } catch {
+      const entries = await readdir('/proc/self/fd/' + handle.fd, { withFileTypes: true });
+      const fileStats = new Map();
+      for (const entry of entries) {
+        if (!entry.isFile()) continue;
+        let fileHandle;
+        try {
+          fileHandle = await open(
+            '/proc/self/fd/' + handle.fd + '/' + entry.name,
+            fsConstants.O_RDONLY | fsConstants.O_NOFOLLOW | (fsConstants.O_CLOEXEC || 0)
+          );
+          const fileInfo = await fileHandle.stat();
+          if (!fileInfo.isFile()) {
+            throw new Error('privacy_recovery_physical_storage_entry_unsafe:' + queueName);
+          }
+          fileStats.set(entry.name, fileInfo);
+        } catch (error) {
+          if (String(error?.message || '').startsWith('privacy_recovery_')) throw error;
+          throw new Error('privacy_recovery_physical_storage_entry_unsafe:' + queueName);
+        } finally {
+          await fileHandle?.close().catch(() => {});
+        }
+      }
+      return { entries, fileStats };
+    } catch (error) {
+      if (String(error?.message || '').startsWith('privacy_recovery_')) throw error;
       throw new Error('privacy_recovery_physical_storage_scan_failed:' + queueName);
     }
   } catch (error) {
@@ -161,8 +184,8 @@ export async function verifyPhysicalPurgeAbsence({
       (encryptedRelative !== '..' && !encryptedRelative.startsWith('..' + path.sep) && !path.isAbsolute(encryptedRelative))) {
     throw new Error('privacy_recovery_physical_storage_roots_overlap:identity_l3_temp');
   }
-  const temporaryEntries = await readPrivateRoot(temporaryRoot, 'identity_l3_temp');
-  if (temporaryEntries.length > 0) {
+  const temporaryScan = await readPrivateRoot(temporaryRoot, 'identity_l3_temp');
+  if (temporaryScan.entries.length > 0) {
     throw new Error('privacy_recovery_physical_temporary_object_remains:identity_l3_temp');
   }
 
@@ -177,7 +200,9 @@ export async function verifyPhysicalPurgeAbsence({
       continue;
     }
 
-    const entries = await readPrivateRoot(root, queueName);
+    const storageScan = await readPrivateRoot(root, queueName);
+    const entries = storageScan.entries;
+    const fileStats = storageScan.fileStats;
     const pattern = CANDIDATE_NAMES[queueName];
     const liveDigests = locatorDigestSet(liveLocators, queueName, root);
     const queuedDigests = locatorDigestSet(queuedLocators, queueName, root);
@@ -192,10 +217,8 @@ export async function verifyPhysicalPurgeAbsence({
       if (!pattern.test(entry.name)) {
         throw new Error('privacy_recovery_physical_unrecognized_object_remains:' + queueName);
       }
-      const objectPath = path.join(path.resolve(root), entry.name);
-      const objectInfo = await lstat(objectPath).catch(() => null);
-      if (!objectInfo?.isFile() || objectInfo.isSymbolicLink() ||
-          (objectInfo.mode & 0o077) !== 0) {
+      const objectInfo = fileStats.get(entry.name);
+      if (!objectInfo?.isFile() || (objectInfo.mode & 0o077) !== 0) {
         throw new Error('privacy_recovery_physical_object_permissions_unsafe:' + queueName);
       }
       const locator = queueName === 'identity_l3_media' ? entry.name : objectPath;
