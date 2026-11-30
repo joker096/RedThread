@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { Client } from 'pg';
-import { assertPrivacyRecoveryRestoreTarget } from './privacyRecoveryTargetGuard.js';
+import { assertPrivacyRecoveryReplayTarget, assertPrivacyRecoveryRestoreTarget } from './privacyRecoveryTargetGuard.js';
 
 const adminUrl = process.env.DATABASE_URL;
 
