@@ -41,7 +41,8 @@ ALTER TABLE privacy_recovery_replay_effects
     'voice_intro_consent_withdrawn',
     'identity_l3_consent_withdrawn',
     'gift_address_draft_consent_withdrawn',
-    'gift_order_consent_withdrawn'
+    'gift_order_consent_withdrawn',
+    'ad_consent_revoked'
   ));
 
 ALTER TABLE privacy_recovery_replay_effects
@@ -61,6 +62,6 @@ ALTER TABLE privacy_recovery_replay_effects
   );
 
 COMMENT ON TABLE privacy_recovery_replay_receipts IS
-  'Append-only receipts for successfully applied private-media erasures, consent withdrawals, and recipient gift-order withdrawals. Receipts share a transaction with domain changes.';
+  'Append-only receipts for successfully applied private-media erasures, ad-consent revocations, and recipient gift-order withdrawals. Receipts share a transaction with domain changes.';
 COMMENT ON TABLE privacy_recovery_replay_effects IS
-  'Immutable internal mapping of successfully replayed privacy events to restored subject/resource rows; gift-order and gift-draft consent withdrawals have a resource but create no private-media purge obligation.';
+  'Immutable internal mapping of successfully replayed privacy events to restored subject/resource rows; gift-order and gift-draft withdrawals have a resource, while ad-consent revocation is subject-only. These consent events create no private-media purge obligation.';
