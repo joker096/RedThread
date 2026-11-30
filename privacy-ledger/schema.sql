@@ -17,7 +17,7 @@ CREATE TABLE IF NOT EXISTS privacy_events (
   occurred_at TEXT NOT NULL,
   received_at TEXT NOT NULL,
   payload_sha256 TEXT NOT NULL CHECK (length(payload_sha256) = 64),
-  CHECK (event_type <> 'gift_address_draft_consent_withdrawn' OR resource_ref IS NOT NULL)
+  CHECK (event_type NOT IN ('gift_order_consent_withdrawn', 'gift_address_draft_consent_withdrawn') OR resource_ref IS NOT NULL)
 );
 
 CREATE INDEX IF NOT EXISTS privacy_events_subject_sequence_idx
