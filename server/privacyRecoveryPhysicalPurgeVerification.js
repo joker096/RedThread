@@ -180,6 +180,7 @@ export async function verifyPhysicalPurgeAbsence({
     const pattern = CANDIDATE_NAMES[queueName];
     const liveDigests = locatorDigestSet(liveLocators, queueName, root);
     const queuedDigests = locatorDigestSet(queuedLocators, queueName, root);
+    const foundDigests = new Set();
     for (const entry of entries) {
       if (queueName === 'identity_l3_media' && L3_TEMPORARY_NAME.test(entry.name)) {
         throw new Error('privacy_recovery_physical_temporary_object_remains:identity_l3_media');
@@ -202,6 +203,12 @@ export async function verifyPhysicalPurgeAbsence({
       }
       if (!liveDigests.has(objectDigest)) {
         throw new Error('privacy_recovery_physical_orphan_object_remains:' + queueName);
+      }
+      foundDigests.add(objectDigest);
+    }
+    for (const liveDigest of liveDigests) {
+      if (!foundDigests.has(liveDigest)) {
+        throw new Error('privacy_recovery_physical_live_object_missing:' + queueName);
       }
     }
   }
