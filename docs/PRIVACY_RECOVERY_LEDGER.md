@@ -120,7 +120,7 @@ After migrations have completed, connect to the staging database through the ded
 
 ```sh
 psql "$RESTORE_DATABASE_URL" -X -v ON_ERROR_STOP=1 \
-  -c 'SET ROLE "vow_restore_owner_<suffix>"' \
+  -v owner_role="vow_restore_owner_<suffix>" \
   -v replay_role="vow_restore_replay_<suffix>" \
   -f scripts/grant-privacy-recovery-replay-role.sql
 ```
