@@ -83,6 +83,8 @@ TO :"replay_role";
 -- The replay executor needs only predicate/returning columns to revoke them.
 GRANT SELECT (user_id, consumed_at, revoked_at)
   ON TABLE public.identity_l3_upload_tokens TO :"replay_role";
+GRANT SELECT (user_id, event_type, consent_version, occurred_at, recorded_txid)
+  ON TABLE public.profile_voice_intro_consent_events TO :"replay_role";
 GRANT SELECT (order_id, recipient_user_id, vault_ref)
   ON TABLE public.gift_address_vault_entries TO :"replay_role";
 
