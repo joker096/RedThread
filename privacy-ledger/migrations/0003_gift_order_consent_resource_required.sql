@@ -2,8 +2,11 @@
 -- temporary-address draft withdrawals. Rebuild the append-only table so the
 -- invariant is enforced by D1 itself, and let the copy fail rather than
 -- silently rewriting any malformed historical event.
-DROP TRIGGER IF EXISTS privacy_events_no_update;
-DROP TRIGGER IF EXISTS privacy_events_no_delete;
+-- If a prior non-atomic migration attempt left the scratch table behind,
+-- remove only that incomplete copy. Keep the live table's append-only triggers
+-- active throughout the copy; dropping the old table removes its triggers only
+-- after every legacy row has passed the new constraints.
+DROP TABLE IF EXISTS privacy_events_v3;
 
 CREATE TABLE privacy_events_v3 (
   sequence INTEGER PRIMARY KEY AUTOINCREMENT,
