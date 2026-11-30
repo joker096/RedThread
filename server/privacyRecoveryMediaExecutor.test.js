@@ -472,8 +472,7 @@ test('executor replays ad consent revocation as a complete opt-out with immutabl
     JSON.stringify({
       adsConsent: false, dateOffersConsent: false, weddingOffersConsent: false,
       marriagePlanningOptIn: false, categoryConsents: {}
-    }),
-    occurredAt
+    })
   ]);
   assert.ok(calls.some(call => call.sql.includes('INSERT INTO privacy_recovery_replay_receipts')));
 });
