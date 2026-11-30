@@ -99,14 +99,12 @@ Run the read-only operations report from a trusted scheduler or monitoring runne
 
 ```bash
 DATABASE_URL='postgresql://ops_reader@db-host/vow_app' \
-OPS_POSTGRES_BACKUP_DIR=/secure/backups/postgres \
-OPS_PRIVATE_PHOTO_BACKUP_DIR=/secure/backups/private-photos \
-OPS_PRIVATE_VOICE_BACKUP_DIR=/secure/backups/private-voice-intros \
-OPS_PRIVATE_IDENTITY_L3_BACKUP_DIR=/secure/backups/identity-l3 \
+OPS_BACKUP_BUNDLE_DIR=/secure/backups/vow-bundles \
+BACKUP_MANIFEST_HMAC_SECRET='...' \
 npm run ops:health
 ```
 
-The report covers the private-photo, private-voice-introduction and identity-L3 media purge queues. It returns pending/due/retrying/failed counts, oldest outstanding work and maximum attempts without exposing user IDs or storage paths. It also checks the latest encrypted PostgreSQL/photo/voice/identity-L3 backup in each configured directory, verifies that the checksum sidecar exists and contains a well-formed SHA-256 digest, and measures backup age.
+The report covers the private-photo, private-voice-introduction, identity-L3, gift-address TTL and Privacy Ledger outbox queues. It returns pending/due/retrying/failed counts, oldest outstanding work and maximum attempts without exposing user IDs or storage paths. It also requires the v4 bundle root, authenticates the latest manifest with `BACKUP_MANIFEST_HMAC_SECRET`, verifies checksums for PostgreSQL, photo, voice, L3 and Ledger archives, and measures the completed snapshot age. Legacy per-volume backup directories remain optional supplemental checks.
 
 Exit codes are suitable for cron/monitoring integration: `0` healthy, `1` warning, `2` critical or report failure. Defaults warn when a queue has more than 100 pending jobs or its oldest job is at least 60 minutes old; failed L3 purge jobs and work older than 24 hours are critical. Backup age warns at 26 hours and becomes critical at 48 hours. Thresholds are configurable in `scripts/ops-health-report.js`.
 
@@ -116,15 +114,15 @@ The report checks checksum-sidecar presence and format; it deliberately does not
 npm run backup:verify
 ```
 
-This command streams each encrypted archive through SHA-256, compares it with its sidecar (including the expected filename), rejects symlinks and fails on missing/malformed/mismatched artifacts. Exit code `0` means all four backup locations were configured and all matching artifacts verified; `1` means a verification failure; `2` means backup configuration is missing or incomplete. Schedule it after backup creation and before off-site replication; continue to perform isolated restore drills. When `AGE_IDENTITY_FILE` points to a regular, non-symlink age identity, the verifier also streams authenticated decryption directly into `pg_restore --list` for PostgreSQL custom archives or `tar --list` for private-media archives; plaintext is never written to disk. Without that identity the report explicitly returns `cryptographic_validation: not_configured`, so checksum-only verification must not be represented as proof of decryptability or restore readiness.
+This command verifies every v4 bundle's HMAC-authenticated manifest, all five archive digests and sidecar filenames, rejects symlinks, and fails on missing/malformed/mismatched artifacts. Exit code `0` means the complete bundle is configured and verified; `1` means a verification failure; `2` means the complete bundle is missing or configuration is incomplete. Schedule it after backup creation and before off-site replication; continue to perform isolated restore drills. When `AGE_IDENTITY_FILE` points to a regular, non-symlink age identity, the verifier also authenticates all five encrypted payloads: PostgreSQL through `pg_restore --list`, media through `tar --list`, and Ledger through the NDJSON export verifier. Decrypted content is never written to disk. Without that identity the report explicitly returns `cryptographic_validation: not_configured`, so checksum/HMAC verification alone must not be represented as proof of decryptability or restore readiness.
  An unset backup directory is reported as `not_configured`, not as proof that a backup exists.
 
 Healthchecks.io's Hobbyist plan is $0 and includes 20 monitored jobs, but the provider describes it as intended for personal infrastructure; its FAQ says commercial use is tolerated while expecting businesses to eventually upgrade. Treat it as a development/pre-launch option only unless the provider confirms suitability for Vow. Create one check for the Vow operations report and store its base Ping URL as a secret named `OPS_HEALTHCHECKS_PING_URL` on the trusted scheduler. The report sends a success POST only when healthy and a `/fail` signal for warning/critical results; it sends only aggregate queue counts and backup freshness metadata, not user IDs or filesystem paths. The integration accepts HTTPS URLs on `hc-ping.com` only.
 
-Once all four backup locations are actually configured, set `OPS_REQUIRE_BACKUPS=true` so missing PostgreSQL/photo/voice/identity-L3 backup paths become critical instead of `not_configured`. Example protected cron schedule (15-minute cadence):
+Set `OPS_BACKUP_BUNDLE_DIR` and `BACKUP_MANIFEST_HMAC_SECRET` in the protected scheduler environment. Keep `OPS_REQUIRE_BACKUPS=true` so a missing or unauthenticated complete bundle is critical. Example protected cron schedule (15-minute cadence):
 
 ```cron
-*/15 * * * * cd /srv/vow && DATABASE_URL='...' OPS_REQUIRE_BACKUPS=true OPS_POSTGRES_BACKUP_DIR=/secure/backups/postgres OPS_PRIVATE_PHOTO_BACKUP_DIR=/secure/backups/photos OPS_PRIVATE_VOICE_BACKUP_DIR=/secure/backups/voice OPS_PRIVATE_IDENTITY_L3_BACKUP_DIR=/secure/backups/identity-l3 OPS_HEALTHCHECKS_PING_URL='https://hc-ping.com/...' npm run ops:health
+*/15 * * * * cd /srv/vow && DATABASE_URL='...' OPS_REQUIRE_BACKUPS=true OPS_BACKUP_BUNDLE_DIR=/secure/backups/vow-bundles BACKUP_MANIFEST_HMAC_SECRET='...' OPS_HEALTHCHECKS_PING_URL='https://hc-ping.com/...' npm run ops:health
 ```
 
 Configure the Healthchecks check for a 15-minute schedule with a suitable grace period. Do not put the ping URL or database credentials in the repository or command history; use a protected environment file or secret manager. The ping is outbound, so no inbound port or public PostgreSQL access is required.
@@ -136,7 +134,7 @@ The repository does not activate a scheduler, webhook, external monitoring accou
 - Schedule the script using the deployment scheduler or cron; scheduling is not enabled automatically by this repository.
 - Alert on failed or missing backups.
 - Keep database backups encrypted, access-controlled and separate from the application host.
-- Include the private photo volume in a separate backup plan or use a managed object store with versioning and lifecycle rules.
+- Keep the complete v4 bundle (PostgreSQL, all three private media volumes and Ledger export) off-host; use a separate encrypted replica with versioning and lifecycle rules where available.
 - Define recovery point objective, recovery time objective, retention and deletion policy.
 - Run a restore drill before public launch and regularly afterward.
 
@@ -347,7 +345,7 @@ RESTORE_DESTINATION=/srv/vow/restore-staging/private-media \
 npm run restore:bundle
 ```
 
-The restore wrapper verifies the authenticated v4 manifest and all five artifact digests (PostgreSQL, photo, voice, L3 and Ledger) before invoking the existing PostgreSQL and media restore guards. Legacy v1/v2 bundles remain explicitly unauthenticated/less consistent; v3 bundles contain one media archive only. None of these legacy formats proves coverage of all three Compose media volumes. If any restore target succeeds while another fails, keep every successful target isolated and reconcile it manually; the wrapper never drops a database or deletes a partially restored target. The multi-volume staging root and each media child receive `.vow-restore-pending` and must not be mounted or activated until the privacy-Ledger replay and physical-verification gates are satisfied. The integration test uses disposable PostgreSQL databases, synthetic files, and a temporary age identity; it does not access live user data or activate a backup schedule.
+The restore wrapper verifies the authenticated v4 manifest and all five artifact digests (PostgreSQL, photo, voice, L3 and Ledger) before invoking the existing PostgreSQL and media restore guards. Legacy v1/v2 bundles remain unauthenticated and less consistent; v3 bundles cover one media root only and require a valid manifest HMAC. If PostgreSQL restore succeeds but a media-volume restore fails, keep the database staging target isolated; the wrapper removes an incomplete v4 media staging root on normal failure, while an interrupted restore leaves its pending marker for operator cleanup. The multi-volume staging root and each media child receive `.vow-restore-pending` and must not be mounted or activated until the privacy-Ledger replay and physical-verification gates are satisfied. The integration test uses disposable PostgreSQL databases, synthetic files, and a temporary age identity; it does not access live user data or activate a backup schedule.
 
 
 ## Transactional privacy recovery Ledger outbox
