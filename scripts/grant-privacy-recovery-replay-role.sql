@@ -1,4 +1,19 @@
 \set ON_ERROR_STOP on
+\if :{?owner_role}
+\else
+  \echo 'Set owner_role to the dedicated vow_restore_owner_* NOLOGIN role'
+  \quit 2
+\endif
+
+SELECT :'owner_role' ~ '^vow_restore_owner_[A-Za-z0-9_]{1,40}$' AS owner_role_valid
+\gset
+\if :owner_role_valid
+\else
+  \echo 'Owner role must use the dedicated vow_restore_owner_ prefix'
+  \quit 2
+\endif
+
+SET ROLE :"owner_role";
 \if :{?replay_role}
 \else
   \echo 'Set replay_role to a pre-created vow_restore_replay_* LOGIN role'
