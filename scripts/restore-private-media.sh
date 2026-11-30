@@ -119,7 +119,7 @@ fi
 # Validate the decrypted tar stream before extraction. Private-media backups
 # contain only regular files and directories; links and special entries are
 # unnecessary and can redirect extraction outside the staging directory.
-age --decrypt --identity "$identity_snapshot" "$archive_snapshot" |
+age --decrypt --identity /proc/self/fd/7 "$archive_snapshot" |
   python3 -c '
 import posixpath, sys, tarfile
 max_unpacked_bytes = int(sys.argv[1])
