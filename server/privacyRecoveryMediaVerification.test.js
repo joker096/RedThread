@@ -31,7 +31,7 @@ const noPhysicalFilesystem = async () => {};
 
 function makePool({ receiptRows = [event], obligations = [{
   ledger_sequence: '7', queue_name: 'private_photo', storage_path_sha256: pathDigest
-}], queuePaths = [], voiceQueuePaths = [], completionRows = [{ ledger_sequence: '7', queue_name: 'private_photo', storage_path_sha256: pathDigest }], remainingPhotos = [], livePhotoPaths = [], liveVoicePaths = [], profiles = [{ user_id: event.subject_user_id, photo_urls: [] }], l3ConsentRows = [{ withdrawn_at: new Date('2026-11-18T00:00:00.000Z') }], l3TokenRows = [], l3SubmissionRows = [], l3PurgeJobRows = [], l3QueuedObjectRows = [], pendingLedgerIntentRows = [], undeliveredOutboxRows = [], unappliedOperationRows = [], expiredGiftDraftRows = [] } = {}) {
+}], queuePaths = [], voiceQueuePaths = [], completionRows = [{ ledger_sequence: '7', queue_name: 'private_photo', storage_path_sha256: pathDigest }], remainingPhotos = [], livePhotoPaths = [], liveVoicePaths = [], profiles = [{ user_id: event.subject_user_id, photo_urls: [] }], l3ConsentRows = [{ withdrawn_at: new Date('2026-11-18T00:00:00.000Z') }], l3TokenRows = [], l3SubmissionRows = [], l3PurgeJobRows = [], l3QueuedObjectRows = [], pendingLedgerIntentRows = [], undeliveredOutboxRows = [], unappliedOperationRows = [], expiredGiftDraftRows = [], danglingProfilePhotoUrls = [] } = {}) {
   const calls = [];
   const client = {
     async query(sql) {
@@ -45,6 +45,7 @@ function makePool({ receiptRows = [event], obligations = [{
         has_schema_create_privileges: false, has_database_create_privilege: false
       }] };
       if (sql.includes('FROM privacy_recovery_events e')) return { rows: receiptRows };
+      if (sql.includes('AS urls(photo_url)')) return { rows: danglingProfilePhotoUrls };
       if (sql.includes('SELECT storage_path FROM photo_assets')) return { rows: livePhotoPaths.map(storage_path => ({ storage_path })) };
       if (sql.includes('FROM photo_assets')) return { rows: remainingPhotos };
       if (sql.includes('FROM profile_voice_intros')) return { rows: liveVoicePaths.map(storage_path => ({ storage_path })) };
@@ -157,6 +158,29 @@ test('verification confirms withdrawn gift address consent and absence of encryp
   assert.equal(result.complete, true);
   assert.equal(result.verifiedGiftAddressDraftWithdrawalCount, 1);
   assert.equal(calls.some(sql => sql.includes('FROM gift_address_drafts')), true);
+});
+
+test('verification blocks activation when a profile URL has no matching private photo asset', async () => {
+  const { pool, calls } = makePool({
+    danglingProfilePhotoUrls: [{
+      user_id: event.subject_user_id,
+      photo_url: '/api/photos/123e4567-e89b-42d3-a456-426614174099'
+    }]
+  });
+  await assert.rejects(
+    verifyPrivateMediaPrivacyRecovery({
+      pool, env: isolatedEnv,
+      storageRoots: {
+        private_photo: '/tmp', private_voice_intro: '/tmp',
+        identity_l3_media: '/tmp', identity_l3_temp: '/tmp'
+      },
+      verifyPhysicalAbsence: noPhysicalFilesystem,
+      snapshotLedgerSequence: 6, throughSequence: 7
+    }),
+    /privacy_recovery_verification_profile_photo_reference_missing/
+  );
+  assert.equal(calls.includes('ROLLBACK'), true);
+  assert.equal(calls.includes('COMMIT'), false);
 });
 
 test('verification rejects a partially populated purge obligation set even when the queue is empty', async () => {
