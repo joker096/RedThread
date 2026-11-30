@@ -79,7 +79,8 @@ async function readPrivateRoot(root, queueName) {
         try {
           fileHandle = await open(
             '/proc/self/fd/' + handle.fd + '/' + entry.name,
-            fsConstants.O_RDONLY | fsConstants.O_NOFOLLOW | (fsConstants.O_CLOEXEC || 0)
+            fsConstants.O_RDONLY | fsConstants.O_NOFOLLOW |
+              (fsConstants.O_NONBLOCK || 0) | (fsConstants.O_CLOEXEC || 0)
           );
           const fileInfo = await fileHandle.stat();
           if (!fileInfo.isFile()) {
