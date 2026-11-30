@@ -193,6 +193,7 @@ test('physical attestation rejects permissive storage roots and media files', as
   try {
     const photoPath = path.join(roots.private_photo, ids.photo + '.jpg');
     await writeFile(photoPath, 'world-readable photo', { mode: 0o644 });
+    await chmod(photoPath, 0o644);
     await assert.rejects(
       verifyPhysicalPurgeAbsence({
         obligations: [],
