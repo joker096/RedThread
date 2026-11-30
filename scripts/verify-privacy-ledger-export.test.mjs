@@ -151,7 +151,7 @@ test('rejects oversized or permissively accessible Ledger restore inputs before 
   try {
     await writeFile(archivePath, 'ciphertext', { mode: 0o600 });
     await writeFile(identityFile, 'AGE-SECRET-KEY-1TEST', { mode: 0o600 });
-    await writeFile(checksumPath, digest + '  ledger.ndjson.age\\n', { mode: 0o600 });
+    await writeFile(checksumPath, digest + '  ledger.ndjson.age\n', { mode: 0o600 });
 
     await writeFile(identityFile, Buffer.alloc(65537, 65), { mode: 0o600 });
     await assert.rejects(
@@ -165,7 +165,7 @@ test('rejects oversized or permissively accessible Ledger restore inputs before 
       verifyEncryptedLedgerExport({ archivePath, identityFile, spawnImpl }),
       /privacy_ledger_verify_input_invalid/
     );
-    await writeFile(checksumPath, digest + '  ledger.ndjson.age\\n', { mode: 0o600 });
+    await writeFile(checksumPath, digest + '  ledger.ndjson.age\n', { mode: 0o600 });
 
     await chmod(identityFile, 0o644);
     await assert.rejects(
