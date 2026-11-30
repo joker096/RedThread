@@ -1,7 +1,8 @@
 import { createHash, createHmac, randomUUID } from 'node:crypto';
+import { constants as fsConstants } from 'node:fs';
 import { spawn as nodeSpawn } from 'node:child_process';
 import { createReadStream } from 'node:fs';
-import { lstat, mkdir, rename, rm, writeFile } from 'node:fs/promises';
+import { lstat, mkdir, open, rename, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 
@@ -195,6 +196,12 @@ export async function writeEncryptedLedgerExport({
     await writeFile(checksumTemp, checksum + '  ' + fileName + '\n', { flag: 'wx', mode: 0o600 });
     await rename(tempPath, finalPath);
     await rename(checksumTemp, checksumPath);
+    for (const filePath of [finalPath, checksumPath]) {
+      const handle = await open(filePath, 'r+');
+      try { await handle.sync(); } finally { await handle.close(); }
+    }
+    const directoryHandle = await open(root, fsConstants.O_RDONLY);
+    try { await directoryHandle.sync(); } finally { await directoryHandle.close(); }
     return { archive: finalPath, checksum: checksumPath, sha256: checksum, watermark, eventCount: events.length };
   } catch (error) {
     child?.stdin?.destroy();
