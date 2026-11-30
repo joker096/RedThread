@@ -17,12 +17,14 @@ test('backup boundary accepts only a fully drained Ledger and ACK-gated database
   const pool = fakePool({
     pending_intents: '0',
     undelivered_outbox: '0',
-    unapplied_operations: '0'
+    unapplied_operations: '0',
+    expired_gift_drafts: '0'
   });
   assert.deepEqual(await assertPrivacyLedgerBackupReady(pool), {
     pendingIntents: 0,
     undeliveredOutbox: 0,
-    unappliedOperations: 0
+    unappliedOperations: 0,
+    expiredGiftDrafts: 0
   });
   assert.equal(pool.calls.length, 1);
   assert.match(pool.calls[0], /privacy_recovery_ledger_intents/);
@@ -34,7 +36,8 @@ test('backup boundary refuses pending automatic intents, undelivered events, or 
   const pool = fakePool({
     pending_intents: '2',
     undelivered_outbox: '3',
-    unapplied_operations: '1'
+    unapplied_operations: '1',
+    expired_gift_drafts: '4'
   });
   await assert.rejects(
     assertPrivacyLedgerBackupReady(pool),
@@ -43,7 +46,8 @@ test('backup boundary refuses pending automatic intents, undelivered events, or 
       assert.deepEqual(error.counts, {
         pendingIntents: 2,
         undeliveredOutbox: 3,
-        unappliedOperations: 1
+        unappliedOperations: 1,
+        expiredGiftDrafts: 4
       });
       return true;
     }
@@ -55,7 +59,8 @@ test('backup boundary fails closed on malformed database counts', async () => {
     assertPrivacyLedgerBackupReady(fakePool({
       pending_intents: 'not-a-count',
       undelivered_outbox: '0',
-      unapplied_operations: '0'
+      unapplied_operations: '0',
+      expired_gift_drafts: '0'
     })),
     /privacy_ledger_backup_preflight_count_invalid/
   );
