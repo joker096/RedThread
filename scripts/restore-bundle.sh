@@ -42,7 +42,7 @@ if [[ "${#manifest_lines[@]}" -eq 11 && "${manifest_lines[0]}" == "format=vow-ba
   LEDGER_EVENT_COUNT="${manifest_lines[10]#privacy_ledger_event_count=}"
   if [[ "${manifest_lines[2]}" != "snapshot_consistency=writer_quiesced" ||
         "${manifest_lines[7]}" != "privacy_ledger_archive=$LEDGER_ARCHIVE" ||
-        ! "$LEDGER_ARCHIVE" =~ ^privacy-ledger/vow-privacy-ledger-[0-9TZ]+-seq-(0|[1-9][0-9]*)-[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89aAbB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}\\.ndjson\\.age$ ||
+        ! "$LEDGER_ARCHIVE" =~ ^privacy-ledger/vow-privacy-ledger-[0-9TZ]+-seq-(0|[1-9][0-9]*)-[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89aAbB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}\.ndjson\.age$ ||
         ! "$LEDGER_SHA256" =~ ^[[:xdigit:]]{64}$ ||
         ! "$LEDGER_WATERMARK" =~ ^(0|[1-9][0-9]*)$ ||
         ! "$LEDGER_EVENT_COUNT" =~ ^(0|[1-9][0-9]*)$ ||
