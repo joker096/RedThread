@@ -1,0 +1,50 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { cleanupPrivateMediaUploadAfterFailure } from './privateMediaUploadCleanup.js';
+
+test('published media is retained when COMMIT outcome is unknown', async () => {
+  let unlinkCalls = 0;
+  const result = await cleanupPrivateMediaUploadAfterFailure({
+    fileWritten: true,
+    commitAttempted: true,
+    filePath: '/private/media/object.enc',
+    unlinkFile: async () => { unlinkCalls += 1; }
+  });
+  assert.equal(result, 'retained_commit_outcome_unknown');
+  assert.equal(unlinkCalls, 0);
+});
+
+test('published media is removed when failure happens before COMMIT is attempted', async () => {
+  const removed = [];
+  const result = await cleanupPrivateMediaUploadAfterFailure({
+    fileWritten: true,
+    commitAttempted: false,
+    filePath: '/private/media/object.enc',
+    unlinkFile: async filePath => removed.push(filePath)
+  });
+  assert.equal(result, 'removed');
+  assert.deepEqual(removed, ['/private/media/object.enc']);
+});
+
+test('cleanup tolerates an already absent file and reports other unlink failures', async () => {
+  const missing = Object.assign(new Error('missing'), { code: 'ENOENT' });
+  assert.equal(await cleanupPrivateMediaUploadAfterFailure({
+    fileWritten: true, commitAttempted: false, filePath: '/private/media/missing',
+    unlinkFile: async () => { throw missing; }
+  }), 'already_absent');
+  assert.equal(await cleanupPrivateMediaUploadAfterFailure({
+    fileWritten: true, commitAttempted: false, filePath: '/private/media/blocked',
+    unlinkFile: async () => { throw Object.assign(new Error('denied'), { code: 'EACCES' }); }
+  }), 'cleanup_failed');
+});
+
+test('cleanup does nothing when no file was published', async () => {
+  let unlinkCalls = 0;
+  assert.equal(await cleanupPrivateMediaUploadAfterFailure({
+    fileWritten: false,
+    commitAttempted: false,
+    filePath: '/private/media/object.enc',
+    unlinkFile: async () => { unlinkCalls += 1; }
+  }), 'not_written');
+  assert.equal(unlinkCalls, 0);
+});
