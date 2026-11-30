@@ -31,12 +31,15 @@ const noPhysicalFilesystem = async () => {};
 
 function makePool({ receiptRows = [event], obligations = [{
   ledger_sequence: '7', queue_name: 'private_photo', storage_path_sha256: pathDigest
-}], queuePaths = [], voiceQueuePaths = [], completionRows = [{ ledger_sequence: '7', queue_name: 'private_photo', storage_path_sha256: pathDigest }], remainingPhotos = [], livePhotoPaths = [], liveVoicePaths = [], profiles = [{ user_id: event.subject_user_id, photo_urls: [] }], l3ConsentRows = [{ withdrawn_at: new Date('2026-11-18T00:00:00.000Z') }], l3TokenRows = [], l3SubmissionRows = [], l3PurgeJobRows = [], l3QueuedObjectRows = [] } = {}) {
+}], queuePaths = [], voiceQueuePaths = [], completionRows = [{ ledger_sequence: '7', queue_name: 'private_photo', storage_path_sha256: pathDigest }], remainingPhotos = [], livePhotoPaths = [], liveVoicePaths = [], profiles = [{ user_id: event.subject_user_id, photo_urls: [] }], l3ConsentRows = [{ withdrawn_at: new Date('2026-11-18T00:00:00.000Z') }], l3TokenRows = [], l3SubmissionRows = [], l3PurgeJobRows = [], l3QueuedObjectRows = [], pendingLedgerIntentRows = [], undeliveredOutboxRows = [], unappliedOperationRows = [] } = {}) {
   const calls = [];
   const client = {
     async query(sql) {
       calls.push(sql);
       if (sql.startsWith('BEGIN TRANSACTION')) return { rows: [] };
+      if (sql.includes('FROM privacy_recovery_ledger_intents') ||
+          sql.includes('FROM privacy_recovery_ledger_outbox') ||
+          sql.includes('FROM privacy_recovery_operations')) return { rows: [] };
       if (sql.includes('SELECT current_database() AS database_name')) return { rows: [{ database_name: 'vow_restore_test', database_role: 'vow_restore_runner' }] };
       if (sql.includes('FROM pg_roles r')) return { rows: [{
         rolsuper: false, rolcreatedb: false, rolcreaterole: false, rolreplication: false,
@@ -49,6 +52,9 @@ function makePool({ receiptRows = [event], obligations = [{
       if (sql.includes('FROM photo_assets')) return { rows: remainingPhotos };
       if (sql.includes('FROM profile_voice_intros')) return { rows: liveVoicePaths.map(storage_path => ({ storage_path })) };
       if (sql.includes('FROM profiles')) return { rows: profiles, rowCount: profiles.length };
+      if (sql.includes('FROM privacy_recovery_ledger_intents')) return { rows: pendingLedgerIntentRows };
+      if (sql.includes('FROM privacy_recovery_ledger_outbox')) return { rows: undeliveredOutboxRows };
+      if (sql.includes('FROM privacy_recovery_operations')) return { rows: unappliedOperationRows };
       if (sql.includes('FROM privacy_recovery_replay_purge_obligations')) return { rows: obligations };
       if (sql.includes('FROM privacy_recovery_replay_purge_completions')) return { rows: completionRows };
       if (sql.includes('FROM private_photo_purge_queue')) return { rows: queuePaths.map(storage_path => ({ storage_path })) };
@@ -80,6 +86,9 @@ test('post-replay verification confirms receipt, deleted metadata, hidden photo 
     verifiedGiftAddressDraftWithdrawalCount: 0,
     verifiedPurgeObligationCount: 1,
     verifiedPurgeCompletionCount: 1,
+    verifiedPendingLedgerIntentCount: 0,
+    verifiedUndeliveredOutboxCount: 0,
+    verifiedUnappliedOperationCount: 0,
     throughSequence: 7
   });
   assert.equal(calls.includes('COMMIT'), true);
@@ -192,6 +201,31 @@ test('verification refuses activation while any unrelated private-media purge qu
   );
   assert.equal(calls.includes('ROLLBACK'), true);
   assert.equal(calls.includes('COMMIT'), false);
+});
+
+test('recovery verification blocks outstanding Ledger intents, outbox rows and ACK-gated operations', async () => {
+  const cases = [
+    [{ pendingLedgerIntentRows: [{ event_id: 'intent-pending' }] }, /privacy_recovery_verification_ledger_intents_pending/],
+    [{ undeliveredOutboxRows: [{ event_id: 'outbox-pending' }] }, /privacy_recovery_verification_ledger_outbox_pending/],
+    [{ unappliedOperationRows: [{ operation_id: 'operation-pending' }] }, /privacy_recovery_verification_ack_gated_operations_pending/]
+  ];
+  for (const [options, expected] of cases) {
+    const { pool, calls } = makePool(options);
+    await assert.rejects(
+      verifyPrivateMediaPrivacyRecovery({
+        pool, env: isolatedEnv,
+        storageRoots: {
+          private_photo: '/tmp', private_voice_intro: '/tmp',
+          identity_l3_media: '/tmp', identity_l3_temp: '/tmp'
+        },
+        verifyPhysicalAbsence: noPhysicalFilesystem,
+        snapshotLedgerSequence: 6, throughSequence: 7
+      }),
+      expected
+    );
+    assert.equal(calls.includes('ROLLBACK'), true);
+    assert.equal(calls.includes('COMMIT'), false);
+  }
 });
 
 test('verification rejects a missing receipt or changed event digest', async () => {
