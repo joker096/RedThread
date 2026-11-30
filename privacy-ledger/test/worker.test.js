@@ -241,7 +241,7 @@ test("ledger accepts gift-order consent withdrawal only with its exact pseudonym
   assert.equal(db.rows[0].event_type, "gift_order_consent_withdrawn");
   assert.equal(db.rows[0].resource_ref, "c".repeat(64));
 
-  for (const resource of [undefined, null, "not-a-pseudonym"]) {
+  for (const resource of [undefined, null, "not-a-pseudonym", "g".repeat(64)]) {
     const invalidDb = new FakeLedgerDb();
     const body = eventPayload({
       event_type: "gift_order_consent_withdrawn",
