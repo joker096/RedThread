@@ -33,13 +33,14 @@ test('temporary gift address drafts are isolated, consent-bound, and purged on s
         EXISTS (SELECT 1 FROM pg_trigger WHERE tgname = 'user_blocks_purge_gift_address_drafts' AND NOT tgisinternal) AS block_purge,
         EXISTS (SELECT 1 FROM pg_trigger WHERE tgname = 'user_reports_purge_gift_address_drafts' AND NOT tgisinternal) AS report_purge,
         EXISTS (SELECT 1 FROM pg_trigger WHERE tgname = 'user_safety_screenings_purge_gift_address_drafts' AND NOT tgisinternal) AS screening_purge,
+        pg_get_functiondef('purge_gift_address_drafts_for_safety_scope(uuid,uuid)'::regprocedure) LIKE '%ORDER BY o.id%' AND pg_get_functiondef('purge_gift_address_drafts_for_safety_scope(uuid,uuid)'::regprocedure) LIKE '%FOR UPDATE%' AS safety_scope_order_lock,
         to_regclass('privacy_recovery_ledger_intents') IS NOT NULL AS ledger_intents,
         EXISTS (SELECT 1 FROM pg_trigger WHERE tgname = 'gift_draft_auto_withdrawal_ledger_intent' AND NOT tgisinternal) AS ledger_intent_trigger
     `);
     assert.deepEqual(installed.rows[0], {
       drafts: true, consents: true, scope_guard: true, order_purge: true,
       account_purge: true, match_purge: true, block_purge: true,
-      report_purge: true, screening_purge: true,
+      report_purge: true, screening_purge: true, safety_scope_order_lock: true,
       ledger_intents: true, ledger_intent_trigger: true
     });
 
