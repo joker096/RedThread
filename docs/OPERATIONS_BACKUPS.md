@@ -148,7 +148,7 @@ Run once for each private-media volume (for example, the photo volume and the vo
 
 ### Consistent backup window
 
-A standalone PostgreSQL dump and media archive do not form a coordinated snapshot. `npm run backup:bundle` uses the root-only `snapshot` admission mode. Configure `PRIVACY_RECOVERY_DRAIN_EXECUTABLE` and `PRIVACY_RECOVERY_RESUME_EXECUTABLE` as separate root-owned, singly-linked, non-writable controller scripts: the first stops every long-lived writer service, and the second starts them again. Snapshot mode creates the sticky marker, runs the drain controller, holds the exclusive admission lock across both captures, then removes the marker and invokes the resume controller. If capture fails or the process is interrupted, the marker remains and writer admission stays closed; if resume fails, the helper recreates the marker and invokes the drain controller again. This quiesces only processes that use the shared admission helper; direct SQL sessions, external schedulers or host-level writers that bypass it must be stopped separately. Record the UTC time and exact artifact names. Do not describe the result as a provider-level atomic snapshot.
+A standalone PostgreSQL dump and media archive do not form a coordinated snapshot. `npm run backup:bundle` uses the root-only `snapshot` admission mode. Configure `PRIVACY_RECOVERY_DRAIN_EXECUTABLE` and `PRIVACY_RECOVERY_RESUME_EXECUTABLE` as separate root-owned, singly-linked, non-writable controller scripts: the first stops every long-lived writer service, and the second starts them again. Snapshot mode creates the sticky marker, runs the drain controller, and holds the exclusive admission lock across all captures. It starts writer services while the marker and lock still block admission; only after the resume controller returns successfully does it remove the marker and release the lock. The resume controller must not wait for writer readiness. If capture or resume fails, the marker remains and writer admission stays closed; on resume failure the helper invokes the drain controller again. This quiesces only processes that use the shared admission helper; direct SQL sessions, external schedulers or host-level writers that bypass it must be stopped separately. Record the UTC time and exact artifact names. Do not describe the result as a provider-level atomic snapshot.
 
 ### Restore private media into an isolated staging directory
 
@@ -310,6 +310,7 @@ Create a bundle from a trusted root-capable backup runner (prefix with `sudo` wh
 DATABASE_URL='postgresql://backup_role@db-host/vow_app' \
 PRIVATE_MEDIA_DIR=/srv/vow/private-media \
 BACKUP_AGE_RECIPIENT='age1...' \
+BACKUP_MANIFEST_HMAC_SECRET='...' \
 PRIVACY_RECOVERY_LEDGER_URL='https://your-ledger.workers.dev' \
 PRIVACY_RECOVERY_LEDGER_HMAC_SECRET='...' \
 PRIVACY_LEDGER_AGE_RECIPIENT='age1...' \
@@ -319,12 +320,13 @@ PRIVACY_RECOVERY_RESUME_EXECUTABLE=/usr/local/sbin/vow-resume-writers \
 sudo npm run backup:bundle
 ```
 
-The wrapper creates a new private directory per snapshot and refuses to overwrite an existing ID. If either backup fails, it removes the incomplete bundle directory and leaves writer admission closed. On success, it removes the marker only after the encrypted PostgreSQL archive, private-media archive, full encrypted Privacy Ledger export through a pinned watermark, all checksum sidecars, `manifest.txt` and `manifest.sha256` are complete. The manifest records the Ledger watermark and event count, and restore verifies the encrypted export against both. Keep the complete directory together in off-site storage. The manifest records cooperative writer quiescence, not a provider-level atomic snapshot; host-level writers that bypass admission remain outside the guarantee.
+The wrapper creates a new private directory per snapshot and refuses to overwrite an existing ID. If any capture fails, it removes the incomplete bundle directory and leaves writer admission closed. The v3 manifest is HMAC-authenticated with `BACKUP_MANIFEST_HMAC_SECRET`; keep this secret separate from the Ledger request HMAC secret and supply the same secret from the trusted restore secret store. Restore verifies the HMAC before trusting any manifest field, then verifies the encrypted PostgreSQL, private-media and full Privacy Ledger exports, including the pinned Ledger watermark and event count. The wrapper publishes `manifest.txt`, `manifest.hmac` and their checksums before the snapshot admission marker can be removed. Keep the complete directory together in off-site storage. The manifest records cooperative writer quiescence, not a provider-level atomic snapshot; host-level writers that bypass admission remain outside the guarantee.
 
 Restore both artifacts into isolated targets:
 
 ```bash
 BACKUP_BUNDLE_DIR=/secure/backups/vow-bundles/<snapshot-id> \
+BACKUP_MANIFEST_HMAC_SECRET='...' \
 AGE_IDENTITY_FILE=/secure/escrow/vow-age-identity.txt \
 RESTORE_DATABASE_URL='postgresql://vow_restore_login_example@db-host/vow_restore_dst_example' \
 RESTORE_OWNER_ROLE='vow_restore_owner_example' \
@@ -333,20 +335,20 @@ RESTORE_DESTINATION=/srv/vow/restore-staging/private-media \
 npm run restore:bundle
 ```
 
-The restore wrapper verifies the manifest and both archive digests before invoking the existing PostgreSQL and media restore guards. If one restore succeeds and the other fails, keep the successful target isolated and reconcile it manually; the wrapper never drops a database or deletes a partially restored target. The media directory receives `.vow-restore-pending` and must not be activated until the privacy-ledger replay and verification gate is satisfied. The integration test uses disposable PostgreSQL databases, synthetic files, and a temporary age identity; it does not access live user data or activate a backup schedule.
+The restore wrapper verifies the authenticated v3 manifest and all three archive digests before invoking the existing PostgreSQL and media restore guards. Legacy v1/v2 bundles remain explicitly unauthenticated/less consistent and are never release-ready. If one restore succeeds and the other fails, keep the successful target isolated and reconcile it manually; the wrapper never drops a database or deletes a partially restored target. The media directory receives `.vow-restore-pending` and must not be activated until the privacy-ledger replay and verification gate is satisfied. The integration test uses disposable PostgreSQL databases, synthetic files, and a temporary age identity; it does not access live user data or activate a backup schedule.
 
 
 ## Transactional privacy recovery Ledger outbox
 
 Every API-side privacy recovery event is now inserted into `privacy_recovery_ledger_outbox` using the same PostgreSQL transaction as the domain mutation. The row contains only the stable event UUID and pseudonymized event payload; raw user/resource identifiers are not copied into the delivery queue. A transaction rollback therefore removes both the domain change and its pending Ledger event.
 
-Run the one-shot delivery worker from a trusted private scheduler after migration 240 has been applied:
+The default Compose deployment runs the private `privacy-recovery-outbox` worker every 15 seconds after migrations; the one-shot command remains available for controlled operations:
 
 ```bash
 npm run privacy-ledger:outbox-worker
 ```
 
-Schedule it at a short interval (for example, once per minute) with a deployment service manager or private cron runner. Do not expose the worker as a public HTTP endpoint. It claims work with `FOR UPDATE SKIP LOCKED`, a per-claim lease token and bounded lease expiry; retries always send the original event UUID and payload. Ledger acceptance is recorded only after a valid durable acknowledgement with a positive sequence number. Failed events use bounded exponential backoff and move to `dead` after 12 attempts; alert on any dead row or sustained pending backlog. The worker is not scheduled or enabled by this repository change.
+Do not expose the worker as a public HTTP endpoint. The Compose worker is attached only to the backend database network and outbound Ledger egress. It claims work with `FOR UPDATE SKIP LOCKED`, a per-claim lease token and bounded lease expiry; retries always send the original event UUID and payload. Ledger acceptance is recorded only after a valid durable acknowledgement with a positive sequence number. Failed events use bounded exponential backoff and move to `dead` after 12 attempts; alert on any dead row or sustained pending backlog. The worker also stages automatic gift-address consent withdrawals from the transactional intent table before delivering the outbox batch.
 
 Read-only queue checks:
 
