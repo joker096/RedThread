@@ -3,7 +3,7 @@ import { lstat, open, readdir, realpath, unlink } from 'node:fs/promises';
 import path from 'node:path';
 import { resolvePrivatePhotoPath } from './photoPurge.js';
 import { ensurePrivateVoiceIntroStorageRoot, resolvePrivateVoiceIntroPath } from './voiceIntroStorage.js';
-import { acquirePrivateMediaObjectLock, releasePrivateMediaObjectLock } from './privateMediaObjectLock.js';
+import { acquirePrivateMediaObjectLock, privateMediaObjectLockKey, releasePrivateMediaObjectLock } from './privateMediaObjectLock.js';
 
 export const PRIVATE_MEDIA_ORPHAN_MAX_AGE_MS = 24 * 60 * 60 * 1000;
 const PHOTO_NAME = /^([0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})\.(?:jpg|png)$/i;
@@ -63,7 +63,8 @@ async function sweepKind(pool, {
     let lockKey;
     let releaseError;
     try {
-      lockKey = await acquirePrivateMediaObjectLock(client, mediaKind, objectId);
+      lockKey = privateMediaObjectLockKey(mediaKind, objectId);
+      await acquirePrivateMediaObjectLock(client, mediaKind, objectId);
       const references = photo
         ? await client.query(
           `SELECT
