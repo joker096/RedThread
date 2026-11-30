@@ -136,7 +136,7 @@ test('replay target accepts only a dedicated role with writes confined to the ex
     has_unsafe_relation_privileges: false,
     has_sequence_write_outside_allowlist: false,
     has_sequence_update_privileges: false,
-    owns_relations: false
+    owns_database_objects: false
   };
   const client = clientFor(
     replayEnv.PRIVACY_RECOVERY_RESTORE_DATABASE_NAME,
@@ -152,7 +152,7 @@ test('replay target accepts only a dedicated role with writes confined to the ex
   assert.equal(client.calls.length, 2);
   assert.match(client.calls[1], /has_relation_write_outside_allowlist/);
   assert.match(client.calls[1], /has_unsafe_relation_privileges/);
-  assert.match(client.calls[1], /owns_relations/);
+  assert.match(client.calls[1], /owns_database_objects/);
 });
 
 test('replay target rejects any write privilege outside the allowlist or any dangerous capability', async () => {
@@ -172,7 +172,6 @@ test('replay target rejects any write privilege outside the allowlist or any dan
     { has_unsafe_relation_privileges: true },
     { has_sequence_write_outside_allowlist: true },
     { has_sequence_update_privileges: true },
-    { owns_relations: true },
     { owns_database_objects: true },
     { has_schema_create_privileges: true },
     { has_security_definer_execute_privileges: true },
