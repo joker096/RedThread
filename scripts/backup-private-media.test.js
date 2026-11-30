@@ -122,7 +122,7 @@ test('private media backup streams archive into age and stores only encrypted ou
     assert.equal(encrypted.includes('fixture-archive-with-private-photo-content'), false);
     assert.equal((await stat(path.join(f.backupDir, archiveName))).mode & 0o777, 0o600);
     assert.equal((await stat(f.backupDir)).mode & 0o777, 0o700);
-    const checksum = spawnSync('sha256sum', ['--check', path.join(f.backupDir, `${archiveName}.sha256`)], { encoding: 'utf8' });
+    const checksum = spawnSync('sha256sum', ['--check', `${archiveName}.sha256`], { cwd: f.backupDir, encoding: 'utf8' });
     assert.equal(checksum.status, 0, checksum.stderr || checksum.stdout);
   } finally {
     await cleanup(f);
