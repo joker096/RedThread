@@ -13,7 +13,8 @@ ALTER TABLE privacy_recovery_replay_receipts
     'voice_intro_consent_withdrawn',
     'identity_l3_consent_withdrawn',
     'gift_address_draft_consent_withdrawn',
-    'gift_order_consent_withdrawn'
+    'gift_order_consent_withdrawn',
+    'ad_consent_revoked'
   ));
 
 ALTER TABLE privacy_recovery_replay_receipts
@@ -26,7 +27,8 @@ ALTER TABLE privacy_recovery_replay_receipts
     (event_type = 'voice_intro_consent_withdrawn' AND outcome_code = 'voice_intro_consent_withdrawn') OR
     (event_type = 'identity_l3_consent_withdrawn' AND outcome_code = 'identity_l3_consent_withdrawn') OR
     (event_type = 'gift_address_draft_consent_withdrawn' AND outcome_code = 'gift_address_draft_consent_withdrawn') OR
-    (event_type = 'gift_order_consent_withdrawn' AND outcome_code = 'gift_order_consent_withdrawn')
+    (event_type = 'gift_order_consent_withdrawn' AND outcome_code = 'gift_order_consent_withdrawn') OR
+    (event_type = 'ad_consent_revoked' AND outcome_code = 'ad_consent_revoked')
   );
 
 ALTER TABLE privacy_recovery_replay_effects
@@ -54,7 +56,7 @@ ALTER TABLE privacy_recovery_replay_effects
       'gift_order_consent_withdrawn'
     ) AND resource_id IS NOT NULL)
     OR
-    (event_type IN ('voice_intro_consent_withdrawn', 'identity_l3_consent_withdrawn')
+    (event_type IN ('voice_intro_consent_withdrawn', 'identity_l3_consent_withdrawn', 'ad_consent_revoked')
       AND resource_id IS NULL)
   );
 
