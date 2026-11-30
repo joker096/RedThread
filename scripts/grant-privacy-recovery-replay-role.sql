@@ -84,7 +84,7 @@ GRANT SELECT ON TABLE
   public.gift_address_draft_consent_events,
   public.gift_address_drafts,
   public.gift_address_vault_entries,
-  public.ad_consent_preferences,
+  public.ad_consent_preferences
 TO :"replay_role";
 
 GRANT INSERT ON TABLE
