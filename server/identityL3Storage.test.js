@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { chmod, chown, mkdir, mkdtemp, readFile, readdir, rename, rm, symlink, writeFile } from 'node:fs/promises';
+import { chmod, chown, mkdir, mkdtemp, readFile, readdir, rename, rm, symlink, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { Readable } from 'node:stream';
@@ -12,7 +12,8 @@ import {
   IdentityL3StorageError,
   openIdentityL3Stream,
   parseIdentityL3EncryptionKey,
-  storeIdentityL3Stream
+  storeIdentityL3Stream,
+  sweepIdentityL3OrphanObjects
 } from './identityL3Storage.js';
 
 const key = '8f'.repeat(32);
@@ -329,6 +330,33 @@ test('L3 storage enforces upload size and removes partial temporary objects', as
       error => error instanceof IdentityL3StorageError && error.code === 'l3_media_too_large'
     );
     assert.deepEqual(await readdir(root), []);
+  });
+});
+
+
+test('L3 orphan sweep preserves referenced objects and removes only aged unreferenced objects', async () => {
+  await withStorage(async root => {
+    const referencedKey = '123e4567-e89b-42d3-a456-426614174001';
+    const orphanKey = '123e4567-e89b-42d3-a456-426614174002';
+    const temporaryKey = '.tmp-123e4567-e89b-42d3-a456-426614174003';
+    const referencedPath = path.join(root, referencedKey);
+    const orphanPath = path.join(root, orphanKey);
+    const temporaryPath = path.join(root, temporaryKey);
+    await Promise.all([
+      writeFile(referencedPath, 'referenced encrypted object', { mode: 0o600 }),
+      writeFile(orphanPath, 'orphan encrypted object', { mode: 0o600 }),
+      writeFile(temporaryPath, 'abandoned encrypted upload', { mode: 0o600 })
+    ]);
+    const old = new Date(Date.now() - 2 * 60 * 60 * 1000);
+    await Promise.all([utimes(referencedPath, old, old), utimes(orphanPath, old, old), utimes(temporaryPath, old, old)]);
+
+    const result = await sweepIdentityL3OrphanObjects({
+      root,
+      referencedObjectKeys: [referencedKey],
+      olderThanMs: 60 * 60 * 1000
+    });
+    assert.equal(result.deletedCount, 2);
+    assert.deepEqual(await readdir(root), [referencedKey]);
   });
 });
 
