@@ -113,6 +113,21 @@ test('physical attestation rejects a symlinked parent path component', async () 
   }
 });
 
+test('physical attestation requires every private-media root even with no purge obligations', async () => {
+  const { base, roots } = await fixture();
+  try {
+    for (const queueName of ['private_photo', 'private_voice_intro', 'identity_l3_media']) {
+      const { [queueName]: omitted, ...withoutRoot } = roots;
+      await assert.rejects(
+        verifyPhysicalPurgeAbsence({ obligations: [], storageRoots: withoutRoot }),
+        new RegExp('privacy_recovery_physical_storage_root_missing:' + queueName)
+      );
+    }
+  } finally {
+    await rm(base, { recursive: true, force: true });
+  }
+});
+
 test('physical attestation rejects malformed or unsupported obligations', async () => {
   await assert.rejects(
     verifyPhysicalPurgeAbsence({ obligations: [null] }),
