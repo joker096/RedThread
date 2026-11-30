@@ -63,7 +63,17 @@ GRANT CONNECT ON DATABASE vow_restore_dst_example TO vow_restore_login_example;
 REVOKE TEMPORARY ON DATABASE vow_restore_dst_example FROM PUBLIC;
 ```
 
-The database owner role receives its database/schema ownership capabilities; the restore LOGIN does not inherit them. Do not grant the verifier membership in either role. After restore, provision the verifier's narrow read-only grants and validate it through an independent connection before any inventory/replay operation.
+The database owner role receives its database/schema ownership capabilities; the restore LOGIN does not inherit them. Do not grant the verifier membership in either role. After restore, provision a separate verifier with direct read-only grants to the restored public schema (including the Ledger outbox, automatic intent and ACK-gated operation tables), and validate it through an independent connection before any inventory/replay operation:
+
+```sql
+CREATE ROLE vow_restore_verify_example LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;
+GRANT CONNECT ON DATABASE vow_restore_dst_example TO vow_restore_verify_example;
+GRANT USAGE ON SCHEMA public TO vow_restore_verify_example;
+GRANT SELECT ON ALL TABLES IN SCHEMA public TO vow_restore_verify_example;
+REVOKE TEMPORARY ON DATABASE vow_restore_dst_example FROM vow_restore_verify_example;
+```
+
+The verifier must have no role memberships, schema/database CREATE, TEMP, table/column writes or sequence write privileges. The all-table SELECT grant is intentional: the restore gate checks the full privacy state, including `privacy_recovery_ledger_intents`, `privacy_recovery_ledger_outbox` and `privacy_recovery_operations`, and fails if any intent/outbox delivery or ACK-gated operation remains incomplete.
 
 Keep the age identity out of the application host and shell history. Supply it through a protected secret file and use a separate `RESTORE_DATABASE_URL` so the restore target cannot be confused with the application's `DATABASE_URL`:
 
