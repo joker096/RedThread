@@ -2858,8 +2858,8 @@ app.put('/api/profiles/me/voice-intro', validateRequestOrigin, requireSession, p
     const uploadLockKey = 'private-media-upload:private_voice_intro:' + id;
     try {
       client = await pool.connect();
+      uploadLockHeld = true; // acquisition acknowledgement can be lost after the server grants the lock.
       await acquirePrivateMediaObjectLock(client, 'private_voice_intro', id);
-      uploadLockHeld = true;
       await client.query('BEGIN');
       await acquireGiftSafetyUserLocks(client, req.authUser.id);
       const profile = await client.query(
