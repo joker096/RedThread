@@ -10,6 +10,9 @@ function hmacHex(secret, value) {
 }
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+const MAX_EXPORT_EVENT_COUNT = 100_000;
+const MAX_EXPORT_PLAINTEXT_BYTES = 240 * 1024 * 1024;
+const MAX_EXPORT_ARCHIVE_BYTES = 256 * 1024 * 1024;
 
 const EVENT_TYPES = new Set([
   'account_erasure_requested',
@@ -47,18 +50,24 @@ export async function fetchCompleteLedger({
   authSecret,
   fetchImpl = globalThis.fetch,
   now = Date.now,
-  pageSize = 200
+  pageSize = 200,
+  maxEventCount = MAX_EXPORT_EVENT_COUNT,
+  maxPlaintextBytes = MAX_EXPORT_PLAINTEXT_BYTES
 }) {
   const base = new URL(endpoint);
   const testLoopbackHttp = process.env.NODE_ENV === 'test' && base.protocol === 'http:' &&
     base.hostname === '127.0.0.1';
   if ((base.protocol !== 'https:' && !testLoopbackHttp) || base.pathname !== '/' || base.search || base.hash ||
       base.username || base.password || typeof authSecret !== 'string' || authSecret.length < 32 ||
-      typeof fetchImpl !== 'function' || !Number.isInteger(pageSize) || pageSize < 1 || pageSize > 500) {
+      typeof fetchImpl !== 'function' || !Number.isInteger(pageSize) || pageSize < 1 || pageSize > 500 ||
+      !Number.isSafeInteger(maxEventCount) || maxEventCount < 0 || maxEventCount > MAX_EXPORT_EVENT_COUNT ||
+      !Number.isSafeInteger(maxPlaintextBytes) || maxPlaintextBytes < 1 ||
+      maxPlaintextBytes > MAX_EXPORT_PLAINTEXT_BYTES) {
     throw new Error('privacy_ledger_export_configuration_invalid');
   }
 
   const events = [];
+  let plaintextBytes = 0;
   let after = 0;
   let watermark = null;
   while (watermark === null || after < watermark) {
@@ -92,6 +101,14 @@ export async function fetchCompleteLedger({
     for (const event of page.events) {
       if (!validEvent(event) || event.sequence !== after + 1) {
         throw new Error('privacy_ledger_export_sequence_gap_or_invalid_event');
+      }
+      if (events.length >= maxEventCount) {
+        throw new Error('privacy_ledger_export_event_limit_exceeded');
+      }
+      const encodedEvent = JSON.stringify(event);
+      plaintextBytes += Buffer.byteLength(encodedEvent, 'utf8') + 1;
+      if (plaintextBytes > maxPlaintextBytes) {
+        throw new Error('privacy_ledger_export_plaintext_limit_exceeded');
       }
       events.push(event);
       after = event.sequence;
@@ -170,7 +187,8 @@ export async function writeEncryptedLedgerExport({
     await closed;
 
     const archiveInfo = await lstat(tempPath);
-    if (!archiveInfo.isFile() || archiveInfo.isSymbolicLink() || archiveInfo.size === 0) {
+    if (!archiveInfo.isFile() || archiveInfo.isSymbolicLink() || archiveInfo.size === 0 ||
+        archiveInfo.size > MAX_EXPORT_ARCHIVE_BYTES) {
       throw new Error('privacy_ledger_export_archive_invalid');
     }
     const checksum = await sha256File(tempPath);
