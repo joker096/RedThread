@@ -120,10 +120,11 @@ export async function verifyPrivateMediaPrivacyRecovery({
     const consentEffects = effects.filter(row => row.event_type === 'voice_intro_consent_withdrawn');
     for (const effect of consentEffects) {
       const consent = await client.query(
-        'SELECT withdrawn_at FROM profile_voice_intro_consents WHERE user_id = $1',
+        'SELECT consent_version, withdrawn_at FROM profile_voice_intro_consents WHERE user_id = $1',
         [effect.subject_user_id]
       );
-      if (consent.rowCount !== 1 || !consent.rows[0].withdrawn_at) {
+      if (consent.rowCount !== 1 || Number(consent.rows[0].consent_version) !== 1 ||
+          !consent.rows[0].withdrawn_at) {
         throw new Error('privacy_recovery_verification_voice_consent_active');
       }
       const intros = await client.query(
@@ -136,15 +137,17 @@ export async function verifyPrivateMediaPrivacyRecovery({
     const l3Effects = effects.filter(row => row.event_type === 'identity_l3_consent_withdrawn');
     for (const effect of l3Effects) {
       const consent = await client.query(
-        'SELECT withdrawn_at FROM identity_l3_consents WHERE user_id = $1',
+        'SELECT consent_version, withdrawn_at FROM identity_l3_consents WHERE user_id = $1',
         [effect.subject_user_id]
       );
-      if (consent.rowCount !== 1 || !consent.rows[0].withdrawn_at) {
+      if (consent.rowCount !== 1 || Number(consent.rows[0].consent_version) !== 2 ||
+          !consent.rows[0].withdrawn_at) {
         throw new Error('privacy_recovery_verification_identity_l3_consent_active');
       }
       const tokens = await client.query(
         `SELECT id FROM identity_l3_upload_tokens
-          WHERE user_id = $1 AND consumed_at IS NULL AND revoked_at IS NULL`,
+          WHERE user_id = $1 AND consumed_at IS NULL AND revoked_at IS NULL
+             AND expires_at > statement_timestamp()`,
         [effect.subject_user_id]
       );
       if ((tokens.rows || []).length) {
@@ -259,6 +262,7 @@ export async function verifyPrivateMediaPrivacyRecovery({
          FROM profile_voice_intros intro
          LEFT JOIN profile_voice_intro_consents consent ON consent.user_id = intro.user_id
         WHERE consent.user_id IS NULL OR consent.withdrawn_at IS NOT NULL
+           OR consent.consent_version <> 1
         LIMIT 1`
     );
     if ((withdrawnVoiceMedia.rows || []).length) {
@@ -272,7 +276,8 @@ export async function verifyPrivateMediaPrivacyRecovery({
           submission.status IN ('draft', 'upload_authorized', 'uploaded', 'processing', 'pending_review', 'approved')
           OR submission.storage_object_key IS NOT NULL
         )
-          AND (consent.user_id IS NULL OR consent.withdrawn_at IS NOT NULL)
+          AND (consent.user_id IS NULL OR consent.withdrawn_at IS NOT NULL
+               OR consent.consent_version <> 2)
         LIMIT 1`
     );
     if ((withdrawnL3Media.rows || []).length) {
@@ -285,7 +290,8 @@ export async function verifyPrivateMediaPrivacyRecovery({
         WHERE token.consumed_at IS NULL
           AND token.revoked_at IS NULL
           AND token.expires_at > statement_timestamp()
-          AND (consent.user_id IS NULL OR consent.withdrawn_at IS NOT NULL)
+          AND (consent.user_id IS NULL OR consent.withdrawn_at IS NOT NULL
+               OR consent.consent_version <> 2)
         LIMIT 1`
     );
     if ((withdrawnL3Tokens.rows || []).length) {
