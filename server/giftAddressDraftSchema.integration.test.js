@@ -642,3 +642,95 @@ test('automatic gift-draft withdrawals enqueue Ledger intents while validated re
     await pool.end();
   }
 });
+
+
+test('gift-order withdrawal replay context suppresses only its nested draft-withdrawal intent', {
+  skip: !process.env.DATABASE_URL,
+  timeout: 15_000
+}, async () => {
+  const pool = new Pool({ connectionString: process.env.DATABASE_URL, max: 1 });
+  const client = await pool.connect();
+  await client.query('SELECT pg_advisory_lock(434236)');
+  const senderId = randomUUID();
+  const recipientId = randomUUID();
+  const matchId = randomUUID();
+  const orderId = randomUUID();
+  const eventId = randomUUID();
+  try {
+    await client.query('BEGIN');
+    await client.query(
+      `INSERT INTO users (id, email, role, status, email_verified_at)
+       VALUES ($1, $2, 'member', 'active', NOW()), ($3, $4, 'member', 'active', NOW())`,
+      [senderId, `gift-order-replay-sender-${senderId}@example.invalid`,
+        recipientId, `gift-order-replay-recipient-${recipientId}@example.invalid`]
+    );
+    await client.query(
+      `INSERT INTO matches (id, user_a_id, user_b_id, status, created_at)
+       VALUES ($1, LEAST($2::uuid, $3::uuid), GREATEST($2::uuid, $3::uuid), 'active', NOW())`,
+      [matchId, senderId, recipientId]
+    );
+    await client.query(
+      `INSERT INTO gift_delivery_orders
+         (id, match_id, sender_id, recipient_id, product_name_snapshot, product_category,
+          total_minor_units, currency, idempotency_key, status, payment_status,
+          recipient_consent_at, recipient_consent_version)
+       VALUES ($1, $2, $3, $4, 'Replay nested withdrawal', 'chocolate',
+               1000, 'GEL', $5, 'recipient_accepted', 'not_started', NOW(), 1)`,
+      [orderId, matchId, senderId, recipientId, 'gift-order-replay-' + orderId]
+    );
+    await client.query(
+      `INSERT INTO gift_address_draft_consent_events
+         (order_id, recipient_user_id, consent_version, action, actor_user_id)
+       VALUES ($1, $2, 1, 'granted', $2)`,
+      [orderId, recipientId]
+    );
+    await client.query(
+      `INSERT INTO gift_address_drafts
+         (order_id, recipient_user_id, key_version, nonce, auth_tag, ciphertext, expires_at)
+       VALUES ($1, $2, 'draft-v1', $3, $4, $5, NOW() + INTERVAL '1 hour')`,
+      [orderId, recipientId, Buffer.alloc(12, 31), Buffer.alloc(16, 32), Buffer.from('encrypted-draft')]
+    );
+    await client.query(
+      `INSERT INTO privacy_recovery_events
+         (ledger_sequence, event_id, schema_version, event_type, subject_ref, resource_ref, occurred_at, received_at)
+       VALUES ((SELECT COALESCE(MAX(ledger_sequence), 0) + 1 FROM privacy_recovery_events),
+               $1, 1, 'gift_order_consent_withdrawn', repeat('a', 64), repeat('b', 64), NOW(), NOW())`,
+      [eventId]
+    );
+    await client.query(
+      `SELECT
+         set_config('app.privacy_recovery_replay_event_id', $1, true),
+         set_config('app.privacy_recovery_replay_subject_user_id', $2, true),
+         set_config('app.privacy_recovery_replay_resource_id', $3, true)`,
+      [eventId, recipientId, orderId]
+    );
+    await client.query(
+      `UPDATE gift_delivery_orders
+          SET status = 'cancelled', consent_withdrawn_at = NOW()
+        WHERE id = $1`,
+      [orderId]
+    );
+    const consent = await client.query(
+      'SELECT action, actor_user_id FROM gift_address_draft_consent_events WHERE order_id = $1 ORDER BY id DESC LIMIT 1',
+      [orderId]
+    );
+    assert.equal(consent.rows[0].action, 'withdrawn');
+    assert.equal(consent.rows[0].actor_user_id, null);
+    const draft = await client.query('SELECT order_id FROM gift_address_drafts WHERE order_id = $1', [orderId]);
+    assert.equal(draft.rowCount, 0, 'order replay must delete temporary encrypted address material');
+    const intent = await client.query(
+      'SELECT event_type FROM privacy_recovery_ledger_intents WHERE resource_id = $1',
+      [orderId]
+    );
+    assert.equal(intent.rowCount, 0,
+      'the enclosing gift-order Ledger event already covers the nested draft withdrawal');
+    await client.query('ROLLBACK');
+  } catch (error) {
+    await client.query('ROLLBACK').catch(() => {});
+    throw error;
+  } finally {
+    await client.query('SELECT pg_advisory_unlock(434236)').catch(() => {});
+    client.release();
+    await pool.end();
+  }
+});
