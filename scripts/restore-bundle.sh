@@ -167,6 +167,25 @@ if [[ "${manifest_lines[1]}" != "snapshot_id=$SNAPSHOT_ID" ||
   echo "backup bundle manifest identity or PostgreSQL mapping is invalid" >&2
   exit 1
 fi
+if [[ "$FORMAT" == "format=vow-backup-bundle-v4" ]]; then
+  for directory in postgres private-photo private-voice-intro identity-l3 privacy-ledger; do
+    if [[ ! -d "$BUNDLE_DIR/$directory" || -L "$BUNDLE_DIR/$directory" ]]; then
+      echo "backup bundle artifact directory is missing or is not a real directory: $directory" >&2
+      exit 1
+    fi
+  done
+else
+  for directory in postgres private-media; do
+    if [[ ! -d "$BUNDLE_DIR/$directory" || -L "$BUNDLE_DIR/$directory" ]]; then
+      echo "backup bundle artifact directory is missing or is not a real directory: $directory" >&2
+      exit 1
+    fi
+  done
+  if [[ -n "$LEDGER_ARCHIVE" && ( ! -d "$BUNDLE_DIR/privacy-ledger" || -L "$BUNDLE_DIR/privacy-ledger" ) ]]; then
+    echo "privacy Ledger artifact directory is missing or is not a real directory" >&2
+    exit 1
+  fi
+fi
 POSTGRES_FILE="$BUNDLE_DIR/$POSTGRES_ARCHIVE"
 if [[ ! -f "$POSTGRES_FILE" || -L "$POSTGRES_FILE" ||
       ! -f "$POSTGRES_FILE.sha256" || -L "$POSTGRES_FILE.sha256" ]]; then
