@@ -58,7 +58,8 @@ function run(f, overrides = {}) {
     encoding: 'utf8',
     env: {
       ...process.env,
-      PATH: `${f.bin}:${process.env.PATH || ''}`,\n      TMPDIR: f.root,
+      PATH: `${f.bin}:${process.env.PATH || ''}`,
+      TMPDIR: f.root,
       ARCHIVE_FILE: f.archive,
       AGE_IDENTITY_FILE: f.identity,
       RESTORE_DATABASE_URL: 'postgresql://staging-user:secret@example.invalid/vow_restore_test',
@@ -82,7 +83,8 @@ test('PostgreSQL restore verifies checksum, requires an empty staging DB and str
     assert.match(args, /--exit-on-error/);
     assert.match(args, /--single-transaction/);
     assert.match(args, /--no-owner/);
-    assert.match(args, /--no-acl/);\n    assert.match(args, /--no-tablespaces/);
+    assert.match(args, /--no-acl/);
+    assert.match(args, /--no-tablespaces/);
     assert.match(args, /--role=vow_restore_owner_fixture/);
     assert.ok(args.includes('--no-acl'));
     assert.equal(args.trim().endsWith('-'), false, 'pg_restore must read the archive from stdin without a filename');
