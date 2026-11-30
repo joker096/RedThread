@@ -142,7 +142,7 @@ if [[ ! "$MANIFEST_HMAC" =~ ^[[:xdigit:]]{64}$ ]]; then
   echo "backup manifest authentication could not be generated" >&2
   exit 1
 fi
-printf '%s\\n' "$MANIFEST_HMAC" > "$BUNDLE_DIR/manifest.hmac"
+printf '%s\n' "$MANIFEST_HMAC" > "$BUNDLE_DIR/manifest.hmac"
 chmod 600 "$BUNDLE_DIR/manifest.hmac"
 (cd -- "$BUNDLE_DIR" && sha256sum manifest.txt manifest.hmac > manifest.sha256)
 chmod 600 "$BUNDLE_DIR/manifest.sha256"
