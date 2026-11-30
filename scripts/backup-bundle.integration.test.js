@@ -426,6 +426,89 @@ test('coordinated restore rejects a tampered encrypted artifact before opening s
 });
 
 
+test('v4 restore rejects a modified photo voice or L3 artifact before touching staging targets', async () => {
+  const temporaryRoot = await mkdtemp(path.join(os.tmpdir(), 'vow-backup-v4-media-tamper-'));
+  const bundleDir = path.join(temporaryRoot, 'bundle');
+  const identityFile = path.join(temporaryRoot, 'age-identity.txt');
+  const postgresDir = path.join(bundleDir, 'postgres');
+  const photoDir = path.join(bundleDir, 'private-photo');
+  const voiceDir = path.join(bundleDir, 'private-voice-intro');
+  const l3Dir = path.join(bundleDir, 'identity-l3');
+  const ledgerDir = path.join(bundleDir, 'privacy-ledger');
+  const postgresName = 'vow-postgres-v4_media_tamper.dump.age';
+  const mediaName = 'vow-private-media-v4_media_tamper.tar.age';
+  const ledgerName = 'vow-privacy-ledger-20261129T120000Z-seq-1-11111111-1111-4111-8111-111111111111.ndjson.age';
+  const photoPath = path.join(photoDir, mediaName);
+  const voicePath = path.join(voiceDir, mediaName);
+  const l3Path = path.join(l3Dir, mediaName);
+  const destination = path.join(temporaryRoot, 'restore-target');
+  try {
+    for (const dir of [postgresDir, photoDir, voiceDir, l3Dir, ledgerDir]) {
+      await mkdir(dir, { recursive: true, mode: 0o700 });
+    }
+    await writeFile(identityFile, 'synthetic-age-identity', { mode: 0o600 });
+    const postgresPath = path.join(postgresDir, postgresName);
+    const ledgerPath = path.join(ledgerDir, ledgerName);
+    await writeFile(postgresPath, 'postgres-archive');
+    await writeFile(photoPath, 'photo-archive');
+    await writeFile(voicePath, 'voice-archive');
+    await writeFile(l3Path, 'l3-archive');
+    await writeFile(ledgerPath, 'ledger-archive');
+    const digest = async file => createHash('sha256').update(await readFile(file)).digest('hex');
+    const postgresDigest = await digest(postgresPath);
+    const photoDigest = await digest(photoPath);
+    const voiceDigest = await digest(voicePath);
+    const l3Digest = await digest(l3Path);
+    const ledgerDigest = await digest(ledgerPath);
+    const manifest = [
+      'format=vow-backup-bundle-v4',
+      'snapshot_id=v4_media_tamper',
+      'snapshot_consistency=writer_quiesced',
+      'postgres_archive=postgres/' + postgresName,
+      'postgres_sha256=' + postgresDigest,
+      'private_photo_archive=private-photo/' + mediaName,
+      'private_photo_sha256=' + photoDigest,
+      'private_voice_intro_archive=private-voice-intro/' + mediaName,
+      'private_voice_intro_sha256=' + voiceDigest,
+      'identity_l3_archive=identity-l3/' + mediaName,
+      'identity_l3_sha256=' + l3Digest,
+      'privacy_ledger_archive=privacy-ledger/' + ledgerName,
+      'privacy_ledger_sha256=' + ledgerDigest,
+      'privacy_ledger_watermark=1',
+      'privacy_ledger_event_count=1',
+      ''
+    ].join('\n');
+    await writeFile(path.join(bundleDir, 'manifest.txt'), manifest, { mode: 0o600 });
+    const hmac = createHmac('sha256', manifestSecret).update(manifest).digest('hex') + '\n';
+    await writeFile(path.join(bundleDir, 'manifest.hmac'), hmac, { mode: 0o600 });
+    const manifestDigest = createHash('sha256').update(manifest).digest('hex');
+    const hmacDigest = createHash('sha256').update(hmac).digest('hex');
+    await writeFile(path.join(bundleDir, 'manifest.sha256'),
+      manifestDigest + '  manifest.txt\n' + hmacDigest + '  manifest.hmac\n', { mode: 0o600 });
+
+    await writeFile(voicePath, 'tampered voice archive');
+    const result = spawnSync('bash', [restoreBundleScript], {
+      encoding: 'utf8',
+      timeout: 15_000,
+      env: {
+        ...process.env,
+        BACKUP_BUNDLE_DIR: bundleDir,
+        AGE_IDENTITY_FILE: identityFile,
+        RESTORE_DATABASE_URL: 'postgres://restore.invalid/never_opened',
+        RESTORE_CONFIRM_STAGING: stagingConfirmation,
+        RESTORE_OWNER_ROLE: 'vow_restore_owner_v4_media_tamper',
+        RESTORE_DESTINATION: destination,
+        BACKUP_MANIFEST_HMAC_SECRET: manifestSecret
+      }
+    });
+    assert.notEqual(result.status, 0);
+    assert.match(result.stderr, /private-media bundle artifact checksum does not match/);
+    await assert.rejects(readFile(destination));
+  } finally {
+    await rm(temporaryRoot, { recursive: true, force: true });
+  }
+});
+
 test('coordinated restore rejects a tampered bundled Privacy Ledger export before staging restore', async () => {
   const temporaryRoot = await mkdtemp(path.join(os.tmpdir(), 'vow-backup-ledger-tamper-'));
   const bundleDir = path.join(temporaryRoot, 'bundle');
