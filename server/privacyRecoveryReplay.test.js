@@ -143,6 +143,19 @@ test('stages gift consent withdrawal as an auditable event but rejects unapprove
   assert.equal(unsupportedClient.calls.length, 0, 'unapproved event types must fail before opening a transaction');
 });
 
+
+test('rejects gift-order consent withdrawal without its order resource before touching PostgreSQL', async () => {
+  const client = fakeClient();
+  await assert.rejects(stage(client, {
+    snapshotLedgerSequence: 0,
+    events: [event(1, {
+      event_type: 'gift_order_consent_withdrawn',
+      resource_ref: null
+    })]
+  }), /archive_invalid/);
+  assert.equal(client.calls.length, 0);
+});
+
 test('stages the new address-draft consent event without granting replay authority', async () => {
   const client = fakeClient();
   const result = await stage(client, {
