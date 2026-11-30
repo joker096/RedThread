@@ -105,7 +105,6 @@ test('replay grant script provisions only the reviewed PostgreSQL table and sequ
     await admin.query('CREATE ROLE ' + ownerRoleIdent + ' NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS');
     ownerRoleCreated = true;
     await admin.query('GRANT ' + ownerRoleIdent + ' TO ' + quoteIdentifier(adminRoleName) + ' WITH SET TRUE, INHERIT FALSE');
-    await admin.query('ALTER DATABASE ' + databaseIdent + ' OWNER TO ' + ownerRoleIdent);
     await admin.query('CREATE ROLE ' + replayRoleIdent + ' LOGIN NOINHERIT PASSWORD ' + quoteLiteral(replayPassword) +
       ' NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS');
     replayRoleCreated = true;
@@ -115,6 +114,9 @@ test('replay grant script provisions only the reviewed PostgreSQL table and sequ
     targetAdminUrl.pathname = '/' + databaseName;
     adminTarget = new Client({ connectionString: targetAdminUrl.toString() });
     await adminTarget.connect();
+    await adminTarget.query('GRANT CREATE ON SCHEMA public TO ' + ownerRoleIdent);
+    await adminTarget.query('GRANT USAGE ON SCHEMA public TO ' + replayRoleIdent);
+    await admin.query('GRANT CONNECT ON DATABASE ' + databaseIdent + ' TO ' + replayRoleIdent);
     await adminTarget.query('SET ROLE ' + ownerRoleIdent);
     for (const tableName of tables) {
       const idType = sequenceTables.has(tableName) ? 'bigserial' : 'integer';
