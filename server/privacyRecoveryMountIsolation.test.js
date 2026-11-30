@@ -35,6 +35,14 @@ test('a writable mount fails closed even when its parent mount is read-only', ()
   );
 });
 
+test('a writable nested mount below a read-only media root fails closed', () => {
+  const mountInfo = readonlyMounts + '\\n47 43 0:50 / /restore/media/photos/123e4567-e89b-42d3-a456-426614174001.jpg rw,relatime - ext4 /dev/overlaid-photo rw';
+  assert.throws(
+    () => assertPrivateMediaRootsReadOnly({ mountInfo, storageRoots: roots }),
+    /privacy_recovery_storage_descendant_mount_not_read_only:private_photo/
+  );
+});
+
 test('a writable L3 plaintext scratch mount fails closed', () => {
   const mountInfo = readonlyMounts + '\n47 46 0:50 / /restore/scratch/l3 rw,relatime - tmpfs tmpfs rw';
   assert.throws(
