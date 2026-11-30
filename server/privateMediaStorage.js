@@ -16,6 +16,7 @@ export async function ensurePrivateMediaStorageRoot(storageRoot, {
   }
   const root = path.resolve(storageRoot);
   const parsed = path.parse(root);
+  if (root === parsed.root) throw new Error('private_media_storage_root_unsafe');
   const segments = root.slice(parsed.root.length).split(path.sep).filter(Boolean);
   let current = parsed.root;
   const rootInfo = await lstat(current);
