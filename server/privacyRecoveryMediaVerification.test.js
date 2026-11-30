@@ -230,6 +230,60 @@ test('verification confirms gift order consent withdrawal, vault removal and pay
   assert.equal(calls.some(sql => sql.includes("event_type = 'consent_withdrawn'")), true);
 });
 
+test('verification rejects a gift order whose nested draft consent is still granted', async () => {
+  const orderId = '123e4567-e89b-42d3-a456-426614174041';
+  const occurredAt = new Date('2026-11-14T08:00:00.000Z');
+  const giftEvent = {
+    ...event,
+    event_type: 'gift_order_consent_withdrawn',
+    resource_ref: 'c'.repeat(64),
+    receipt_event_type: 'gift_order_consent_withdrawn',
+    effect_event_type: 'gift_order_consent_withdrawn',
+    event_digest: createHash('sha256').update(JSON.stringify([
+      '7', event.event_id, '1', 'gift_order_consent_withdrawn',
+      event.subject_ref, 'c'.repeat(64),
+      occurredAt.toISOString(), event.received_at.toISOString()
+    ])).digest('hex'),
+    outcome_code: 'gift_order_consent_withdrawn',
+    occurred_at: occurredAt,
+    resource_id: orderId,
+    purge_count: 0
+  };
+  const { pool } = makePool({
+    receiptRows: [giftEvent],
+    obligations: [],
+    completionRows: [],
+    profiles: [],
+    giftOrderRows: [{
+      recipient_id: event.subject_user_id,
+      status: 'cancelled',
+      consent_withdrawn_at: occurredAt,
+      address_vault_ref: null,
+      address_verified_at: null,
+      payment_status: 'voided'
+    }],
+    giftVaultRows: [],
+    giftDraftConsentRows: [{ action: 'granted' }],
+    giftAuditRows: [{
+      event_type: 'consent_withdrawn',
+      from_status: 'address_verified',
+      to_status: 'cancelled'
+    }]
+  });
+  await assert.rejects(
+    verifyPrivateMediaPrivacyRecovery({
+      pool, env: isolatedEnv,
+      storageRoots: {
+        private_photo: '/tmp', private_voice_intro: '/tmp',
+        identity_l3_media: '/tmp', identity_l3_temp: '/tmp'
+      },
+      verifyPhysicalAbsence: noPhysicalFilesystem,
+      snapshotLedgerSequence: 6, throughSequence: 7
+    }),
+    /privacy_recovery_verification_gift_order_address_draft_consent_active/
+  );
+});
+
 test('verification confirms ad consent is fully revoked and immutable history is appended', async () => {
   const occurredAt = new Date('2026-11-14T08:00:00.000Z');
   const adEvent = {
