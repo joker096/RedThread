@@ -33,6 +33,20 @@ CREATE TABLE privacy_events_v3 (
   )
 );
 
+-- Protect the replacement table before the old table (and its guards) is
+-- removed, so there is no append-only enforcement gap during table swap.
+CREATE TRIGGER privacy_events_v3_no_update
+BEFORE UPDATE ON privacy_events_v3
+BEGIN
+  SELECT RAISE(ABORT, 'privacy ledger events are append-only');
+END;
+
+CREATE TRIGGER privacy_events_v3_no_delete
+BEFORE DELETE ON privacy_events_v3
+BEGIN
+  SELECT RAISE(ABORT, 'privacy ledger events are append-only');
+END;
+
 INSERT INTO privacy_events_v3
   (sequence, event_id, schema_version, event_type, subject_ref, resource_ref,
    occurred_at, received_at, payload_sha256)
@@ -47,14 +61,4 @@ ALTER TABLE privacy_events_v3 RENAME TO privacy_events;
 CREATE INDEX privacy_events_subject_sequence_idx
   ON privacy_events(subject_ref, sequence);
 
-CREATE TRIGGER privacy_events_no_update
-BEFORE UPDATE ON privacy_events
-BEGIN
-  SELECT RAISE(ABORT, 'privacy ledger events are append-only');
-END;
-
-CREATE TRIGGER privacy_events_no_delete
-BEFORE DELETE ON privacy_events
-BEGIN
-  SELECT RAISE(ABORT, 'privacy ledger events are append-only');
-END;
+-- The renamed table retains the two scratch-table append-only triggers above.
