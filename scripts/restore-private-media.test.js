@@ -96,6 +96,25 @@ test('private media restore uses one immutable encrypted snapshot if the source 
   }
 });
 
+test('private media restore refuses group/world-readable backup or identity files', async () => {
+  const f = await fixture();
+  try {
+    await chmod(f.backup, 0o644);
+    const archiveResult = run(f);
+    assert.notEqual(archiveResult.status, 0);
+    assert.match(archiveResult.stderr, /private regular files/);
+    await assert.rejects(lstat(f.destination), { code: 'ENOENT' });
+    await chmod(f.backup, 0o600);
+    await chmod(f.identity, 0o644);
+    const identityResult = run(f);
+    assert.notEqual(identityResult.status, 0);
+    assert.match(identityResult.stderr, /private regular files/);
+    await assert.rejects(lstat(f.destination), { code: 'ENOENT' });
+  } finally {
+    await rm(f.root, { recursive: true, force: true });
+  }
+});
+
 test('private media restore refuses an existing destination without changing it', async () => {
   const f = await fixture();
   try {
