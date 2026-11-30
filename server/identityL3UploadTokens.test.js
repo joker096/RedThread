@@ -216,3 +216,24 @@ test('L3 consent withdrawal requires durable ACK before touching consent or medi
   assert.ok(route.includes('identity_l3_media_purge_jobs'));
   assert.ok(route.includes('INSERT INTO identity_l3_consent_events'));
 });
+
+test('L3 upload retains its published encrypted object when COMMIT outcome is ambiguous', () => {
+  const source = readFileSync(new URL('./index.js', import.meta.url), 'utf8');
+  const start = source.indexOf("app.post('/api/identity/l3/upload',");
+  const end = source.indexOf("app.get('/api/identity/l3/consent'", start);
+  assert.ok(start >= 0 && end > start, 'L3 upload route boundaries must exist');
+  const route = source.slice(start, end);
+  const catchIndex = route.indexOf('} catch (error) {');
+  assert.ok(catchIndex >= 0, 'L3 upload route must have an explicit failure path');
+  const failurePath = route.slice(catchIndex);
+
+  assert.ok(route.includes('committed = true;'), 'the response path must mark a confirmed commit');
+  assert.ok(failurePath.includes('if (storedObject && !committed)'), 'unconfirmed writes must be retained');
+  assert.match(failurePath, /Never unlink here/);
+  assert.match(failurePath, /orphan sweeper waits its age grace period/);
+  assert.equal(
+    /\\b(?:unlink|deleteIdentityL3Object)\\s*\\(/.test(failurePath),
+    false,
+    'the upload failure path must never delete an object after an ambiguous COMMIT'
+  );
+});
