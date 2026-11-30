@@ -476,3 +476,56 @@ test('executor replays ad consent revocation as a complete opt-out with immutabl
   ]);
   assert.ok(calls.some(call => call.sql.includes('INSERT INTO privacy_recovery_replay_receipts')));
 });
+
+
+test('executor rejects subject-only ad consent events carrying a resource reference', async () => {
+  const { createHmac } = await import('node:crypto');
+  const userId = '123e4567-e89b-42d3-a456-426614174080';
+  const eventId = '123e4567-e89b-42d3-a456-426614174081';
+  const key = 'ad-consent-resource-shape-test-key-long-enough';
+  const subjectRef = createHmac('sha256', key).update(userId, 'utf8').digest('hex');
+  const badEvent = {
+    ledger_sequence: '82', event_id: eventId, schema_version: 1,
+    event_type: 'ad_consent_revoked', subject_ref: subjectRef,
+    resource_ref: 'a'.repeat(64),
+    occurred_at: new Date('2026-11-14T08:00:00.000Z'),
+    received_at: new Date('2026-11-14T08:00:01.000Z')
+  };
+  const calls = [];
+  const client = {
+    async query(sql) {
+      calls.push(sql);
+      if (sql === 'BEGIN' || sql === 'ROLLBACK' || sql.includes('pg_advisory_xact_lock')) {
+        return { rowCount: null, rows: [] };
+      }
+      if (sql.includes('SELECT current_database() AS database_name')) return { rowCount: 1, rows: [{
+        database_name: 'vow_restore_test', database_role: 'vow_restore_runner'
+      }] };
+      if (sql.includes('FROM pg_roles r')) return { rowCount: 1, rows: [{
+        rolsuper: false, rolcreatedb: false, rolcreaterole: false, rolreplication: false,
+        rolbypassrls: false, rolcanlogin: true, has_role_memberships: false,
+        has_relation_write_privileges: false, has_column_write_privileges: false,
+        has_sequence_write_privileges: false, has_schema_create_privileges: false,
+        has_database_create_privilege: false
+      }] };
+      if (sql.includes('FROM privacy_recovery_replay_receipts')) return { rowCount: 0, rows: [] };
+      if (sql.includes('FROM privacy_recovery_events')) return { rowCount: 1, rows: [badEvent] };
+      throw new Error('unexpected_query:' + sql);
+    },
+    release() {}
+  };
+  await assert.rejects(
+    applyPrivateMediaPrivacyRecoveryEvent({
+      pool: { async connect() { return client; } },
+      mapping: {
+        sequence: '82', eventId, eventType: 'ad_consent_revoked',
+        status: 'matched', subjectUserId: userId, resourceId: null
+      },
+      env: isolatedEnv,
+      pseudonymKey: key
+    }),
+    /privacy_recovery_unexpected_resource_mapping/
+  );
+  assert.equal(calls.some(sql => sql.includes('INSERT INTO ad_consent_preferences')), false);
+  assert.ok(calls.includes('ROLLBACK'));
+});
