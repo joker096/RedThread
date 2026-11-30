@@ -24,13 +24,14 @@ BEGIN
            SELECT 1
              FROM public.privacy_recovery_events
             WHERE event_id = replay_event_id::uuid
-              AND event_type = 'gift_address_draft_consent_withdrawn'
+              AND event_type IN ('gift_address_draft_consent_withdrawn', 'gift_order_consent_withdrawn')
          ) THEN
         RAISE EXCEPTION 'privacy recovery replay withdrawal context is invalid'
           USING ERRCODE = '23514';
       END IF;
       -- The imported event already exists in the off-host Ledger. Its
-      -- validated local mapping must match this exact consent event.
+      -- validated local mapping must match this exact consent event or the
+      -- enclosing gift-order withdrawal that atomically caused it.
       RETURN NEW;
     END IF;
 
