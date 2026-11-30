@@ -52,6 +52,12 @@ if [[ "${#BACKUP_MANIFEST_HMAC_SECRET}" -lt 32 ]]; then
   echo "backup manifest HMAC secret must contain at least 32 characters" >&2
   exit 1
 fi
+
+# A snapshot must not contain a domain mutation whose Ledger event is still
+# only in the local intent/outbox. Drain all ACK-gated work before acquiring
+# the immutable external Ledger watermark.
+node "$SCRIPT_DIR/assert-privacy-ledger-backup-ready.mjs"
+
 BACKUP_ROOT="${BACKUP_DIR:-./backups/bundles}"
 SNAPSHOT_ID="${BACKUP_SNAPSHOT_ID:-$(date -u +%Y%m%dT%H%M%SZ)_$$}"
 if ! [[ "$SNAPSHOT_ID" =~ ^[A-Za-z0-9_-]{1,64}$ ]]; then
