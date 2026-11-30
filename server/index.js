@@ -2779,7 +2779,7 @@ app.post('/api/photos', validateRequestOrigin, requireSession, profileActionLimi
     }
     return res.status(422).json({ error: 'photo_rejected_by_automated_review' });
   }
-  let client, fileWriteAttempted=false, commitAttempted=false, uploadLockHeld=false;
+  let client, fileWriteCompleted=false, commitAttempted=false, uploadLockHeld=false;
   const uploadLockKey = 'private-media-upload:private_photo:' + id;
   try {
     client=await pool.connect();
@@ -2799,10 +2799,12 @@ app.post('/api/photos', validateRequestOrigin, requireSession, profileActionLimi
     if(!profile.rows[0]){await client.query('ROLLBACK');return res.status(404).json({error:'profile_not_found'});}
     if((profile.rows[0].photo_urls||[]).length>=6){await client.query('ROLLBACK');return res.status(400).json({error:'photo_limit_reached'});}
     const photoRoot = await ensurePrivateMediaStorageRoot(photoStorageDir, { create: true });
-    fileWriteAttempted = true;
     await writePrivateMediaFileDurably({
       filePath, storageRoot: photoRoot, mediaKind: 'private_photo', bytes: clean.buffer
     });
+    // Only claim ownership after O_EXCL publication succeeds. If the helper
+    // rejects EEXIST, outer rollback must never unlink the pre-existing object.
+    fileWriteCompleted = true;
     await client.query('INSERT INTO photo_assets (id,user_id,storage_path,mime_type,byte_size,width,height,review_status) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)',[id,req.authUser.id,filePath,clean.mimeType,clean.buffer.length,clean.width,clean.height,moderation.status]);
     if (moderation.status === 'approved') await client.query('INSERT INTO moderation_audit_log (action,target_type,target_id,reason,details) VALUES ($1,$2,$3,$4,$5::jsonb)', ['photo_ai_approved', 'photo', id, moderation.reason, JSON.stringify({ userId: req.authUser.id, engine: moderation.engine, confidence: moderation.confidence, flags: moderation.flags })]);
     await client.query("UPDATE profiles SET photo_urls=COALESCE(photo_urls,'{}') || ARRAY[$2]::text[],updated_at=statement_timestamp() WHERE user_id=$1",[req.authUser.id,photoUrl]);
@@ -2812,7 +2814,7 @@ app.post('/api/photos', validateRequestOrigin, requireSession, profileActionLimi
   } catch(error) {
     if (client && !await rollbackPooledTransaction(client)) client = null;
     const cleanup = await cleanupPrivateMediaUploadAfterFailure({
-      fileWriteAttempted, commitAttempted, filePath, unlinkFile: unlink
+      fileWriteCompleted, commitAttempted, filePath, unlinkFile: unlink
     });
     if (cleanup === 'retained_commit_outcome_unknown') {
       console.warn('Photo upload file retained for operator orphan reconciliation');
@@ -2852,7 +2854,7 @@ app.put('/api/profiles/me/voice-intro', validateRequestOrigin, requireSession, p
     const filePath = path.join(voiceIntroStorageDir, id + '.enc');
     const encrypted = encryptVoiceIntro(req.body, key);
     let client;
-    let fileWriteAttempted = false;
+    let fileWriteCompleted = false;
     let commitAttempted = false;
     let uploadLockHeld = false;
     const uploadLockKey = 'private-media-upload:private_voice_intro:' + id;
@@ -2893,10 +2895,12 @@ app.put('/api/profiles/me/voice-intro', validateRequestOrigin, requireSession, p
         [req.authUser.id]
       );
       await ensurePrivateVoiceIntroStorageDirectory();
-      fileWriteAttempted = true;
       await writePrivateMediaFileDurably({
         filePath, storageRoot: voiceIntroStorageDir, mediaKind: 'private_voice_intro', bytes: encrypted
       });
+      // The helper owns partial-write cleanup; outer cleanup owns only a file
+      // whose exclusive durable publication returned successfully.
+      fileWriteCompleted = true;
       if (previous.rows[0]?.storage_path) {
         await queuePrivateVoiceIntroPurges(client, [previous.rows[0].storage_path]);
       }
@@ -2918,7 +2922,7 @@ app.put('/api/profiles/me/voice-intro', validateRequestOrigin, requireSession, p
     } catch (error) {
       if (client && !await rollbackPooledTransaction(client)) client = null;
       const cleanup = await cleanupPrivateMediaUploadAfterFailure({
-        fileWriteAttempted, commitAttempted, filePath, unlinkFile: unlink
+        fileWriteCompleted, commitAttempted, filePath, unlinkFile: unlink
       });
       if (cleanup === 'retained_commit_outcome_unknown') {
         console.warn('Voice intro upload file retained for operator orphan reconciliation');
