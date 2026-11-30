@@ -103,6 +103,7 @@ test('restore target refuses a role with any elevated or write capability', asyn
     { rolbypassrls: true },
     { rolcanlogin: false },
     { has_role_memberships: true },
+    { has_role_grantees: true },
     { has_relation_write_privileges: true },
     { has_column_write_privileges: true },
     { has_sequence_write_privileges: true },
