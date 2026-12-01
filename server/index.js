@@ -1265,7 +1265,6 @@ app.post('/api/auth/google', validateRequestOrigin, authLimiter, requireDatabase
   }
 
   let client;
-  let discardClientError = null;
   try {
     client = await pool.connect();
     await client.query('BEGIN');
@@ -1326,14 +1325,17 @@ app.post('/api/auth/google', validateRequestOrigin, authLimiter, requireDatabase
     });
   } catch (error) {
     if (client) {
-      try { await client.query('ROLLBACK'); }
-      catch (rollbackError) { error.rollbackError = rollbackError; discardClientError = error; }
+      // A failed COMMIT has an unknown outcome. ROLLBACK may succeed as a
+      // no-op after a committed transaction, so discard every client from this
+      // transaction error path rather than returning it to the pool.
+      client.release(error);
+      client = null;
     }
     if (error?.code === '23505') return res.status(409).json({ error: 'google_account_exists' });
     console.error('Google sign-in failed:', error?.message || 'unknown error');
     return res.status(500).json({ error: 'google_sign_in_failed' });
   } finally {
-    client?.release(discardClientError || undefined);
+    client?.release();
   }
 });
 
