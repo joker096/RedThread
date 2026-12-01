@@ -64,7 +64,9 @@ test('runtime database role migration grants DML but not ownership, DDL or trunc
   assert.match(boundary, /has_table_privilege[\s\S]*non-DML table privileges/);
   assert.match(boundary, /aclexplode\(COALESCE\(c\.relacl, acldefault\('S', c\.relowner\)\)\)[\s\S]*sequence UPDATE privilege/);
   assert.match(boundary, /unexpected direct function EXECUTE grants/);
-  assert.match(boundary, /REVOKE EXECUTE ON ALL FUNCTIONS IN SCHEMA public FROM PUBLIC/);
+  assert.match(boundary, /REVOKE EXECUTE ON ALL FUNCTIONS IN SCHEMA %I FROM PUBLIC/);
+  assert.match(boundary, /n\.nspname <> 'information_schema'[\s\S]*n\.nspname NOT LIKE 'pg_%'[\s\S]*has_function_privilege\(runtime_oid/);
+  assert.match(boundary, /pg_default_acl[\s\S]*acl\.grantee = 0::oid[\s\S]*schema-specific default function EXECUTE grants/);
   assert.match(boundary, /ALTER DEFAULT PRIVILEGES/);
   assert.match(boundary, /REVOKE EXECUTE ON FUNCTIONS FROM PUBLIC/);
   assert.match(boundary, /effective function EXECUTE privilege/);
@@ -76,7 +78,7 @@ test('runtime database role migration grants DML but not ownership, DDL or trunc
   assert.match(loginBoundary, /pg_largeobject_metadata[\s\S]*lom\.lomowner/);
   assert.match(loginBoundary, /has_database_privilege\(login_oid[\s\S]*'TEMP'/);
   assert.match(loginBoundary, /has_sequence_privilege\(login_oid[\s\S]*'UPDATE'/);
-  assert.match(loginBoundary, /has_function_privilege\(login_oid[\s\S]*'EXECUTE'/);
+  assert.match(loginBoundary, /n\.nspname <> 'information_schema'[\s\S]*n\.nspname NOT LIKE 'pg_%'[\s\S]*has_function_privilege\(login_oid[\s\S]*'EXECUTE'/);
 });
 
 test('runtime login provisioning uses an interactive password prompt and grants CONNECT to its own database', async () => {
@@ -99,7 +101,8 @@ test('runtime login provisioning uses an interactive password prompt and grants 
   assert.match(provision, /has_schema_privilege[\s\S]*'CREATE'/);
   assert.match(provision, /has_table_privilege[\s\S]*'TRUNCATE'/);
   assert.match(provision, /has_sequence_privilege[\s\S]*'UPDATE'/);
-  assert.match(provision, /has_function_privilege[\s\S]*'EXECUTE'/);
+  assert.match(provision, /n\.nspname <> 'information_schema'[\s\S]*n\.nspname NOT LIKE 'pg_%'[\s\S]*has_function_privilege\('vow_app_runtime_login'[\s\S]*'EXECUTE'/);
+  assert.match(provision, /pg_default_acl[\s\S]*acl\.grantee = 0::oid[\s\S]*'EXECUTE'/);
   assert.doesNotMatch(provision, /POSTGRES_PASSWORD|VOW_RUNTIME_DATABASE_URL/);
 
   const runbook = await readFile(new URL('docs/OPERATIONS_BACKUPS.md', root), 'utf8');
@@ -169,14 +172,14 @@ test('migrated runtime role is DML-only and receives default privileges', {
     );
     assert.equal(databasePrivileges.rows[0].can_create_database_objects, false);
     assert.equal(databasePrivileges.rows[0].can_create_temp_objects, false);
-    const executablePublicFunctions = await client.query(
+    const executableApplicationFunctions = await client.query(
       `SELECT count(*) AS count
          FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
-        WHERE n.nspname = 'public'
+        WHERE n.nspname <> 'information_schema' AND n.nspname NOT LIKE 'pg_%'
           AND has_function_privilege('vow_app_runtime', p.oid, 'EXECUTE')`
     );
-    assert.equal(Number(executablePublicFunctions.rows[0].count), 0,
-      'runtime must not inherit EXECUTE on any public-schema function');
+    assert.equal(Number(executableApplicationFunctions.rows[0].count), 0,
+      'runtime must not inherit EXECUTE on any application-schema function');
     const executableDefinerFunctions = await client.query(
       `SELECT count(*) AS count
          FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace

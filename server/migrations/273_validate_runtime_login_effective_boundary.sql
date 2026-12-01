@@ -124,15 +124,8 @@ BEGIN
     SELECT 1
       FROM pg_proc p
       JOIN pg_namespace n ON n.oid = p.pronamespace
-     WHERE n.nspname = 'public'
-       AND has_function_privilege(login_oid, p.oid, 'EXECUTE')
-  ) OR EXISTS (
-    SELECT 1
-      FROM pg_proc p
-      JOIN pg_namespace n ON n.oid = p.pronamespace
      WHERE n.nspname <> 'information_schema'
        AND n.nspname NOT LIKE 'pg_%'
-       AND p.prosecdef
        AND has_function_privilege(login_oid, p.oid, 'EXECUTE')
   ) THEN
     RAISE EXCEPTION 'vow_app_runtime_login has application function EXECUTE privilege';

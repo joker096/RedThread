@@ -76,9 +76,13 @@ SELECT CASE
                            WHERE c.relkind = 'S'
                              AND has_sequence_privilege('vow_app_runtime_login', c.oid, 'UPDATE'))
           AND NOT EXISTS (SELECT 1 FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
-                           WHERE (n.nspname = 'public'
-                               OR (n.nspname <> 'information_schema' AND n.nspname NOT LIKE 'pg_%' AND p.prosecdef))
+                           WHERE n.nspname <> 'information_schema' AND n.nspname NOT LIKE 'pg_%'
                              AND has_function_privilege('vow_app_runtime_login', p.oid, 'EXECUTE'))
+          AND NOT EXISTS (SELECT 1 FROM pg_default_acl d
+                           CROSS JOIN LATERAL aclexplode(d.defaclacl) acl
+                           WHERE d.defaclrole = (SELECT oid FROM pg_roles WHERE rolname = current_user)
+                             AND d.defaclobjtype = 'f' AND acl.grantee = 0::oid
+                             AND acl.privilege_type = 'EXECUTE')
          THEN 'true' ELSE 'false'
        END AS runtime_login_boundary_valid
 \gset

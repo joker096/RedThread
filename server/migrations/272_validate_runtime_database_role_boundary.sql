@@ -10,7 +10,18 @@ $database_acl$;
 -- Function EXECUTE is PUBLIC by default too. Runtime must not inherit it for
 -- application-schema functions, so remove existing PUBLIC grants before the
 -- effective-privilege assertions below.
-REVOKE EXECUTE ON ALL FUNCTIONS IN SCHEMA public FROM PUBLIC;
+DO $function_acl$
+DECLARE
+  schema_name text;
+BEGIN
+  FOR schema_name IN
+    SELECT nspname FROM pg_namespace
+     WHERE nspname <> 'information_schema' AND nspname NOT LIKE 'pg_%'
+  LOOP
+    EXECUTE format('REVOKE EXECUTE ON ALL FUNCTIONS IN SCHEMA %I FROM PUBLIC', schema_name);
+  END LOOP;
+END;
+$function_acl$;
 
 -- Future functions created by the migration owner must not regain PUBLIC EXECUTE.
 DO $function_defaults$
@@ -115,7 +126,8 @@ BEGIN
     SELECT 1
       FROM pg_proc p
       JOIN pg_namespace n ON n.oid = p.pronamespace
-     WHERE n.nspname = 'public'
+     WHERE n.nspname <> 'information_schema'
+       AND n.nspname NOT LIKE 'pg_%'
        AND has_function_privilege(runtime_oid, p.oid, 'EXECUTE')
   ) THEN
     RAISE EXCEPTION 'vow_app_runtime has effective function EXECUTE privilege';
@@ -133,6 +145,18 @@ BEGIN
        AND has_function_privilege(runtime_oid, p.oid, 'EXECUTE')
   ) THEN
     RAISE EXCEPTION 'vow_app_runtime can execute SECURITY DEFINER functions';
+  END IF;
+
+  IF EXISTS (
+    SELECT 1
+      FROM pg_default_acl d
+      CROSS JOIN LATERAL aclexplode(d.defaclacl) acl
+     WHERE d.defaclrole = (SELECT oid FROM pg_roles WHERE rolname = current_user)
+       AND d.defaclobjtype = 'f'
+       AND acl.grantee = 0::oid
+       AND acl.privilege_type = 'EXECUTE'
+  ) THEN
+    RAISE EXCEPTION 'migration owner has schema-specific default function EXECUTE grants to PUBLIC';
   END IF;
 
   IF EXISTS (
