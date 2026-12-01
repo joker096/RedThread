@@ -259,6 +259,16 @@ the protected tables. The existing shared-superuser runtime configuration
 must be replaced by least-privilege runtime logins before this mechanism can
 be considered an effective operator boundary.
 
+The repository now includes `scripts/provision-privacy-recovery-operator.sql` for this one-time DBA step. Run it only against the intended database after migration 270, using a fresh role name and an administrator connection that is not retained by the application:
+
+```bash
+psql "$OPERATOR_DATABASE_URL" -X -v ON_ERROR_STOP=1 \
+  -v operator_login=vow_privacy_operator_incident01 \
+  -f scripts/provision-privacy-recovery-operator.sql
+```
+
+The script creates a new `LOGIN NOINHERIT` role with no elevated attributes, prompts interactively for its password (so the secret is not placed in command arguments or shell history), grants only the operator group with `SET TRUE` and `INHERIT FALSE`, and grants database CONNECT. It refuses an existing login, rejects unsafe group attributes, and verifies that the login has exactly that one membership, that no other login can assume the operator group, and that the login is not an owner of the protected queue/audit relations. If verification fails, do not use the login; revoke the membership and drop the new role through the DBA process. Keep the operator credential separate from every API, worker, migration, backup and bootstrap credential.
+
 The only supported state resets are the SECURITY DEFINER functions
 `requeue_privacy_recovery_ledger_outbox` and
 `requeue_identity_l3_media_purge_job`. They require the original login
