@@ -640,14 +640,14 @@ test('verification is restricted to explicitly isolated non-production restores'
 });
 
 
-test('verification rolls back after a lost BEGIN acknowledgement and destroys a connection if rollback also fails', async () => {
+test('verification destroys its client after a lost BEGIN acknowledgement without issuing ROLLBACK', async () => {
   const calls = [];
   let releasedWith = null;
+  const failure = new Error('begin_acknowledgement_lost');
   const client = {
     async query(sql) {
       calls.push(sql);
-      if (sql.startsWith('BEGIN TRANSACTION')) throw new Error('begin_acknowledgement_lost');
-      if (sql === 'ROLLBACK') throw new Error('rollback_connection_lost');
+      if (sql.startsWith('BEGIN TRANSACTION')) throw failure;
       throw new Error('unexpected_query_after_failed_begin');
     },
     release(error) { releasedWith = error || null; }
@@ -662,9 +662,42 @@ test('verification rolls back after a lost BEGIN acknowledgement and destroys a 
     }),
     /begin_acknowledgement_lost/
   );
-  assert.equal(calls[0], 'BEGIN TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY');
-  assert.equal(calls[1], 'ROLLBACK',
-    'a BEGIN whose acknowledgement is lost may still have opened a transaction');
-  assert.equal(releasedWith?.message, 'rollback_connection_lost',
-    'a connection with uncertain transaction state must be destroyed');
+  assert.deepEqual(calls, ['BEGIN TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY']);
+  assert.equal(releasedWith, failure);
+});
+
+test('verification destroys its client after an ambiguous COMMIT without issuing ROLLBACK', async () => {
+  const { pool, calls } = makePool();
+  const originalConnect = pool.connect.bind(pool);
+  const failure = new Error('verification_commit_ack_lost');
+  let releasedWith = null;
+  pool.connect = async () => {
+    const client = await originalConnect();
+    const originalQuery = client.query.bind(client);
+    client.query = async sql => {
+      if (sql === 'COMMIT') {
+        calls.push('COMMIT_ATTEMPT');
+        throw failure;
+      }
+      return originalQuery(sql);
+    };
+    client.release = error => { calls.push('RELEASE'); releasedWith = error || null; };
+    return client;
+  };
+  await assert.rejects(
+    verifyPrivateMediaPrivacyRecovery({
+      pool, env: isolatedEnv,
+      storageRoots: {
+        private_photo: '/tmp', private_voice_intro: '/tmp',
+        identity_l3_media: '/tmp', identity_l3_temp: '/tmp'
+      },
+      verifyPhysicalAbsence: noPhysicalFilesystem,
+      snapshotLedgerSequence: 6,
+      throughSequence: 7
+    }),
+    /verification_commit_ack_lost/
+  );
+  assert.equal(calls.includes('COMMIT_ATTEMPT'), true);
+  assert.equal(calls.includes('ROLLBACK'), false);
+  assert.equal(releasedWith, failure);
 });
