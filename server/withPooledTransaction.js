@@ -21,6 +21,7 @@ export async function rollbackPooledTransaction(client) {
 export async function withPooledTransaction(pool, callback) {
   const client = await pool.connect();
   let transactionOpen = false;
+  let commitAttempted = false;
   let releaseError;
 
   try {
@@ -34,17 +35,25 @@ export async function withPooledTransaction(pool, callback) {
     }
 
     const result = await callback(client);
+    // Once COMMIT has been sent, its outcome can be unknown if the response is
+    // lost. A subsequent ROLLBACK may succeed as a no-op after a committed
+    // transaction, so it cannot prove that the original transaction aborted.
+    commitAttempted = true;
     await client.query('COMMIT');
     transactionOpen = false;
     return result;
   } catch (error) {
-    if (transactionOpen) {
+    if (commitAttempted) {
+      // node-postgres destroys a client released with an error. Never return a
+      // connection whose COMMIT outcome could not be established to the pool.
+      releaseError = error;
+      transactionOpen = false;
+    } else if (transactionOpen) {
       try {
         await client.query('ROLLBACK');
         transactionOpen = false;
       } catch (rollbackError) {
-        // node-postgres destroys a client released with an error. Never hand a
-        // connection with an open/unknown transaction to another request.
+        // Never hand a connection with an open/unknown transaction to another request.
         releaseError = rollbackError;
       }
     }
