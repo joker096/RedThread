@@ -82,6 +82,12 @@ test('runtime login provisioning uses an interactive password prompt and grants 
   assert.match(provision, /NOT EXISTS/);
   assert.match(provision, /FROM pg_class/);
   assert.doesNotMatch(provision, /POSTGRES_PASSWORD|VOW_RUNTIME_DATABASE_URL/);
+
+  const runbook = await readFile(new URL('docs/OPERATIONS_BACKUPS.md', root), 'utf8');
+  assert.ok(runbook.includes('PRIVACY_RECOVERY_WRITER_LOCK_FILE=/var/lib/vow-privacy-admission/writers.lock'),
+    'operator examples must use the persistent writer-admission lock path');
+  assert.ok(!runbook.includes('PRIVACY_RECOVERY_WRITER_LOCK_FILE=/run/vow-privacy/writers.lock'),
+    'volatile /run lock paths can lose the maintenance marker after reboot');
 });
 
 
