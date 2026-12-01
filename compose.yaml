@@ -318,6 +318,7 @@ services:
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
     environment:
+      PRIVATE_MEDIA_REQUIRE_MOUNT: "true"
       <<: *privacy-admission-env
       DATABASE_URL: ${VOW_RUNTIME_DATABASE_URL:-}
       PGSSL: "${PGSSL:-false}"
@@ -349,6 +350,7 @@ services:
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
     environment:
+      PRIVATE_MEDIA_REQUIRE_MOUNT: "true"
       <<: *privacy-admission-env
       DATABASE_URL: ${VOW_RUNTIME_DATABASE_URL:-}
       PGSSL: "${PGSSL:-false}"
@@ -381,6 +383,7 @@ services:
     security_opt: ["no-new-privileges:true"]
     read_only: true
     environment:
+      PRIVATE_MEDIA_REQUIRE_MOUNT: "true"
       <<: *privacy-admission-env
       DATABASE_URL: ${VOW_RUNTIME_DATABASE_URL:-}
       PGSSL: "${PGSSL:-false}"
@@ -416,6 +419,7 @@ services:
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
     environment:
+      PRIVATE_MEDIA_REQUIRE_MOUNT: "true"
       <<: *privacy-admission-env
       DATABASE_URL: ${VOW_RUNTIME_DATABASE_URL:-}
       PGSSL: "${PGSSL:-false}"
@@ -447,6 +451,7 @@ services:
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
     environment:
+      PRIVATE_MEDIA_REQUIRE_MOUNT: "true"
       <<: *privacy-admission-env
       NODE_ENV: production
       API_PORT: "3001"
