@@ -111,13 +111,15 @@ export async function applyPrivateMediaPrivacyRecoveryEvent({
   assertPrivacyRecoveryRestoreTargetConfig(env);
   const client = await pool.connect();
   let transactionOpen = false;
+  let commitAttempted = false;
   let releaseError;
   let replayEffectResourceId = null;
   let purgeQueueName = null;
   let purgeStoragePaths = [];
   try {
     transactionOpen = true; // BEGIN may have reached PostgreSQL even if its acknowledgement is lost.
-    await client.query('BEGIN');
+    try { await client.query('BEGIN'); }
+    catch (error) { releaseError = error; throw error; }
     await assertPrivacyRecoveryReplayTarget(client, env);
 
     // Serialize retries by immutable event identity and sequence. Evidence
@@ -151,8 +153,10 @@ export async function applyPrivateMediaPrivacyRecoveryEvent({
           receipt.event_type !== mapping.eventType) {
         throw new Error('privacy_recovery_replay_receipt_conflict');
       }
+      commitAttempted = true;
       await client.query('COMMIT');
       transactionOpen = false;
+      commitAttempted = false;
       return { applied: false, alreadyApplied: true, outcome: receipt.outcome_code };
     }
 
@@ -529,11 +533,14 @@ export async function applyPrivateMediaPrivacyRecoveryEvent({
         [JSON.stringify(obligations)]
       );
     }
+    commitAttempted = true;
     await client.query('COMMIT');
     transactionOpen = false;
+    commitAttempted = false;
     return { applied: true, alreadyApplied: false, outcome };
   } catch (error) {
-    if (transactionOpen) {
+    if (commitAttempted || releaseError) releaseError ||= error;
+    else if (transactionOpen) {
       try { await client.query('ROLLBACK'); }
       catch (rollbackError) { releaseError = rollbackError; }
     }
