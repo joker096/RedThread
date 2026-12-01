@@ -53,7 +53,8 @@ async function syncPrivateMediaDirectory(root) {
 /**
  * Publish a generated private-media object durably before its database reference
  * can be committed. Both file contents and the containing directory entry are
- * fsynced; partial files are removed if any step fails.
+ * fsynced; partial files are removed only when they have a single link. Unsafe
+ * hardlinked objects are retained for explicit investigation.
  */
 export async function writePrivateMediaFileDurably({
   filePath, storageRoot, mediaKind, bytes,
