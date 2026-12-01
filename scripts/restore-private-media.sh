@@ -14,6 +14,7 @@ command -v python3 >/dev/null 2>&1 || { echo "python3 is required for safe archi
 CHECKSUM_FILE="${CHECKSUM_FILE:-${ARCHIVE_FILE}.sha256}"
 MAX_ENCRYPTED_ARCHIVE_BYTES="${RESTORE_MAX_ENCRYPTED_ARCHIVE_BYTES:-21474836480}"
 MAX_UNPACKED_MEDIA_BYTES="${RESTORE_MAX_UNPACKED_MEDIA_BYTES:-21474836480}"
+MAX_MEDIA_FILE_BYTES="${RESTORE_MAX_MEDIA_FILE_BYTES:-2147483648}"
 MAX_MEDIA_ENTRIES="${RESTORE_MAX_MEDIA_ENTRIES:-1000000}"
 if ! [[ "$MAX_ENCRYPTED_ARCHIVE_BYTES" =~ ^[1-9][0-9]{0,12}$ ]] ||
    (( MAX_ENCRYPTED_ARCHIVE_BYTES > 1099511627776 )); then
@@ -23,6 +24,11 @@ fi
 if ! [[ "$MAX_UNPACKED_MEDIA_BYTES" =~ ^[1-9][0-9]{0,12}$ ]] ||
    (( MAX_UNPACKED_MEDIA_BYTES > 1099511627776 )); then
   echo "RESTORE_MAX_UNPACKED_MEDIA_BYTES must be between 1 byte and 1 TiB" >&2
+  exit 1
+fi
+if ! [[ "$MAX_MEDIA_FILE_BYTES" =~ ^[1-9][0-9]{0,12}$ ]] ||
+   (( MAX_MEDIA_FILE_BYTES > 1099511627776 )); then
+  echo "RESTORE_MAX_MEDIA_FILE_BYTES must be between 1 byte and 1 TiB" >&2
   exit 1
 fi
 if ! [[ "$MAX_MEDIA_ENTRIES" =~ ^[1-9][0-9]{0,7}$ ]] ||
@@ -124,6 +130,7 @@ age --decrypt --identity /proc/self/fd/7 "$archive_snapshot" |
 import posixpath, sys, tarfile
 max_unpacked_bytes = int(sys.argv[1])
 max_entries = int(sys.argv[2])
+max_file_bytes = int(sys.argv[3])
 seen = {}
 entry_count = 0
 total_file_bytes = 0
@@ -148,10 +155,16 @@ try:
                 raise ValueError("invalid archive root member")
             if normalized.startswith("../") or normalized == ".." or normalized.startswith("/"):
                 raise ValueError("archive member escapes staging directory")
+            sparse_pax = any(key.startswith("GNU.sparse.") or key == "SCHILY.realsize"
+                             for key in member.pax_headers)
+            if member.sparse is not None or sparse_pax:
+                raise ValueError("archive contains a sparse file or sparse extension")
             if not (member.isdir() or member.isfile()):
                 raise ValueError("archive contains a link or special filesystem entry")
             if member.isfile():
-                if member.size < 0 or member.size > max_unpacked_bytes - total_file_bytes:
+                if member.size < 0 or member.size > max_file_bytes:
+                    raise ValueError("archive member exceeds the configured per-file size limit")
+                if member.size > max_unpacked_bytes - total_file_bytes:
                     raise ValueError("archive exceeds the configured unpacked media size limit")
                 total_file_bytes += member.size
             if normalized in seen:
@@ -168,7 +181,7 @@ try:
 except Exception as error:
     print("private media archive validation failed: " + str(error), file=sys.stderr)
     sys.exit(1)
-' "$MAX_UNPACKED_MEDIA_BYTES" "$MAX_MEDIA_ENTRIES"
+' "$MAX_UNPACKED_MEDIA_BYTES" "$MAX_MEDIA_ENTRIES" "$MAX_MEDIA_FILE_BYTES"
 
 destination_parent="$(dirname -- "$RESTORE_DESTINATION")"
 destination_name="$(basename -- "$RESTORE_DESTINATION")"
