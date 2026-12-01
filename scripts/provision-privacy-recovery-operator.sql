@@ -73,6 +73,11 @@ SELECT CASE
           )
           AND NOT EXISTS (
             SELECT 1
+              FROM pg_auth_members m
+             WHERE m.roleid = (SELECT oid FROM pg_roles WHERE rolname = :'operator_login')
+          )
+          AND NOT EXISTS (
+            SELECT 1
               FROM pg_class c
              WHERE c.relkind IN ('r','p','v','m','S','f')
                AND c.relname IN (
