@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, mkdir, rm, writeFile, utimes, access, symlink, link } from 'node:fs/promises';
+import { mkdtemp, mkdir, rm, writeFile, utimes, access, symlink, link, chmod, stat } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { sweepPrivateMediaOrphans, PRIVATE_MEDIA_ORPHAN_MAX_AGE_MS } from './privateMediaOrphanSweep.js';
@@ -65,6 +65,23 @@ function makePool({
   };
   return pool;
 }
+
+test('orphan sweep enforces private permissions on both media roots', async () => {
+  const f = await fixture();
+  try {
+    await chmod(f.photoRoot, 0o755);
+    await chmod(f.voiceRoot, 0o750);
+    const result = await sweepPrivateMediaOrphans(makePool(), {
+      photoStorageRoot: f.photoRoot,
+      voiceIntroStorageRoot: f.voiceRoot
+    });
+    assert.deepEqual(result, { scanned: 0, deleted: 0, skipped: 0, failures: 0 });
+    assert.equal((await stat(f.photoRoot)).mode & 0o077, 0);
+    assert.equal((await stat(f.voiceRoot)).mode & 0o077, 0);
+  } finally {
+    await rm(f.base, { recursive: true, force: true });
+  }
+});
 
 test('orphan sweep removes only stale unreferenced generated photo and voice objects', async () => {
   const f = await fixture();
