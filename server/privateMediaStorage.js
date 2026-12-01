@@ -1,5 +1,5 @@
 import { constants } from 'node:fs';
-import { chmod, lstat, mkdir, open, realpath, unlink } from 'node:fs/promises';
+import { chmod, lstat, mkdir, open, readFile, realpath, unlink } from 'node:fs/promises';
 import path from 'node:path';
 
 const UUID = '[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}';
@@ -8,13 +8,37 @@ const FILE_NAMES = Object.freeze({
   private_voice_intro: new RegExp('^' + UUID + '\\.enc$', 'i')
 });
 
+export async function assertPrivateMediaStorageMount(storageRoot) {
+  if (typeof storageRoot !== 'string' || !storageRoot.trim()) {
+    throw new TypeError('private_media_storage_root_required');
+  }
+  const expected = path.resolve(storageRoot);
+  let mountInfo;
+  try { mountInfo = await readFile('/proc/self/mountinfo', 'utf8'); }
+  catch { throw new Error('private_media_storage_mount_check_failed'); }
+  const mountPoints = mountInfo.split('\\n').flatMap(line => {
+    const fields = line.split(' ');
+    if (fields.length < 5) return [];
+    const decoded = fields[4].replace(/\\\\([0-7]{3})/g, (_match, octal) =>
+      String.fromCharCode(Number.parseInt(octal, 8))
+    );
+    return [decoded];
+  });
+  if (!mountPoints.includes(expected)) {
+    throw new Error('private_media_storage_mount_missing');
+  }
+  return true;
+}
+
 export async function ensurePrivateMediaStorageRoot(storageRoot, {
-  create = false, mode = 0o700
+  create = false, mode = 0o700,
+  requireMount = process.env.NODE_ENV === 'production'
 } = {}) {
   if (typeof storageRoot !== 'string' || !storageRoot.trim()) {
     throw new TypeError('private_media_storage_root_required');
   }
   const root = path.resolve(storageRoot);
+  if (requireMount) await assertPrivateMediaStorageMount(root);
   const parsed = path.parse(root);
   if (root === parsed.root) throw new Error('private_media_storage_root_unsafe');
   const segments = root.slice(parsed.root.length).split(path.sep).filter(Boolean);
