@@ -244,6 +244,20 @@ test('L3 storage encrypts streams and decrypts only authenticated content', asyn
   });
 });
 
+test('L3 keyring retains legacy V2 decryption through the explicit legacy key', async () => {
+  await withStorage(async root => {
+    const legacy = Buffer.from('8f'.repeat(32), 'hex');
+    const plaintext = Buffer.from('existing V2 identity evidence');
+    const stored = await storeIdentityL3Stream({ source: Readable.from([plaintext]), root, key: legacy });
+    const keyring = parseIdentityL3EncryptionKeyring({
+      keyringValue: JSON.stringify({ current: 'a1'.repeat(32) }),
+      activeKeyId: 'current',
+      legacyKeyValue: '8f'.repeat(32)
+    });
+    assert.deepEqual(await collect(await openIdentityL3Stream({ objectKey: stored.objectKey, root, key: keyring })), plaintext);
+  });
+});
+
 test('L3 versioned envelope selects key IDs and supports staged key rotation', async () => {
   await withStorage(async root => {
     const oldKey = '8f'.repeat(32);

@@ -661,7 +661,11 @@ export async function runIdentityL3PurgeOnce(pool, {
 async function main() {
   const purgeOnly = process.argv.includes('--purge-only');
   if (!process.env.DATABASE_URL) throw new Error('DATABASE_URL is required for the identity L3 worker');
-  if (!process.env.IDENTITY_L3_STORAGE_DIR || (!purgeOnly && (!process.env.IDENTITY_L3_TEMP_DIR || !process.env.IDENTITY_L3_ENCRYPTION_KEY))) {
+  const hasL3EncryptionConfig = Boolean(
+    (process.env.IDENTITY_L3_ENCRYPTION_KEYRING && process.env.IDENTITY_L3_ACTIVE_KEY_ID) ||
+    process.env.IDENTITY_L3_ENCRYPTION_KEY
+  );
+  if (!process.env.IDENTITY_L3_STORAGE_DIR || (!purgeOnly && (!process.env.IDENTITY_L3_TEMP_DIR || !hasL3EncryptionConfig))) {
     throw new Error('identity L3 encrypted storage is not configured');
   }
   if (!purgeOnly) {
