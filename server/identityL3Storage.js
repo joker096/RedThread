@@ -544,6 +544,9 @@ export async function deleteIdentityL3Object({ objectKey, root }) {
     if (!stat.isFile() || stat.isSymbolicLink()) {
       throw new IdentityL3StorageError('l3_storage_object_invalid');
     }
+    if (stat.nlink !== 1) {
+      throw new IdentityL3StorageError('l3_storage_object_hardlinked');
+    }
     await unlink(objectPath);
     // Persist the directory entry removal before the caller clears its DB reference.
     const directoryHandle = await open(directory, constants.O_RDONLY);
