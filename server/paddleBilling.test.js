@@ -3266,3 +3266,20 @@ test('manual Paddle reconciliation requires later refund-scope evidence only whe
   assert.match(indexSource, /refund_scope_requires_provider_verified_reconciliation/,
     'unknown refund scope must remain blocked until later verified provider evidence exists');
 });
+
+
+test('Google sign-in destroys the transaction client after an ambiguous COMMIT', async () => {
+  const source = await readFile(new URL('./index.js', import.meta.url), 'utf8');
+  const start = source.indexOf("app.post('/api/auth/google'");
+  const end = source.indexOf("app.post('/api/auth/register'", start + 10);
+  assert.ok(start >= 0 && end > start, 'expected a bounded Google sign-in route');
+  const route = source.slice(start, end);
+  const catchStart = route.lastIndexOf('} catch (error) {');
+  const finallyStart = route.indexOf('} finally {', catchStart);
+  assert.ok(catchStart >= 0 && finallyStart > catchStart);
+  const errorPath = route.slice(catchStart, finallyStart);
+  assert.match(errorPath, /client\.release\(error\);\s*client = null;/,
+    'transaction failures must destroy the client even if a following ROLLBACK could succeed as a no-op');
+  assert.doesNotMatch(errorPath, /query\(['"]ROLLBACK['"]\)/,
+    'do not infer that the transaction aborted from a successful ROLLBACK after a failed COMMIT');
+});
