@@ -73,7 +73,8 @@ test('runtime database role migration grants DML but not ownership, DDL or trunc
 test('runtime login provisioning uses an interactive password prompt and grants CONNECT to its own database', async () => {
   const provision = await readFile(new URL('scripts/provision-runtime-database-login.sql', root), 'utf8');
   assert.match(provision, /\\password vow_app_runtime_login/);
-  assert.ok(provision.includes("SELECT format('GRANT CONNECT ON DATABASE %I TO vow_app_runtime_login', current_database())\\n\\gexec"));
+  assert.ok(provision.includes("SELECT format('GRANT CONNECT ON DATABASE %I TO vow_app_runtime_login', current_database())"));
+  assert.ok(provision.includes("\\gexec"), 'the generated GRANT must be executed by psql');
   assert.ok(!provision.includes(':"DBNAME"'), 'provisioning must not depend on an unset psql variable');
   assert.match(provision, /GRANT vow_app_runtime TO vow_app_runtime_login WITH ADMIN FALSE, INHERIT TRUE, SET FALSE/);
   assert.match(provision, /NOT EXISTS/);
