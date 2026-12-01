@@ -1,3 +1,12 @@
+-- Runtime receives DML privileges only. PostgreSQL grants TEMP to PUBLIC on a
+-- newly created database by default; role-level ACLs cannot deny that inherited
+-- privilege, so remove the database-wide PUBLIC grant before validating runtime.
+DO $database_acl$
+BEGIN
+  EXECUTE format('REVOKE TEMPORARY ON DATABASE %I FROM PUBLIC', current_database());
+END;
+$database_acl$;
+
 -- A pre-existing role must not smuggle in ownership, inherited memberships or
 -- privileges outside the reviewed DML boundary. The only permitted member is
 -- the dedicated runtime login, with a non-admin, non-SET, inheriting membership.
