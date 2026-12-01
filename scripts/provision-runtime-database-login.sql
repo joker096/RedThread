@@ -31,6 +31,7 @@ SELECT CASE
   \quit 2
 \endif
 
+BEGIN;
 CREATE ROLE vow_app_runtime_login LOGIN INHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;
 \password vow_app_runtime_login
 -- Resolve the database from this authenticated psql session. Do not depend on
@@ -46,6 +47,7 @@ SELECT CASE
                 WHERE m.member = (SELECT oid FROM pg_roles WHERE rolname = 'vow_app_runtime_login'))
           AND NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'vow_app_runtime_login'
                            AND (rolsuper OR rolcreatedb OR rolcreaterole OR rolreplication OR rolbypassrls OR NOT rolcanlogin OR NOT rolinherit))
+          AND NOT EXISTS (SELECT 1 FROM pg_auth_members WHERE roleid = (SELECT oid FROM pg_roles WHERE rolname = 'vow_app_runtime_login'))
           AND NOT EXISTS (SELECT 1 FROM pg_class c
                            WHERE c.relkind IN ('r','p','v','m','S','f')
                              AND pg_has_role((SELECT oid FROM pg_roles WHERE rolname = 'vow_app_runtime_login'), c.relowner, 'MEMBER'))
@@ -58,3 +60,4 @@ SELECT CASE
   \echo 'Runtime login boundary verification failed. Revoke membership and drop the login; do not use it.'
   \quit 3
 \endif
+COMMIT;
