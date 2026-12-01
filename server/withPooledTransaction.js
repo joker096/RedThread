@@ -5,17 +5,22 @@
  * than returned to the pool in an unknown protocol/transaction state.
  */
 /**
- * Roll back a manually managed transaction. If rollback fails, destroy the
- * pooled connection and return false so callers do not release it twice.
+ * Best-effort rollback for a manually managed transaction in an error path.
+ *
+ * Even when ROLLBACK responds successfully, callers cannot use this helper to
+ * prove that a preceding COMMIT did not already succeed. Error-path clients are
+ * therefore always destroyed instead of being returned to the pool. This is
+ * deliberately conservative for failures that happened before COMMIT too.
  */
 export async function rollbackPooledTransaction(client) {
+  let releaseError = new Error('discard pooled client after transaction failure');
   try {
     await client.query('ROLLBACK');
-    return true;
   } catch (error) {
-    client.release(error);
-    return false;
+    releaseError = error;
   }
+  client.release(releaseError);
+  return false;
 }
 
 export async function withPooledTransaction(pool, callback) {
