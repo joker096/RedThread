@@ -58,7 +58,7 @@ test('runtime database role migration grants DML but not ownership, DDL or trunc
   assert.doesNotMatch(migration, /GRANT ALL PRIVILEGES|GRANT TRUNCATE|ALTER .* OWNER TO vow_app_runtime/i);
   assert.match(migration, /pg_auth_members[\s\S]*unexpected role membership/);
   assert.match(migration, /pg_largeobject_metadata[\s\S]*must not own database objects/);
-  assert.match(migration, /has_database_privilege[\s\S]*unexpected database privileges/);
+  assert.match(migration, /has_database_privilege[\s\S]*unexpected database CREATE privilege/);
   assert.match(migration, /has_table_privilege[\s\S]*non-DML table privileges/);
   assert.match(migration, /has_sequence_privilege[\s\S]*sequence UPDATE privilege/);
   assert.match(migration, /unexpected direct function EXECUTE grants/);
