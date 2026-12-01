@@ -1,6 +1,11 @@
 import path from 'node:path';
-import { lstat } from 'node:fs/promises';
+import { lstat, open } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
+
+async function syncPrivatePhotoDirectory(root) {
+  const handle = await open(root, 'r');
+  try { await handle.sync(); } finally { await handle.close(); }
+}
 
 export const DEFAULT_PRIVATE_PHOTO_PURGE_BATCH_SIZE = 100;
 export const PRIVATE_PHOTO_PURGE_MAX_RETRY_DELAY_MS = 6 * 60 * 60 * 1000;
@@ -63,10 +68,13 @@ export async function processPrivatePhotoPurgeBatch(pool, {
   storageRoot,
   batchSize = DEFAULT_PRIVATE_PHOTO_PURGE_BATCH_SIZE,
   unlinkFile,
-  statFile = lstat
+  statFile = lstat,
+  syncDirectory = syncPrivatePhotoDirectory
 } = {}) {
   const limit = normalizePrivatePhotoPurgeBatchSize(batchSize);
-  if (typeof unlinkFile !== 'function') throw new TypeError('unlinkFile is required');
+  if (typeof unlinkFile !== 'function' || typeof statFile !== 'function' || typeof syncDirectory !== 'function') {
+    throw new TypeError('private photo purge filesystem dependencies are required');
+  }
   const candidates = await pool.query(
     `SELECT id FROM private_photo_purge_queue
      WHERE next_attempt_at <= statement_timestamp()
@@ -112,6 +120,8 @@ export async function processPrivatePhotoPurgeBatch(pool, {
         } catch (error) {
           if (error?.code !== 'ENOENT') throw error;
         }
+        // Persist directory-entry removal before recording durable purge completion.
+        await syncDirectory(storageRoot);
         const storagePathDigest = createHash('sha256').update(task.storage_path, 'utf8').digest('hex');
         await client.query(
           `INSERT INTO privacy_recovery_replay_purge_completions
