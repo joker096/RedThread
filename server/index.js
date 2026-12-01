@@ -8086,7 +8086,7 @@ if (process.env.IDENTITY_L3_ENABLED === 'true') {
   await assertIdentityL3StorageReady({
     root: process.env.IDENTITY_L3_STORAGE_DIR,
     tempRoot: process.env.IDENTITY_L3_TEMP_DIR,
-    key: process.env.IDENTITY_L3_ENCRYPTION_KEY
+    key: parseIdentityL3EncryptionKeyring()
   });
 } else if (process.env.IDENTITY_L3_TEMP_DIR) {
   // The scratch directory is cleared even while L3 is disabled. Validate both
