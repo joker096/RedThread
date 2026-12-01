@@ -446,8 +446,10 @@ test('an ambiguous intent COMMIT destroys its client without issuing ROLLBACK', 
     apply: async () => {}
   }), /intent_commit_ack_lost/);
 
-  assert.deepEqual(calls, ['BEGIN', calls[1], 'COMMIT']);
+  assert.equal(calls.length, 3);
+  assert.equal(calls[0], 'BEGIN');
   assert.match(calls[1], /INSERT INTO privacy_recovery_operations/);
+  assert.equal(calls[2], 'COMMIT');
   assert.equal(calls.includes('ROLLBACK'), false);
   assert.equal(releasedWith?.message, 'intent_commit_ack_lost');
   assert.equal(ledgerCalls, 0);
