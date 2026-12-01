@@ -28,8 +28,9 @@ SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
 : "${PHOTO_STORAGE_DIR:?Set PHOTO_STORAGE_DIR to the mounted private photo volume}"
 : "${VOICE_INTRO_STORAGE_DIR:?Set VOICE_INTRO_STORAGE_DIR to the mounted private voice volume}"
 : "${IDENTITY_L3_STORAGE_DIR:?Set IDENTITY_L3_STORAGE_DIR to the mounted encrypted L3 volume}"
+command -v mountpoint >/dev/null 2>&1 || { echo "mountpoint is required to verify private-media volumes" >&2; exit 1; }
 for root in "$PHOTO_STORAGE_DIR" "$VOICE_INTRO_STORAGE_DIR" "$IDENTITY_L3_STORAGE_DIR"; do
-  if [[ ! -d "$root" || -L "$root" ]]; then
+  if [[ ! -d "$root" || -L "$root" ]] || ! mountpoint -q -- "$root"; then
     echo "all three private-media roots must be real mounted directories" >&2
     exit 1
   fi
