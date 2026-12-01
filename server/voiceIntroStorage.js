@@ -1,6 +1,6 @@
 import path from 'node:path';
 import { createHash } from 'node:crypto';
-import { chmod, lstat, mkdir, realpath } from 'node:fs/promises';
+import { chmod, lstat, mkdir, open, realpath } from 'node:fs/promises';
 import { randomBytes, createCipheriv, createDecipheriv } from 'node:crypto';
 import { parseBuffer } from 'music-metadata';
 import { VOICE_INTRO_CONSENT_VERSION } from './voiceIntroConsent.js';
