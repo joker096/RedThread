@@ -363,7 +363,8 @@ app.post('/api/paddle/checkout', validateRequestOrigin, requireSession, async (r
     }
     // Set this before sending COMMIT: a lost response can mean the durable
     // creating attempt was committed even though this request sees an error.
-    // The catch path then reconnects and marks the attempt for reconciliation.
+    // The catch path reconnects: it cancels this attempt if Paddle was never
+    // called, and requires reconciliation if a provider request may have run.
     attemptStarted = true;
     await client.query('COMMIT');
 
