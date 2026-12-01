@@ -16,10 +16,10 @@ export async function assertPrivateMediaStorageMount(storageRoot) {
   let mountInfo;
   try { mountInfo = await readFile('/proc/self/mountinfo', 'utf8'); }
   catch { throw new Error('private_media_storage_mount_check_failed'); }
-  const mountPoints = mountInfo.split('\\n').flatMap(line => {
+  const mountPoints = mountInfo.split('\n').flatMap(line => {
     const fields = line.split(' ');
     if (fields.length < 5) return [];
-    const decoded = fields[4].replace(/\\\\([0-7]{3})/g, (_match, octal) =>
+    const decoded = fields[4].replace(/\\([0-7]{3})/g, (_match, octal) =>
       String.fromCharCode(Number.parseInt(octal, 8))
     );
     return [decoded];
