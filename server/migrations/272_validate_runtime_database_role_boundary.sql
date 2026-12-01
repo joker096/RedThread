@@ -7,6 +7,11 @@ BEGIN
 END;
 $database_acl$;
 
+-- Function EXECUTE is PUBLIC by default too. Runtime must not inherit it for
+-- application-schema functions, so remove existing PUBLIC grants before the
+-- effective-privilege assertions below.
+REVOKE EXECUTE ON ALL FUNCTIONS IN SCHEMA public FROM PUBLIC;
+
 -- A pre-existing role must not smuggle in ownership, inherited memberships or
 -- privileges outside the reviewed DML boundary. The only permitted member is
 -- the dedicated runtime login, with a non-admin, non-SET, inheriting membership.
@@ -93,13 +98,27 @@ BEGIN
     RAISE EXCEPTION 'vow_app_runtime has unexpected direct function EXECUTE grants';
   END IF;
 
-  -- SECURITY DEFINER routines must not be executable through direct grants,
-  -- PUBLIC, or any other effective privilege path available to runtime.
+  -- No application-schema function may be executable by runtime through a
+  -- direct grant, PUBLIC, or inherited membership. Check effective privileges,
+  -- not just entries naming the runtime role in pg_proc.proacl.
   IF EXISTS (
     SELECT 1
       FROM pg_proc p
       JOIN pg_namespace n ON n.oid = p.pronamespace
      WHERE n.nspname = 'public'
+       AND has_function_privilege(runtime_oid, p.oid, 'EXECUTE')
+  ) THEN
+    RAISE EXCEPTION 'vow_app_runtime has effective function EXECUTE privilege';
+  END IF;
+
+  -- SECURITY DEFINER routines are sensitive even outside public; reject any
+  -- effective access through PUBLIC or another privilege path in user schemas.
+  IF EXISTS (
+    SELECT 1
+      FROM pg_proc p
+      JOIN pg_namespace n ON n.oid = p.pronamespace
+     WHERE n.nspname <> 'information_schema'
+       AND n.nspname NOT LIKE 'pg_%'
        AND p.prosecdef
        AND has_function_privilege(runtime_oid, p.oid, 'EXECUTE')
   ) THEN
