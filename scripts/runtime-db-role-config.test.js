@@ -33,8 +33,8 @@ test('Compose keeps migration owner separate from every runtime database connect
     assert.match(service.databaseUrl, /VOW_RUNTIME_DATABASE_URL/, service.name + ' must use the DML-only runtime login');
     assert.doesNotMatch(service.databaseUrl, /POSTGRES_USER/, service.name + ' must not inherit the migration owner');
   }
-  const l3Worker = compose.split('  identity-l3-worker:\\n')[1]?.split('\\n  identity-l3-purge-worker:')[0] || '';
-  const api = compose.split('  api:\\n')[1]?.split('\\n  web:')[0] || '';
+  const l3Worker = compose.split('  identity-l3-worker:')[1]?.split('  identity-l3-purge-worker:')[0] || '';
+  const api = compose.split('  api:')[1]?.split('  web:')[0] || '';
   assert.match(l3Worker, /IDENTITY_L3_ENCRYPTION_KEYRING/);
   assert.match(l3Worker, /IDENTITY_L3_ACTIVE_KEY_ID/);
   assert.match(api, /IDENTITY_L3_ENCRYPTION_KEYRING/);
