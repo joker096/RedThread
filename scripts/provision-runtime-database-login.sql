@@ -33,7 +33,10 @@ SELECT CASE
 
 CREATE ROLE vow_app_runtime_login LOGIN INHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;
 \password vow_app_runtime_login
-GRANT CONNECT ON DATABASE :"DBNAME" TO vow_app_runtime_login;
+-- Resolve the database from this authenticated psql session. Do not depend on
+-- an optional DBNAME variable that callers can accidentally omit or mismatch.
+SELECT format('GRANT CONNECT ON DATABASE %I TO vow_app_runtime_login', current_database())
+\gexec
 GRANT vow_app_runtime TO vow_app_runtime_login WITH ADMIN FALSE, INHERIT TRUE, SET FALSE;
 
 SELECT CASE
