@@ -201,8 +201,10 @@ export async function applyPrivateMediaPrivacyRecoveryEvent({
           receipt.event_type !== mapping.eventType) {
         throw new Error('privacy_recovery_replay_receipt_conflict');
       }
+      commitAttempted = true;
       await client.query('COMMIT');
       transactionOpen = false;
+      commitAttempted = false;
       return { applied: false, alreadyApplied: true, outcome: receipt.outcome_code };
     }
 
