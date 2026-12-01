@@ -360,8 +360,11 @@ app.post('/api/paddle/checkout', validateRequestOrigin, requireSession, async (r
       await client.query('COMMIT');
       return res.status(409).json({ error: 'paddle_checkout_already_pending' });
     }
-    await client.query('COMMIT');
+    // Set this before sending COMMIT: a lost response can mean the durable
+    // creating attempt was committed even though this request sees an error.
+    // The catch path then reconnects and marks the attempt for reconciliation.
     attemptStarted = true;
+    await client.query('COMMIT');
 
     // Do not pin a database connection while waiting on Paddle's network API.
     // The durable creating attempt is already committed and webhook races are
