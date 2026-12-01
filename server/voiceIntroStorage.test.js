@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import { mkdtemp, mkdir, rm, symlink } from 'node:fs/promises';
+import { link, mkdtemp, mkdir, rm, symlink, utimes, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import {
@@ -17,6 +17,7 @@ import {
 } from './voiceIntroStorage.js';
 
 const key = Buffer.alloc(32, 7);
+const regularFileStat = async () => ({ isFile: () => true, isSymbolicLink: () => false, nlink: 1 });
 
 test('voice intro encryption uses authenticated encryption and rejects tampering', () => {
   const plain = Buffer.from('short private voice introduction');
@@ -179,6 +180,7 @@ test('voice intro purge destroys a pooled client when rollback also fails', asyn
   try {
     const { processPrivateVoiceIntroPurgeBatch } = await import('./voiceIntroStorage.js');
     const summary = await processPrivateVoiceIntroPurgeBatch(pool, {
+      statFile: regularFileStat,
       storageRoot,
       unlinkFile: async () => { unlinkCalls += 1; }
     });
@@ -212,6 +214,7 @@ test('voice intro purge records immutable recovery completion before deleting it
   try {
     const { processPrivateVoiceIntroPurgeBatch } = await import('./voiceIntroStorage.js');
     const summary = await processPrivateVoiceIntroPurgeBatch(pool, {
+      statFile: regularFileStat,
       storageRoot,
       unlinkFile: async file => { removed.push(file); }
     });
@@ -250,6 +253,7 @@ test('voice intro purge destroys its client after an ambiguous COMMIT', async ()
   try {
     const { processPrivateVoiceIntroPurgeBatch } = await import('./voiceIntroStorage.js');
     const summary = await processPrivateVoiceIntroPurgeBatch(pool, {
+      statFile: regularFileStat,
       storageRoot, unlinkFile: async () => {}
     });
     assert.deepEqual(summary, { scanned: 1, deleted: 0, retried: 0, failures: 1 });
@@ -258,5 +262,46 @@ test('voice intro purge destroys its client after an ambiguous COMMIT', async ()
     assert.equal(releasedWith, commitFailure);
   } finally {
     await rm(storageRoot, { recursive: true, force: true });
+  }
+});
+
+
+test('voice intro purge retains a hardlinked file and schedules retry instead of claiming deletion', async () => {
+  const parent = await mkdtemp(path.join(os.tmpdir(), 'vow-voice-hardlink-'));
+  const storageRoot = path.join(parent, 'private');
+  const storagePath = path.join(storageRoot, randomUUID() + '.enc');
+  const aliasPath = path.join(parent, 'outside-alias');
+  await mkdir(storageRoot);
+  await writeFile(storagePath, 'encrypted private voice', { mode: 0o600 });
+  await link(storagePath, aliasPath);
+  const old = new Date(Date.now() - 2 * 60 * 60 * 1000);
+  await utimes(storagePath, old, old);
+  const task = { id: 'hardlinked-voice', storage_path: storagePath, attempts: 0 };
+  const statements = [];
+  let unlinkCalls = 0;
+  const client = {
+    async query(sql) {
+      statements.push(String(sql));
+      if (String(sql).includes('SELECT id, storage_path, attempts')) return { rows: [task], rowCount: 1 };
+      return { rows: [], rowCount: 1 };
+    },
+    release() {}
+  };
+  const pool = {
+    async query() { return { rows: [{ id: task.id }] }; },
+    async connect() { return client; }
+  };
+  try {
+    const { processPrivateVoiceIntroPurgeBatch } = await import('./voiceIntroStorage.js');
+    const result = await processPrivateVoiceIntroPurgeBatch(pool, {
+      storageRoot,
+      unlinkFile: async () => { unlinkCalls += 1; }
+    });
+    assert.deepEqual(result, { scanned: 1, deleted: 0, retried: 1, failures: 1 });
+    assert.equal(unlinkCalls, 0);
+    assert.equal((await (await import('node:fs/promises')).lstat(storagePath)).nlink, 2);
+    assert.equal(statements.some(sql => sql.startsWith('UPDATE private_voice_intro_purge_queue')), true);
+  } finally {
+    await rm(parent, { recursive: true, force: true });
   }
 });
