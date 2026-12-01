@@ -638,3 +638,33 @@ test('verification is restricted to explicitly isolated non-production restores'
   );
   assert.equal(calls.length, 0);
 });
+
+
+test('verification rolls back after a lost BEGIN acknowledgement and destroys a connection if rollback also fails', async () => {
+  const calls = [];
+  let releasedWith = null;
+  const client = {
+    async query(sql) {
+      calls.push(sql);
+      if (sql.startsWith('BEGIN TRANSACTION')) throw new Error('begin_acknowledgement_lost');
+      if (sql === 'ROLLBACK') throw new Error('rollback_connection_lost');
+      throw new Error('unexpected_query_after_failed_begin');
+    },
+    release(error) { releasedWith = error || null; }
+  };
+  await assert.rejects(
+    verifyPrivateMediaPrivacyRecovery({
+      pool: { async connect() { return client; } },
+      env: isolatedEnv,
+      storageRoots: {},
+      snapshotLedgerSequence: 0,
+      throughSequence: 0
+    }),
+    /begin_acknowledgement_lost/
+  );
+  assert.equal(calls[0], 'BEGIN TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY');
+  assert.equal(calls[1], 'ROLLBACK',
+    'a BEGIN whose acknowledgement is lost may still have opened a transaction');
+  assert.equal(releasedWith?.message, 'rollback_connection_lost',
+    'a connection with uncertain transaction state must be destroyed');
+});
