@@ -72,10 +72,10 @@ test('runtime database role migration grants DML but not ownership, DDL or trunc
   assert.match(loginBoundary, /vow_app_runtime_login/);
   assert.match(loginBoundary, /unexpected role membership/);
   assert.match(loginBoundary, /is granted to another role/);
-  assert.match(loginBoundary, /pg_has_role\\(login_oid, c\\.relowner, 'MEMBER'\\)/);
-  assert.match(loginBoundary, /has_database_privilege\\(login_oid[\\s\\S]*'TEMP'/);
-  assert.match(loginBoundary, /has_sequence_privilege\\(login_oid[\\s\\S]*'UPDATE'/);
-  assert.match(loginBoundary, /has_function_privilege\\(login_oid[\\s\\S]*'EXECUTE'/);
+  assert.match(loginBoundary, /pg_has_role\(login_oid, c\.relowner, 'MEMBER'\)/);
+  assert.match(loginBoundary, /has_database_privilege\(login_oid[\s\S]*'TEMP'/);
+  assert.match(loginBoundary, /has_sequence_privilege\(login_oid[\s\S]*'UPDATE'/);
+  assert.match(loginBoundary, /has_function_privilege\(login_oid[\s\S]*'EXECUTE'/);
 });
 
 test('runtime login provisioning uses an interactive password prompt and grants CONNECT to its own database', async () => {
