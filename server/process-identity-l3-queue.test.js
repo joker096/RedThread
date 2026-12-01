@@ -666,3 +666,55 @@ test('L3 purge destroys its session after ROLLBACK fails while releasing an empt
   assert.equal(calls.some(sql => sql.includes('pg_advisory_unlock')), false);
   assert.equal(releasedWith?.discardClient, true);
 });
+
+
+test('L3 claim attempts to release a session lock after its acquisition acknowledgement is lost', async () => {
+  const client = fakeClient();
+  const originalQuery = client.query.bind(client);
+  const calls = [];
+  let releasedWith = null;
+  client.query = async (sql, params) => {
+    calls.push(String(sql));
+    if (String(sql).includes('pg_advisory_lock(hashtext($1))')) {
+      throw new Error('claim_lock_ack_lost');
+    }
+    if (String(sql).includes('pg_advisory_unlock(hashtext($1))')) {
+      return { rows: [{ pg_advisory_unlock: true }], rowCount: 1 };
+    }
+    return originalQuery(sql, params);
+  };
+  client.release = error => { client.released = true; releasedWith = error || null; };
+  const pool = {
+    async query() {
+      return { rows: [{ id: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb', user_id: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa' }], rowCount: 1 };
+    },
+    async connect() { return client; }
+  };
+
+  await assert.rejects(claimIdentityL3Submission(pool), /claim_lock_ack_lost/);
+  assert.equal(calls.filter(sql => sql.includes('pg_advisory_unlock(hashtext($1))')).length, 1);
+  assert.equal(client.released, true);
+  assert.equal(releasedWith, null, 'a confirmed unlock leaves the connection reusable');
+});
+
+test('L3 purge attempts to release a session lock after its acquisition acknowledgement is lost', async () => {
+  const { pool, client } = fakePurgePool();
+  const originalQuery = client.query.bind(client);
+  const calls = [];
+  let releasedWith = null;
+  client.query = async (sql, params) => {
+    calls.push(String(sql));
+    if (String(sql).includes('pg_advisory_lock(hashtext($1))')) {
+      throw new Error('purge_lock_ack_lost');
+    }
+    if (String(sql).includes('pg_advisory_unlock(hashtext($1))')) {
+      return { rows: [{ pg_advisory_unlock: true }], rowCount: 1 };
+    }
+    return originalQuery(sql, params);
+  };
+  client.release = error => { releasedWith = error || null; };
+
+  await assert.rejects(runIdentityL3PurgeOnce(pool), /purge_lock_ack_lost/);
+  assert.equal(calls.filter(sql => sql.includes('pg_advisory_unlock(hashtext($1))')).length, 1);
+  assert.equal(releasedWith, null, 'a confirmed unlock leaves the connection reusable');
+});
