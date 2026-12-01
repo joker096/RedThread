@@ -247,7 +247,7 @@ export async function claimIdentityL3Submission(pool, {
   } catch (error) {
     if (error?.discardClient) discardConnection = true;
     if (transactionOpen && !discardConnection) {
-      await rollbackWorkerTransaction(client, error);
+      if (!error?.discardClient) await rollbackWorkerTransaction(client, error);
       transactionOpen = false;
       if (error?.discardClient) discardConnection = true;
     }
@@ -357,7 +357,7 @@ export async function processClaimedIdentityL3Submission(pool, claim, {
       await commitWorkerTransaction(client);
       return { status: 'pending_review', durationSeconds: processingResult.durationSeconds };
     } catch (error) {
-      await rollbackWorkerTransaction(client, error);
+      if (!error?.discardClient) await rollbackWorkerTransaction(client, error);
       throw error;
     }
   }
@@ -388,7 +388,7 @@ export async function processClaimedIdentityL3Submission(pool, claim, {
     await commitWorkerTransaction(client);
     return { status: terminal ? 'failed' : 'retry_scheduled', errorCode, retryDelay };
   } catch (error) {
-    await rollbackWorkerTransaction(client, error);
+    if (!error?.discardClient) await rollbackWorkerTransaction(client, error);
     throw error;
   }
 }
@@ -621,7 +621,7 @@ export async function runIdentityL3PurgeOnce(pool, {
       // BEGIN/COMMIT acknowledgement loss marks the session unusable. In
       // particular, never issue ROLLBACK after an ambiguous completion COMMIT.
       if (transactionOpen && !error?.discardClient) {
-        await rollbackWorkerTransaction(client, error);
+        if (!error?.discardClient) await rollbackWorkerTransaction(client, error);
         transactionOpen = false;
       }
       if (error?.discardClient) throw error;
@@ -654,7 +654,7 @@ export async function runIdentityL3PurgeOnce(pool, {
   } catch (error) {
     if (error?.discardClient) discardError = error;
     if (transactionOpen && !discardError) {
-      await rollbackWorkerTransaction(client, error);
+      if (!error?.discardClient) await rollbackWorkerTransaction(client, error);
       transactionOpen = false;
       if (error?.discardClient) discardError = error;
     }
