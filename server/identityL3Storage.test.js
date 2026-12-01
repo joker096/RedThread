@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { chmod, chown, mkdir, mkdtemp, readFile, readdir, rename, rm, symlink, utimes, writeFile } from 'node:fs/promises';
+import { chmod, chown, link, mkdir, mkdtemp, readFile, readdir, rename, rm, symlink, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { Readable } from 'node:stream';
@@ -467,5 +467,28 @@ test('L3 storage refuses a symlink substituted for a stored object', async () =>
       error => error instanceof IdentityL3StorageError &&
         error.code === 'l3_storage_object_invalid'
     );
+  });
+});
+
+
+test('L3 orphan sweep preserves a hardlinked object instead of reporting physical deletion', async () => {
+  await withStorage(async root => {
+    const objectKey = '123e4567-e89b-42d3-a456-426614174005';
+    const objectPath = path.join(root, objectKey);
+    const aliasPath = path.join(root, 'operator-hardlink-alias');
+    await writeFile(objectPath, 'private L3 object', { mode: 0o600 });
+    const old = new Date(Date.now() - 2 * 60 * 60 * 1000);
+    await utimes(objectPath, old, old);
+    await link(objectPath, aliasPath);
+
+    const result = await sweepIdentityL3OrphanObjects({
+      root,
+      referencedObjectKeys: [],
+      olderThanMs: 60 * 60 * 1000,
+      now: Date.now() + 2 * 60 * 60 * 1000
+    });
+    assert.equal(result.deletedCount, 0);
+    assert.deepEqual((await readdir(root)).sort(), [aliasPath.split(path.sep).at(-1), objectKey].sort());
+    assert.equal((await readFile(objectPath, 'utf8')), 'private L3 object');
   });
 });
