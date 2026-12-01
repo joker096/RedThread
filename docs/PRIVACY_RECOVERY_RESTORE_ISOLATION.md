@@ -64,7 +64,7 @@ A read-only mount inside one mount namespace does not prove that no other namesp
 
 The Docker inventory is still subject to a time-of-check/time-of-use race unless the daemon is dedicated to the restore and its socket/admission controls prevent new writers during the full locked interval. The host gate must establish this independently; merely re-running `docker ps` is not sufficient.
 
-The verifier does not prove erasure from snapshots, backups, replicas, filesystem journals, SSD remapping, or physical blocks. It verifies the configured directory entries and recovery database evidence only.
+The verifier does not prove erasure from snapshots, backups, replicas, filesystem journals, SSD remapping, or physical blocks. It verifies the configured directory entries and recovery database evidence only, and rejects files whose inode link count shows a hardlink alias. It cannot discover a byte-for-byte copy or a renamed/moved copy outside the configured roots; those require a separately evidenced storage inventory and provider/replica/backup lifecycle. Report the result as absence at the expected locator plus in-root inventory reconciliation, never as proof that every copy has been destroyed.
 
 ## Fail-closed behavior
 
