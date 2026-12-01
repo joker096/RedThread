@@ -63,6 +63,9 @@ test('runtime database role migration grants DML but not ownership, DDL or trunc
   assert.match(boundary, /has_table_privilege[\s\S]*non-DML table privileges/);
   assert.match(boundary, /aclexplode\(COALESCE\(c\.relacl, acldefault\('S', c\.relowner\)\)\)[\s\S]*sequence UPDATE privilege/);
   assert.match(boundary, /unexpected direct function EXECUTE grants/);
+  assert.match(boundary, /REVOKE EXECUTE ON ALL FUNCTIONS IN SCHEMA public FROM PUBLIC/);
+  assert.match(boundary, /ALTER DEFAULT PRIVILEGES FOR ROLE[\\s\\S]*REVOKE EXECUTE ON FUNCTIONS FROM PUBLIC/);
+  assert.match(boundary, /effective function EXECUTE privilege/);
   assert.match(boundary, /has_function_privilege[\s\S]*can execute SECURITY DEFINER functions/);
 });
 
@@ -122,13 +125,33 @@ test('migrated runtime role is DML-only and receives default privileges', {
     );
     assert.equal(databasePrivileges.rows[0].can_create_database_objects, false);
     assert.equal(databasePrivileges.rows[0].can_create_temp_objects, false);
+    const executablePublicFunctions = await client.query(
+      `SELECT count(*) AS count
+         FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
+        WHERE n.nspname = 'public'
+          AND has_function_privilege('vow_app_runtime', p.oid, 'EXECUTE')`
+    );
+    assert.equal(Number(executablePublicFunctions.rows[0].count), 0,
+      'runtime must not inherit EXECUTE on any public-schema function');
     const executableDefinerFunctions = await client.query(
       `SELECT count(*) AS count
          FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
-        WHERE n.nspname = 'public' AND p.prosecdef
+        WHERE n.nspname <> 'information_schema' AND n.nspname NOT LIKE 'pg_%'
+          AND p.prosecdef
           AND has_function_privilege('vow_app_runtime', p.oid, 'EXECUTE')`
     );
-    assert.equal(Number(executableDefinerFunctions.rows[0].count), 0);
+    assert.equal(Number(executableDefinerFunctions.rows[0].count), 0,
+      'runtime must not execute SECURITY DEFINER functions in any user schema');
+    const publicFunctionDefaults = await client.query(
+      `SELECT count(*) AS count
+         FROM pg_default_acl d
+         CROSS JOIN LATERAL aclexplode(d.defaclacl) acl
+        WHERE d.defaclrole = (SELECT oid FROM pg_roles WHERE rolname = current_user)
+          AND d.defaclobjtype = 'f' AND acl.grantee = 0::oid
+          AND acl.privilege_type = 'EXECUTE'`
+    );
+    assert.equal(Number(publicFunctionDefaults.rows[0].count), 0,
+      'migration owner must not default-grant function EXECUTE to PUBLIC');
     const tablePrivileges = await client.query(
       `SELECT count(*) FILTER (WHERE NOT has_table_privilege('vow_app_runtime', c.oid, 'SELECT')
                                 OR NOT has_table_privilege('vow_app_runtime', c.oid, 'INSERT')
