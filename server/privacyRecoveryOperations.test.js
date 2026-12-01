@@ -297,9 +297,13 @@ test('account erasure obtains Ledger ACK outside session locks and revalidates b
   const end = source.indexOf("app.get('/api/billing/status'", start);
   assert.ok(start >= 0 && end > start, 'account deletion route boundaries must exist');
   const route = source.slice(start, end);
+  const acquireSafety = route.indexOf("pg_advisory_lock(hashtext($1))', [safetyLockKey]");
+  const safetyFlag = route.indexOf('safetyLockAcquired = true;');
   const unlockSafety = route.indexOf("pg_advisory_unlock(hashtext($1))', [safetyLockKey]");
   const unlockCheckout = route.indexOf("pg_advisory_unlock(hashtext($1))', [checkoutLockKey]");
   const ledgerAck = route.indexOf('runAckGatedPrivacyRecoveryOperation({');
+  assert.ok(safetyFlag >= 0 && safetyFlag < acquireSafety,
+    'mark the session lock as possibly held before sending the acquisition query');
   assert.ok(unlockSafety >= 0 && unlockCheckout > unlockSafety && ledgerAck > unlockCheckout,
     'both session locks must be released before waiting for the remote Ledger ACK');
   assert.equal(route.includes('enqueuePrivacyRecoveryEvent'), false);
