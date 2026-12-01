@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createHash,createHmac} from 'node:crypto';
-import {mkdir,mkdtemp,readFile,readdir,rm,symlink,utimes,writeFile} from 'node:fs/promises';
+import {link,mkdir,mkdtemp,readFile,readdir,rm,symlink,utimes,writeFile} from 'node:fs/promises';
 import os from 'node:os';import path from 'node:path';
 import {expireCompletedBackupBundles} from './expire-backup-bundles.mjs';
 const secret='backup-bundle-retention-test-secret-32-bytes-minimum',hash=b=>createHash('sha256').update(b).digest('hex');
@@ -11,3 +11,19 @@ async function fixture(root,id,{old=false,corrupt=false,incomplete=false}={}){co
  const manifest=Buffer.from(fields.join('\n')+'\n'),sig=Buffer.from((corrupt?'0'.repeat(64):createHmac('sha256',secret).update(manifest).digest('hex'))+'\n');await writeFile(path.join(dir,'manifest.txt'),manifest);await writeFile(path.join(dir,'manifest.hmac'),sig);await writeFile(path.join(dir,'manifest.sha256'),`${hash(manifest)}  manifest.txt\n${hash(sig)}  manifest.hmac\n`);if(old){const t=new Date(Date.now()-45*86400000);await utimes(dir,t,t);}}
 test('expires only old authenticated complete bundles; preserves recent, current, incomplete and corrupt',async()=>{const root=await mkdtemp(path.join(os.tmpdir(),'vow-retention-'));try{await fixture(root,'old_complete',{old:true});await fixture(root,'recent_complete');await fixture(root,'old_incomplete',{old:true,incomplete:true});await fixture(root,'old_corrupt',{old:true,corrupt:true});await fixture(root,'old_current',{old:true});const r=await expireCompletedBackupBundles({backupRoot:root,retentionDays:30,manifestSecret:secret,currentSnapshotId:'old_current'});assert.equal(r.examined,4);assert.equal(r.deleted,1,JSON.stringify(r));assert.equal(r.preservedRecent,1);assert.equal(r.preservedCurrent,1);assert.equal(r.preservedInvalid,2);assert.equal(Object.values(r.invalidReasons).reduce((sum,count)=>sum+count,0),2);await assert.rejects(readFile(path.join(root,'old_complete')));await readFile(path.join(root,'recent_complete','manifest.txt'));await readdir(path.join(root,'old_incomplete'));await readFile(path.join(root,'old_corrupt','manifest.txt'));await readFile(path.join(root,'old_current','manifest.txt'));}finally{await rm(root,{recursive:true,force:true});}});
 test('rejects symlinked backup root and invalid retention',async()=>{const root=await mkdtemp(path.join(os.tmpdir(),'vow-retention-')),target=path.join(root,'target'),link=path.join(root,'link');await mkdir(target);try{await symlink(target,link);await assert.rejects(expireCompletedBackupBundles({backupRoot:link,retentionDays:30,manifestSecret:secret}),/backup_bundle_retention_root_invalid/);await assert.rejects(expireCompletedBackupBundles({backupRoot:target,retentionDays:0,manifestSecret:secret}),/backup_bundle_retention_input_invalid/);}finally{await rm(root,{recursive:true,force:true});}});
+
+test('preserves an otherwise valid old backup bundle when any artifact is hardlinked',async()=>{
+ const root=await mkdtemp(path.join(os.tmpdir(),'vow-retention-hardlink-'));
+ try{
+  await fixture(root,'old_hardlinked',{old:true});
+  const artifact=path.join(root,'old_hardlinked','postgres','db.age');
+  const alias=path.join(root,'outside-backup-alias.age');
+  await link(artifact,alias);
+  const result=await expireCompletedBackupBundles({backupRoot:root,retentionDays:30,manifestSecret:secret});
+  assert.equal(result.deleted,0);
+  assert.equal(result.preservedInvalid,1);
+  assert.equal(result.invalidReasons.backup_bundle_hardlinked_file,1);
+  await readFile(artifact);
+  await readFile(alias);
+ }finally{await rm(root,{recursive:true,force:true});}
+});
