@@ -4,6 +4,7 @@ import { chmod, lstat, mkdir, realpath } from 'node:fs/promises';
 import { randomBytes, createCipheriv, createDecipheriv } from 'node:crypto';
 import { parseBuffer } from 'music-metadata';
 import { VOICE_INTRO_CONSENT_VERSION } from './voiceIntroConsent.js';
+import { assertPrivateMediaStorageMount } from './privateMediaStorage.js';
 
 const MAGIC = Buffer.from('VOWVOICE1');
 const VERSIONED_MAGIC = Buffer.from('VOWVOICE2');
@@ -105,11 +106,15 @@ export function decryptVoiceIntro(encrypted, key) {
  * enabled, create missing components one at a time only after validating their
  * parent; never let recursive mkdir traverse an untrusted symlink ancestor.
  */
-export async function ensurePrivateVoiceIntroStorageRoot(storageRoot, { create = false, mode = 0o700 } = {}) {
+export async function ensurePrivateVoiceIntroStorageRoot(storageRoot, {
+  create = false, mode = 0o700,
+  requireMount = process.env.NODE_ENV === 'production'
+} = {}) {
   if (typeof storageRoot !== 'string' || storageRoot.trim() === '') {
     throw new TypeError('VOICE_INTRO_STORAGE_DIR_required');
   }
   const root = path.resolve(storageRoot);
+  if (requireMount) await assertPrivateMediaStorageMount(root);
   const parsed = path.parse(root);
   if (root === parsed.root) throw new Error('voice_intro_storage_root_not_private_directory');
   const segments = root.slice(parsed.root.length).split(path.sep).filter(Boolean);
