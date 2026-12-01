@@ -44,8 +44,8 @@ test('Compose keeps migration owner separate from every runtime database connect
 test('API startup validates L3 storage with the versioned keyring, not only the legacy key', async () => {
   const api = await readFile(new URL('server/index.js', root), 'utf8');
   const startup = api.split("if (process.env.IDENTITY_L3_ENABLED === 'true') {")[1]?.split('} else if')[0] || '';
-  assert.match(startup, /key: parseIdentityL3EncryptionKeyring\\(\\)/);
-  assert.doesNotMatch(startup, /key: process\\.env\\.IDENTITY_L3_ENCRYPTION_KEY/);
+  assert.match(startup, /key: parseIdentityL3EncryptionKeyring\(\)/);
+  assert.doesNotMatch(startup, /key: process\.env\.IDENTITY_L3_ENCRYPTION_KEY/);
 });
 
 test('runtime database role migration grants DML but not ownership, DDL or truncation', async () => {
