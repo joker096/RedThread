@@ -2091,7 +2091,7 @@ test('Paddle webhook rolls back the outer transaction if identity-conflict recon
 });
 
 
-test('Paddle checkout route reuses its checked-out client instead of querying the pool recursively', async () => {
+test('Paddle checkout route marks durable-attempt reconciliation before an ambiguous COMMIT and releases the client during provider I/O', async () => {
   const source = await readFile(new URL('./index.js', import.meta.url), 'utf8');
   const start = source.indexOf("app.post('/api/paddle/checkout'");
   const end = source.indexOf("app.post('/api/paddle/checkout", start + 10);
@@ -2103,14 +2103,19 @@ test('Paddle checkout route reuses its checked-out client instead of querying th
   assert.ok(route.includes('await client.query('),
     'checkout attempt persistence must use the checked-out client');
 
-  const committed = route.indexOf("await client.query('COMMIT');\n    attemptStarted = true;");
-  const released = route.indexOf('client.release();\n    client = null;', committed);
+  const commit = route.indexOf("await client.query('COMMIT');");
+  const attemptMarked = route.lastIndexOf('attemptStarted = true;', commit);
+  const released = route.indexOf('client.release();\n    client = null;', commit);
   const providerRequest = route.indexOf("await fetch('https://sandbox-api.paddle.com/transactions'", released);
   const responseParsed = route.indexOf('const payload = await response.json()', providerRequest);
   const reconnected = route.indexOf('client = await pool.connect()', responseParsed);
-  assert.ok(committed >= 0 && released > committed && providerRequest > released &&
+  assert.ok(attemptMarked >= 0 && commit > attemptMarked,
+    'mark the attempt before COMMIT so a lost response triggers durable reconciliation');
+  assert.ok(released > commit && providerRequest > released &&
     responseParsed > providerRequest && reconnected > responseParsed,
     'the database connection must be released during the external Paddle request and reacquired only to persist its result');
+  assert.match(route, /if \(attemptStarted\) \{[\s\S]*?status = 'reconciliation_required'/,
+    'an ambiguous initial COMMIT must fail closed into reconciliation');
 });
 
 test('Paddle checkout reconciles a provider transaction when the account becomes inactive before response persistence', async () => {
