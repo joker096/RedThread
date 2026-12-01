@@ -208,24 +208,34 @@ worker can safely resend the same immutable event ID. Concurrent route
 requests and workers are safe because Ledger delivery is idempotent by event
 ID and lease ownership is checked on every state update.
 
-Run manually with `npm run privacy:reconcile-ledger-acks` after configuring
-the database and Ledger environment. This command is not scheduled or enabled
-in Production by this PR. It repairs Ledger ACK delivery only; it does not
-execute route-specific domain callbacks. An `acknowledged` operation whose
-domain transaction previously failed still needs its originating route retry
-or a separately reviewed event-specific reconciler. No automatic destructive
-mutation is performed by this generic worker.
+Run manually with `npm run privacy:reconcile-ledger-acks` as an operator
+fallback after configuring the database and Ledger environment. The command
+repairs Ledger ACK delivery only; it does not execute route-specific domain
+callbacks. An `acknowledged` operation whose domain transaction previously
+failed still needs its originating route retry or a separately reviewed
+event-specific reconciler. No automatic destructive mutation is performed by
+this generic worker.
 
 
 ## ACK repair worker activation
 
-The pending-intent ACK repair worker is wired into the API process but remains
-disabled by default. It runs only when both
-`PRIVACY_RECOVERY_ACK_RESUMER_ENABLED=true` and
-`PRIVACY_RECOVERY_LEDGER_REQUIRED=true` are explicitly set. It claims at most
-25 due intents every 15 seconds, commits its lease before contacting the Ledger,
-and uses bounded retry metadata. It repairs the durable ACK state only; it does
-not perform route-specific account/photo/voice/L3 mutations. Those mutations
-remain gated by the original deterministic operation ID and must be resumed by
-the corresponding authenticated retry/reconciliation path. No environment
-flags are enabled and no Production deployment is performed by this PR.
+The pending-intent ACK repair interval is wired into the API process. Compose
+passes both `PRIVACY_RECOVERY_LEDGER_REQUIRED` and
+`PRIVACY_RECOVERY_ACK_RESUMER_ENABLED` to the API service; each defaults to
+`true` in the Compose environment and can be explicitly disabled by setting
+the corresponding variable to `false`. The interval runs only when both
+effective container values are exactly `true`. It claims at most 25 due
+intents every 15 seconds, commits its lease before contacting the Ledger, and
+uses bounded retry metadata.
+
+Before a production deployment, provide the real Ledger URL, HMAC secret and
+pseudonym key through the secret manager, verify the Ledger endpoint and alert
+on oldest pending age, backlog size and repeated sanitized delivery failures.
+Do not assume setting a host `.env` value works unless Compose passes it into
+the API environment. If either flag is disabled, automatic ACK repair is off;
+the one-shot command remains an operator fallback. The worker repairs durable
+ACK state only; it does not perform route-specific account/photo/voice/L3
+mutations. Those mutations remain gated by the original deterministic
+operation ID and must be resumed by the corresponding authenticated retry or
+event-specific reconciliation path. This PR changes configuration and
+documentation only; it does not deploy or enable anything on Production.
