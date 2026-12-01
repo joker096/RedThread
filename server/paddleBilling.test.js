@@ -2103,8 +2103,8 @@ test('Paddle checkout route marks durable-attempt reconciliation before an ambig
   assert.ok(route.includes('await client.query('),
     'checkout attempt persistence must use the checked-out client');
 
-  const commit = route.indexOf("await client.query('COMMIT');");
-  const attemptMarked = route.lastIndexOf('attemptStarted = true;', commit);
+  const attemptMarked = route.indexOf('attemptStarted = true;');
+  const commit = route.indexOf("await client.query('COMMIT');", attemptMarked);
   const released = route.indexOf('client.release();\n    client = null;', commit);
   const providerRequest = route.indexOf("await fetch('https://sandbox-api.paddle.com/transactions'", released);
   const responseParsed = route.indexOf('const payload = await response.json()', providerRequest);
