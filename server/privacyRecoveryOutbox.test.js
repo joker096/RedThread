@@ -387,3 +387,45 @@ test('automatic withdrawal intent staging rejects a missing intent row delete', 
     /privacy_recovery_intent_state_conflict/
   );
 });
+
+
+test('outbox destroys its client after a lost BEGIN acknowledgement', async () => {
+  const beginFailure = new Error('outbox_begin_ack_lost');
+  const calls = [];
+  let releasedWith;
+  const pool = {
+    async connect() {
+      return {
+        async query(sql) { calls.push(sql); if (sql === 'BEGIN') throw beginFailure; throw new Error('unexpected_query'); },
+        release(error) { releasedWith = error; }
+      };
+    }
+  };
+  await assert.rejects(processPrivacyRecoveryOutboxBatch({ pool, env }), /outbox_begin_ack_lost/);
+  assert.deepEqual(calls, ['BEGIN']);
+  assert.equal(releasedWith, beginFailure);
+});
+
+test('outbox destroys its client after an ambiguous COMMIT without issuing ROLLBACK', async () => {
+  const commitFailure = new Error('outbox_commit_ack_lost');
+  const calls = [];
+  let releasedWith;
+  const pool = {
+    async connect() {
+      return {
+        async query(sql) {
+          calls.push(sql);
+          if (sql === 'COMMIT') throw commitFailure;
+          if (sql === 'BEGIN') return { rows: [] };
+          if (sql.includes('WITH candidates AS')) return { rows: [] };
+          throw new Error('unexpected_query');
+        },
+        release(error) { releasedWith = error; }
+      };
+    }
+  };
+  await assert.rejects(processPrivacyRecoveryOutboxBatch({ pool, env }), /outbox_commit_ack_lost/);
+  assert.deepEqual(calls, ['BEGIN', calls[1], 'COMMIT']);
+  assert.equal(calls.includes('ROLLBACK'), false);
+  assert.equal(releasedWith, commitFailure);
+});
