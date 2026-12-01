@@ -3,6 +3,7 @@ import { chmod, lstat, open, readdir, realpath, unlink } from 'node:fs/promises'
 import path from 'node:path';
 import { resolvePrivatePhotoPath } from './photoPurge.js';
 import { resolvePrivateVoiceIntroPath } from './voiceIntroStorage.js';
+import { assertPrivateMediaStorageMount } from './privateMediaStorage.js';
 import { acquirePrivateMediaObjectLock, privateMediaObjectLockKey, releasePrivateMediaObjectLock } from './privateMediaObjectLock.js';
 
 export const PRIVATE_MEDIA_ORPHAN_MAX_AGE_MS = 24 * 60 * 60 * 1000;
@@ -28,6 +29,7 @@ async function assertRealRoot(root, kind) {
   if (!info?.isDirectory() || info.isSymbolicLink() || await realpath(absolute) !== absolute) {
     throw new Error('private_media_orphan_storage_root_unsafe:' + kind);
   }
+  if (process.env.NODE_ENV === 'production') await assertPrivateMediaStorageMount(absolute);
   await chmod(absolute, 0o700);
   const secured = await lstat(absolute);
   if (!secured.isDirectory() || secured.isSymbolicLink() || (secured.mode & 0o077) !== 0) {
