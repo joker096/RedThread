@@ -66,9 +66,11 @@ test('private media backup and restore round-trip with real age encryption and t
   const nestedFixture = Buffer.from([0, 1, 2, 3, 254, 255]);
 
   try {
-    await mkdir(fakeBin, { mode: 0o700 });
+    await mkdir(fakeBin, { mode: 0o755 });
     await writeFile(path.join(fakeBin, 'mountpoint'), '#!/usr/bin/env bash\nset -eu\n[[ "${1:-}" == "-q" ]] && shift\n[[ "${1:-}" == "--" ]] && shift\n[[ -d "${1:-}" ]]\n');
     await chmod(path.join(fakeBin, 'mountpoint'), 0o755);
+    const fakeBinOwner = rootRun(['chown', '-R', `${writerUid}:${sharedGid}`, fakeBin]);
+    assert.equal(fakeBinOwner.status, 0, fakeBinOwner.stderr);
     await mkdir(path.join(source, 'nested'), { recursive: true, mode: 0o700 });
     await mkdir(backupDir, { mode: 0o700 });
     await mkdir(path.dirname(destination), { mode: 0o700 });
