@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { access, chmod, mkdtemp, mkdir, readFile, readdir, rm, stat, symlink, writeFile } from 'node:fs/promises';
+import { access, chmod, link, mkdtemp, mkdir, readFile, readdir, rm, stat, symlink, utimes, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
@@ -299,6 +299,36 @@ test('private media backup refuses a directory that is not a mounted volume', as
     assert.notEqual(result.status, 0);
     assert.match(result.stderr, /actual mounted volume/);
     assert.deepEqual(await readdir(f.backupDir).catch(() => []), []);
+  } finally {
+    await cleanup(f);
+  }
+});
+
+
+test('private media backup retention refuses to unlink a hardlinked expired archive', async () => {
+  const f = await fixture();
+  const oldArchive = path.join(f.backupDir, 'vow-private-media-old.tar.age');
+  const alias = path.join(f.temporaryRoot, 'expired-backup-alias.age');
+  try {
+    await writeFile(oldArchive, 'encrypted-old-backup');
+    await writeFile(oldArchive + '.sha256', 'checksum');
+    await link(oldArchive, alias);
+    const old = new Date(Date.now() - 3 * 24 * 60 * 60 * 1000);
+    await utimes(oldArchive, old, old);
+    await utimes(oldArchive + '.sha256', old, old);
+    const result = run({
+      ...process.env,
+      PATH: `${f.fakeBin}:${process.env.PATH || ''}`,
+      PRIVATE_MEDIA_DIR: f.mediaRoot,
+      BACKUP_DIR: f.backupDir,
+      BACKUP_AGE_RECIPIENT: 'age1fixturepublicrecipient',
+      BACKUP_RETENTION_DAYS: '0',
+      LOCK_FILE: f.lock
+    });
+    assert.notEqual(result.status, 0);
+    assert.match(result.stderr, /refusing to expire a non-regular or hardlinked backup artifact/);
+    assert.equal((await readFile(oldArchive)).toString(), 'encrypted-old-backup');
+    assert.equal((await readFile(alias)).toString(), 'encrypted-old-backup');
   } finally {
     await cleanup(f);
   }
