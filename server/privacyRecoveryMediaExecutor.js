@@ -111,12 +111,13 @@ export async function applyPrivateMediaPrivacyRecoveryEvent({
   assertPrivacyRecoveryRestoreTargetConfig(env);
   const client = await pool.connect();
   let transactionOpen = false;
+  let releaseError;
   let replayEffectResourceId = null;
   let purgeQueueName = null;
   let purgeStoragePaths = [];
   try {
+    transactionOpen = true; // BEGIN may have reached PostgreSQL even if its acknowledgement is lost.
     await client.query('BEGIN');
-    transactionOpen = true;
     await assertPrivacyRecoveryReplayTarget(client, env);
 
     // Serialize retries by immutable event identity and sequence. Evidence
@@ -533,10 +534,11 @@ export async function applyPrivateMediaPrivacyRecoveryEvent({
     return { applied: true, alreadyApplied: false, outcome };
   } catch (error) {
     if (transactionOpen) {
-      try { await client.query('ROLLBACK'); } catch { /* preserve original failure */ }
+      try { await client.query('ROLLBACK'); }
+      catch (rollbackError) { releaseError = rollbackError; }
     }
     throw error;
   } finally {
-    client.release();
+    client.release(releaseError);
   }
 }

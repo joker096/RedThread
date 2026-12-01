@@ -28,11 +28,13 @@ const mapping = {
   resourceId: null
 };
 
-function fakePool({ receipt = null } = {}) {
+function fakePool({ receipt = null, failOnEventRead = false, rollbackFailure = null } = {}) {
   const calls = [];
+  let releasedWith;
   const client = {
     async query(sql, params = []) {
       calls.push({ sql, params });
+      if (sql === 'ROLLBACK' && rollbackFailure) throw rollbackFailure;
       if (sql === 'BEGIN' || sql === 'COMMIT' || sql === 'ROLLBACK' ||
           sql.includes('pg_advisory_xact_lock') ||
           sql.includes("set_config('app.privacy_recovery_replay_event_id'")) {
@@ -43,12 +45,15 @@ function fakePool({ receipt = null } = {}) {
       if (sql.includes('FROM privacy_recovery_replay_receipts')) {
         return { rowCount: receipt ? 1 : 0, rows: receipt ? [receipt] : [] };
       }
-      if (sql.includes('FROM privacy_recovery_events')) return { rowCount: 1, rows: [event] };
+      if (sql.includes('FROM privacy_recovery_events')) {
+        if (failOnEventRead) throw new Error('privacy_recovery_staged_event_read_failed');
+        return { rowCount: 1, rows: [event] };
+      }
       throw new Error('unexpected_query:' + sql);
     },
-    release() { calls.push({ sql: 'RELEASE' }); }
+    release(error) { calls.push({ sql: 'RELEASE', error }); releasedWith = error; }
   };
-  return { pool: { async connect() { return client; } }, calls };
+  return { pool: { async connect() { return client; } }, calls, get releasedWith() { return releasedWith; } };
 }
 
 test('exact replay receipt is idempotent and checked before requiring a resource mapping', async () => {
@@ -84,6 +89,20 @@ test('conflicting receipt identity or digest fails closed and rolls back', async
   );
   assert.equal(calls.filter(call => call.sql === 'ROLLBACK').length, 1);
   assert.equal(calls.some(call => call.sql === 'COMMIT'), false);
+});
+
+test('executor destroys pooled client when rollback fails after a staging read error', async () => {
+  const rollbackFailure = new Error('rollback connection lost');
+  const fixture = fakePool({ failOnEventRead: true, rollbackFailure });
+  await assert.rejects(
+    applyPrivateMediaPrivacyRecoveryEvent({
+      pool: fixture.pool, mapping, env: isolatedEnv, pseudonymKey: 'x'.repeat(32)
+    }),
+    /privacy_recovery_staged_event_read_failed/
+  );
+  assert.equal(fixture.calls.some(call => call.sql === 'ROLLBACK'), true);
+  assert.equal(fixture.releasedWith, rollbackFailure,
+    'failed rollback must destroy the pooled client');
 });
 
 test('unresolved mapping without a receipt is rejected before any domain mutation', async () => {
