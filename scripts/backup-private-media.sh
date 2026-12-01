@@ -38,12 +38,17 @@ fi
 : "${BACKUP_AGE_RECIPIENT:?Set BACKUP_AGE_RECIPIENT to an age public recipient; plaintext backups are disabled}"
 command -v tar >/dev/null 2>&1 || { echo "tar is required" >&2; exit 1; }
 command -v age >/dev/null 2>&1 || { echo "age is required" >&2; exit 1; }
+command -v mountpoint >/dev/null 2>&1 || { echo "mountpoint is required to verify private media storage" >&2; exit 1; }
 
 if [[ ! -d "$PRIVATE_MEDIA_DIR" || -L "$PRIVATE_MEDIA_DIR" ]]; then
   echo "private media root must be a real directory, not a symlink" >&2
   exit 1
 fi
 MEDIA_ROOT="$(cd -- "$PRIVATE_MEDIA_DIR" && pwd -P)"
+if ! mountpoint -q -- "$MEDIA_ROOT"; then
+  echo "private media root must be an actual mounted volume" >&2
+  exit 1
+fi
 if find "$MEDIA_ROOT" -type l -print -quit | grep -q .; then
   echo "private media contains symlinks; refusing an ambiguous backup" >&2
   exit 1
