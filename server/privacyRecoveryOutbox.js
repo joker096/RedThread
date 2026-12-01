@@ -53,6 +53,7 @@ export async function processPrivacyRecoveryOutboxBatch({
   }
   const client = await pool.connect();
   let claimed;
+  let releaseError;
   try {
     await client.query('BEGIN');
     const result = await client.query(
@@ -79,10 +80,11 @@ export async function processPrivacyRecoveryOutboxBatch({
     claimed = result.rows;
     await client.query('COMMIT');
   } catch (error) {
-    await client.query('ROLLBACK').catch(() => {});
+    try { await client.query('ROLLBACK'); }
+    catch (rollbackError) { releaseError = rollbackError; }
     throw error;
   } finally {
-    client.release();
+    client.release(releaseError);
   }
 
   const results = [];

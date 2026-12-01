@@ -36,6 +36,30 @@ test('production refuses to enqueue when ledger configuration is missing', async
   );
 });
 
+test('outbox discards a pooled client when rollback fails during claim', async () => {
+  const claimFailure = new Error('outbox claim query failed');
+  const rollbackFailure = new Error('rollback connection lost');
+  let releasedWith;
+  const pool = {
+    async connect() {
+      return {
+        async query(sql) {
+          if (sql === 'BEGIN') return { rows: [] };
+          if (sql === 'ROLLBACK') throw rollbackFailure;
+          throw claimFailure;
+        },
+        release(error) { releasedWith = error; }
+      };
+    }
+  };
+  await assert.rejects(
+    processPrivacyRecoveryOutboxBatch({ pool, env }),
+    error => error === claimFailure
+  );
+  assert.equal(releasedWith, rollbackFailure,
+    'a connection with an unknown transaction state must not return to the pool');
+});
+
 test('worker delivers the persisted payload and records the acknowledged sequence', async () => {
   const eventId = randomUUID();
   const leaseToken = randomUUID();

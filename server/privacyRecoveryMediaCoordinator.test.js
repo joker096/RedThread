@@ -7,25 +7,30 @@ const userId = '123e4567-e89b-42d3-a456-426614174000';
 const key = 'recovery-test-key-material-which-is-long-enough';
 const subjectRef = createHmac('sha256', key).update(userId, 'utf8').digest('hex');
 
-function poolFor({ events = [], users = [{ id: userId }], voiceIntros = [], photos = [], giftOrders = [] } = {}) {
+function poolFor({ events = [], users = [{ id: userId }], voiceIntros = [], photos = [], giftOrders = [], failEventRead = false, rollbackFailure = null } = {}) {
   const calls = [];
+  let releasedWith;
   const client = {
     async query(sql) {
       calls.push(sql);
       if (sql.startsWith('BEGIN TRANSACTION')) return { rows: [] };
       if (sql.includes('SELECT current_database() AS database_name')) return { rows: [{ database_name: 'vow_restore_test', database_role: 'vow_restore_replay_test' }] };
       if (sql.includes('FROM pg_roles r')) return { rows: [{ rolsuper: false, rolcreatedb: false, rolcreaterole: false, rolreplication: false, rolbypassrls: false, rolcanlogin: true, has_role_memberships: false, has_relation_write_outside_allowlist: false, has_unsafe_relation_privileges: false, has_sequence_write_outside_allowlist: false, has_sequence_update_privileges: false, owns_relations: false, has_relation_write_privileges: false, has_sequence_write_privileges: false, has_schema_create_privileges: false, has_security_definer_execute_privileges: false, has_database_create_privilege: false, has_database_temp_privilege: false, has_existing_temp_schema: false }], rowCount: 1 };
-      if (sql.includes('FROM privacy_recovery_events')) return { rows: events };
+      if (sql.includes('FROM privacy_recovery_events')) {
+        if (failEventRead) throw new Error('privacy_recovery_snapshot_read_failed');
+        return { rows: events };
+      }
       if (sql === 'SELECT id FROM users') return { rows: users };
       if (sql.startsWith('SELECT id, user_id FROM profile_voice_intros')) return { rows: voiceIntros };
       if (sql.startsWith('SELECT id, user_id FROM photo_assets')) return { rows: photos };
       if (sql.startsWith('SELECT id, recipient_id AS user_id FROM gift_delivery_orders')) return { rows: giftOrders };
+      if (sql === 'ROLLBACK' && rollbackFailure) throw rollbackFailure;
       if (sql === 'COMMIT' || sql === 'ROLLBACK') return { rows: [] };
       throw new Error('unexpected_query');
     },
-    release() { calls.push('RELEASE'); }
+    release(error) { calls.push('RELEASE'); releasedWith = error; }
   };
-  return { pool: { async connect() { return client; } }, calls };
+  return { pool: { async connect() { return client; } }, calls, get releasedWith() { return releasedWith; } };
 }
 
 const isolatedEnv = {
@@ -224,6 +229,23 @@ test('coordinator rejects an incomplete staged sequence range', async () => {
   );
   assert.equal(calls.includes('ROLLBACK'), true);
   assert.equal(calls.includes('COMMIT'), false);
+});
+
+test('coordinator destroys pooled client when rollback fails during snapshot read', async () => {
+  const rollbackFailure = new Error('rollback connection lost');
+  const { pool, calls, releasedWith } = poolFor({
+    failEventRead: true,
+    rollbackFailure
+  });
+  await assert.rejects(
+    runPrivateMediaPrivacyRecovery({
+      pool, env: isolatedEnv, snapshotLedgerSequence: 0, throughSequence: 1
+    }),
+    /privacy_recovery_snapshot_read_failed/
+  );
+  assert.equal(calls.includes('ROLLBACK'), true);
+  assert.equal(releasedWith, rollbackFailure,
+    'failed rollback must poison and discard the pooled connection');
 });
 
 test('coordinator requires an explicitly isolated non-production environment', async () => {

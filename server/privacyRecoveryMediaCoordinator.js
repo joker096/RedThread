@@ -52,11 +52,12 @@ export async function runPrivateMediaPrivacyRecovery({
 
   const client = await pool.connect();
   let transactionOpen = false;
+  let releaseError;
   let events;
   let mappings;
   try {
+    transactionOpen = true; // BEGIN may have reached PostgreSQL even if its acknowledgement is lost.
     await client.query('BEGIN TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY');
-    transactionOpen = true;
     await assertPrivacyRecoveryReplayTarget(client, env);
     const staged = await client.query(
       `SELECT ledger_sequence AS sequence, event_id, event_type, subject_ref, resource_ref
@@ -92,11 +93,12 @@ export async function runPrivateMediaPrivacyRecovery({
     transactionOpen = false;
   } catch (error) {
     if (transactionOpen) {
-      try { await client.query('ROLLBACK'); } catch { /* preserve original error */ }
+      try { await client.query('ROLLBACK'); }
+      catch (rollbackError) { releaseError = rollbackError; }
     }
     throw error;
   } finally {
-    client.release();
+    client.release(releaseError);
   }
 
   // Validate the entire ordered range before the first write. A supported
