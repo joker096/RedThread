@@ -494,7 +494,7 @@ test('L3 orphan sweep preserves a hardlinked object instead of reporting physica
 });
 
 
-test('L3 purge refuses to unlink an object with a hardlink outside its private root', async () => {
+test('L3 purge refuses to unlink an object with a hardlink alias', async () => {
   await withStorage(async root => {
     const objectKey = '123e4567-e89b-42d3-a456-426614174006';
     const objectPath = path.join(root, objectKey);
