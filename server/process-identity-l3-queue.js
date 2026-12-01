@@ -93,6 +93,18 @@ async function beginWorkerTransaction(client) {
   }
 }
 
+
+async function commitWorkerTransaction(client) {
+  try {
+    await commitWorkerTransaction(client);
+  } catch (error) {
+    // COMMIT may have succeeded even when its acknowledgement was lost.
+    // A later ROLLBACK cannot prove otherwise.
+    error.discardClient = true;
+    throw error;
+  }
+}
+
 async function rollbackWorkerTransaction(client, error) {
   try {
     await client.query('ROLLBACK');
@@ -205,7 +217,7 @@ export async function claimIdentityL3Submission(pool, {
         [row.id, row.user_id, IDENTITY_L3_WORKER_MAX_ATTEMPTS]
       );
       if (!exhausted.rowCount) throw new Error('identity_l3_worker_lease_lost');
-      await client.query('COMMIT');
+      await commitWorkerTransaction(client);
       transactionOpen = false;
       await releaseAccountLock(client, selected.user_id);
       lockAcquired = false;
@@ -229,7 +241,7 @@ export async function claimIdentityL3Submission(pool, {
                  processing_attempts, processing_lease_expires_at`,
       [row.id, leaseToken, leaseMs]
     );
-    await client.query('COMMIT');
+    await commitWorkerTransaction(client);
     transactionOpen = false;
     return { client, row: claimed.rows[0], leaseToken, lockKey };
   } catch (error) {
@@ -342,7 +354,7 @@ export async function processClaimedIdentityL3Submission(pool, claim, {
         [row.id, leaseToken, processingResult.durationSeconds]
       );
       if (!completed.rowCount) throw new Error('identity_l3_worker_lease_lost');
-      await client.query('COMMIT');
+      await commitWorkerTransaction(client);
       return { status: 'pending_review', durationSeconds: processingResult.durationSeconds };
     } catch (error) {
       await rollbackWorkerTransaction(client, error);
@@ -373,7 +385,7 @@ export async function processClaimedIdentityL3Submission(pool, claim, {
       [row.id, leaseToken, terminal, retryDelay, errorCode]
     );
     if (!failed.rowCount) throw new Error('identity_l3_worker_lease_lost');
-    await client.query('COMMIT');
+    await commitWorkerTransaction(client);
     return { status: terminal ? 'failed' : 'retry_scheduled', errorCode, retryDelay };
   } catch (error) {
     await rollbackWorkerTransaction(client, error);
@@ -530,7 +542,7 @@ export async function runIdentityL3PurgeOnce(pool, {
         [job.id, IDENTITY_L3_PURGE_MAX_ATTEMPTS]
       );
       if (!exhausted.rowCount) throw new Error('identity_l3_purge_lease_lost');
-      await client.query('COMMIT');
+      await commitWorkerTransaction(client);
       transactionOpen = false;
       return {
         processed: true,
@@ -549,7 +561,7 @@ export async function runIdentityL3PurgeOnce(pool, {
        WHERE id = $1`,
       [job.id, attempt, leaseToken, IDENTITY_L3_PURGE_LEASE_MS]
     );
-    await client.query('COMMIT');
+    await commitWorkerTransaction(client);
     transactionOpen = false;
 
     try {
@@ -602,7 +614,7 @@ export async function runIdentityL3PurgeOnce(pool, {
       // has been physically removed and the purge job is durably completed.
       // Active accounts keep their decision history after ordinary media expiry.
       await purgeDeletedAccountL3SubmissionMetadata(client, job.submission_id, job.user_id);
-      await client.query('COMMIT');
+      await commitWorkerTransaction(client);
       transactionOpen = false;
       return { processed: true, purgeJobId: job.id, status: 'completed' };
     } catch (error) {
@@ -624,7 +636,7 @@ export async function runIdentityL3PurgeOnce(pool, {
          WHERE id = $1 AND status = 'processing' AND lease_token = $2`,
         [job.id, leaseToken, terminal ? 'failed' : 'queued', delay, code]
       );
-      await client.query('COMMIT');
+      await commitWorkerTransaction(client);
       transactionOpen = false;
       const errorDiagnostic = typeof error?.message === 'string' &&
         /^[a-zA-Z0-9 _.:()'-]{1,180}$/.test(error.message)
