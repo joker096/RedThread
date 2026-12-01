@@ -34,8 +34,9 @@ BEGIN
     RAISE EXCEPTION 'vow_app_runtime must not own database objects';
   END IF;
 
-  IF has_database_privilege(runtime_oid, current_database(), 'CREATE') THEN
-    RAISE EXCEPTION 'vow_app_runtime has unexpected database CREATE privilege';
+  IF has_database_privilege(runtime_oid, current_database(), 'CREATE')
+     OR has_database_privilege(runtime_oid, current_database(), 'TEMP') THEN
+    RAISE EXCEPTION 'vow_app_runtime has unexpected database CREATE or TEMP privilege';
   END IF;
 
   IF EXISTS (
@@ -81,6 +82,19 @@ BEGIN
        AND acl.privilege_type = 'EXECUTE'
   ) THEN
     RAISE EXCEPTION 'vow_app_runtime has unexpected direct function EXECUTE grants';
+  END IF;
+
+  -- SECURITY DEFINER routines must not be executable through direct grants,
+  -- PUBLIC, or any other effective privilege path available to runtime.
+  IF EXISTS (
+    SELECT 1
+      FROM pg_proc p
+      JOIN pg_namespace n ON n.oid = p.pronamespace
+     WHERE n.nspname = 'public'
+       AND p.prosecdef
+       AND has_function_privilege(runtime_oid, p.oid, 'EXECUTE')
+  ) THEN
+    RAISE EXCEPTION 'vow_app_runtime can execute SECURITY DEFINER functions';
   END IF;
 
   IF EXISTS (
