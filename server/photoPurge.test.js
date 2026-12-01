@@ -55,6 +55,7 @@ test('queueing deduplicates paths and safely handles an empty list', async () =>
 
 test('purge worker deletes a file and its queue row transactionally', async () => {
   const statements = [];
+  const operationOrder = [];
   const task = { id: 'task-1', storage_path: validPath, attempts: 0 };
   const client = {
     query: async (sql, params) => {
@@ -78,6 +79,8 @@ test('purge worker deletes a file and its queue row transactionally', async () =
   });
   assert.deepEqual(summary, { scanned: 1, deleted: 1, retried: 0, failures: 0 });
   assert.deepEqual(removed, [validPath]);
+  assert.ok(operationOrder.indexOf('fsync') > operationOrder.indexOf('unlink'));
+  assert.ok(operationOrder.indexOf('fsync') < operationOrder.indexOf('sql:INSERT'));
   const completionIndex = statements.findIndex(item => item.sql.startsWith('INSERT INTO privacy_recovery_replay_purge_completions'));
   const deleteIndex = statements.findIndex(item => item.sql.startsWith('DELETE FROM private_photo_purge_queue'));
   assert.ok(completionIndex >= 0, 'successful unlink must create an immutable recovery completion when an obligation exists');
