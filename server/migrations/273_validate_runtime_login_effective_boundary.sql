@@ -74,6 +74,9 @@ BEGIN
   ) OR EXISTS (
     SELECT 1 FROM pg_database d
      WHERE pg_has_role(login_oid, d.datdba, 'MEMBER')
+  ) OR EXISTS (
+    SELECT 1 FROM pg_largeobject_metadata lom
+     WHERE pg_has_role(login_oid, lom.lomowner, 'MEMBER')
   ) THEN
     RAISE EXCEPTION 'vow_app_runtime_login inherits database object ownership';
   END IF;
