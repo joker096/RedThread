@@ -333,3 +333,27 @@ test('private media backup retention refuses to unlink a hardlinked expired arch
     await cleanup(f);
   }
 });
+
+
+test('private media backup refuses hardlinked source files that restore cannot safely represent', async () => {
+  const f = await fixture();
+  const source = path.join(f.mediaRoot, 'private-photo.jpg');
+  const alias = path.join(f.temporaryRoot, 'outside-source-alias.jpg');
+  try {
+    await link(source, alias);
+    const result = run({
+      ...process.env,
+      PATH: `${f.fakeBin}:${process.env.PATH || ''}`,
+      PRIVATE_MEDIA_DIR: f.mediaRoot,
+      BACKUP_DIR: f.backupDir,
+      BACKUP_AGE_RECIPIENT: 'age1fixturepublicrecipient',
+      LOCK_FILE: f.lock
+    });
+    assert.notEqual(result.status, 0);
+    assert.match(result.stderr, /contains hardlinked files/);
+    assert.deepEqual(await readdir(f.backupDir).catch(() => []), []);
+    assert.equal((await readFile(alias)).toString(), 'fixture-private-photo-content');
+  } finally {
+    await cleanup(f);
+  }
+});
