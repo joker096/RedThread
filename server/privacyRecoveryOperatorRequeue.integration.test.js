@@ -157,6 +157,18 @@ test('operator requeue preserves immutable identities and requires append-only a
     if (authSwitched) {
       await client.query('ROLLBACK').catch(() => {});
       await client.query('RESET SESSION AUTHORIZATION').catch(() => {});
+    } else {
+      await client.query('ROLLBACK').catch(() => {});
+    }
+    const roleExists = await client.query('SELECT 1 FROM pg_roles WHERE rolname = $1', [operatorLogin]).catch(() => ({ rowCount: 0 }));
+    if (roleExists.rowCount) {
+      await client.query('BEGIN').catch(() => {});
+      await client.query('DELETE FROM privacy_recovery_ledger_outbox WHERE event_id = $1', [eventId]).catch(() => {});
+      await client.query('DELETE FROM users WHERE id = $1', [userId]).catch(() => {});
+      await client.query(`DROP OWNED BY "${operatorLogin}"`).catch(() => {});
+      await client.query(`REVOKE vow_privacy_recovery_operator FROM "${operatorLogin}"`).catch(() => {});
+      await client.query(`DROP ROLE "${operatorLogin}"`).catch(() => {});
+      await client.query('COMMIT').catch(() => {});
     }
     client.release();
     await pool.end();

@@ -230,6 +230,8 @@ ALTER FUNCTION public.requeue_identity_l3_media_purge_job(UUID,TEXT,TEXT) OWNER 
 REVOKE CREATE ON SCHEMA public FROM vow_privacy_recovery_requeue_executor;
 REVOKE vow_privacy_recovery_requeue_executor FROM CURRENT_USER;
 REVOKE ALL ON public.privacy_recovery_operator_requeue_audit FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.guard_privacy_recovery_outbox_requeue() FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.guard_identity_l3_purge_requeue() FROM PUBLIC;
 REVOKE ALL ON FUNCTION public.requeue_privacy_recovery_ledger_outbox(UUID,TEXT,TEXT) FROM PUBLIC;
 REVOKE ALL ON FUNCTION public.requeue_identity_l3_media_purge_job(UUID,TEXT,TEXT) FROM PUBLIC;
 GRANT SELECT ON public.privacy_recovery_operator_requeue_audit TO vow_privacy_recovery_operator;
