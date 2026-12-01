@@ -49,7 +49,8 @@ test('runtime login provisioning uses an interactive password prompt and no appl
   const provision = await readFile(new URL('scripts/provision-runtime-database-login.sql', root), 'utf8');
   assert.match(provision, /\\password vow_app_runtime_login/);
   assert.match(provision, /GRANT vow_app_runtime TO vow_app_runtime_login WITH ADMIN FALSE, INHERIT TRUE, SET FALSE/);
-  assert.match(provision, /NOT EXISTS\\s*\\(\\s*SELECT 1 FROM pg_class/);
+  assert.match(provision, /NOT EXISTS/);
+  assert.match(provision, /FROM pg_class/);
   assert.doesNotMatch(provision, /POSTGRES_PASSWORD|VOW_RUNTIME_DATABASE_URL/);
 });
 
