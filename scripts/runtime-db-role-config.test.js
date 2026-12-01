@@ -50,18 +50,19 @@ test('API startup validates L3 storage with the versioned keyring, not only the 
 
 test('runtime database role migration grants DML but not ownership, DDL or truncation', async () => {
   const migration = await readFile(new URL('server/migrations/271_create_runtime_database_role.sql', root), 'utf8');
+  const boundary = await readFile(new URL('server/migrations/272_validate_runtime_database_role_boundary.sql', root), 'utf8');
   assert.match(migration, /CREATE ROLE vow_app_runtime NOLOGIN NOINHERIT/);
   assert.match(migration, /GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES/);
   assert.match(migration, /GRANT USAGE, SELECT ON ALL SEQUENCES/);
   assert.match(migration, /ALTER DEFAULT PRIVILEGES/);
   assert.match(migration, /REVOKE CREATE ON SCHEMA public FROM PUBLIC/);
   assert.doesNotMatch(migration, /GRANT ALL PRIVILEGES|GRANT TRUNCATE|ALTER .* OWNER TO vow_app_runtime/i);
-  assert.match(migration, /pg_auth_members[\s\S]*unexpected role membership/);
-  assert.match(migration, /pg_largeobject_metadata[\s\S]*must not own database objects/);
-  assert.match(migration, /has_database_privilege[\s\S]*unexpected database CREATE privilege/);
-  assert.match(migration, /has_table_privilege[\s\S]*non-DML table privileges/);
-  assert.match(migration, /has_sequence_privilege[\s\S]*sequence UPDATE privilege/);
-  assert.match(migration, /unexpected direct function EXECUTE grants/);
+  assert.match(boundary, /pg_auth_members[\s\S]*unexpected role membership/);
+  assert.match(boundary, /pg_largeobject_metadata[\s\S]*must not own database objects/);
+  assert.match(boundary, /has_database_privilege[\s\S]*unexpected database CREATE privilege/);
+  assert.match(boundary, /has_table_privilege[\s\S]*non-DML table privileges/);
+  assert.match(boundary, /has_sequence_privilege[\s\S]*sequence UPDATE privilege/);
+  assert.match(boundary, /unexpected direct function EXECUTE grants/);
 });
 
 test('runtime login provisioning uses an interactive password prompt and no application membership', async () => {
