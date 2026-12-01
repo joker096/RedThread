@@ -13,13 +13,11 @@
  * deliberately conservative for failures that happened before COMMIT too.
  */
 export async function rollbackPooledTransaction(client) {
-  let releaseError = new Error('discard pooled client after transaction failure');
-  try {
-    await client.query('ROLLBACK');
-  } catch (error) {
-    releaseError = error;
-  }
-  client.release(releaseError);
+  // The helper is called from catch paths where the failure may have happened
+  // during BEGIN, COMMIT, or ROLLBACK. Sending another SQL command cannot prove
+  // transaction outcome and may reuse an unsynchronized protocol connection.
+  // Closing the client lets PostgreSQL abort any still-open transaction.
+  client.release(new Error('discard pooled client after transaction failure'));
   return false;
 }
 
