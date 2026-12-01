@@ -19,6 +19,7 @@ test('backup boundary accepts only a fully drained Ledger and ACK-gated database
     undelivered_outbox: '0',
     unapplied_operations: '0',
     expired_gift_drafts: '0',
+    provider_verification_documents: '0',
     max_acknowledged_sequence: '17'
   });
   assert.deepEqual(await assertPrivacyLedgerBackupReady(pool), {
@@ -26,6 +27,7 @@ test('backup boundary accepts only a fully drained Ledger and ACK-gated database
     undeliveredOutbox: 0,
     unappliedOperations: 0,
     expiredGiftDrafts: 0,
+    providerVerificationDocuments: 0,
     maxAcknowledgedSequence: 17
   });
   assert.equal(pool.calls.length, 1);
@@ -41,6 +43,7 @@ test('backup boundary refuses pending automatic intents, undelivered events, or 
     undelivered_outbox: '3',
     unapplied_operations: '1',
     expired_gift_drafts: '4',
+    provider_verification_documents: '7',
     max_acknowledged_sequence: '17'
   });
   await assert.rejects(
@@ -52,6 +55,7 @@ test('backup boundary refuses pending automatic intents, undelivered events, or 
         undeliveredOutbox: 3,
         unappliedOperations: 1,
         expiredGiftDrafts: 4,
+    providerVerificationDocuments: 7,
         maxAcknowledgedSequence: 17
       });
       return true;
@@ -65,6 +69,7 @@ test('backup boundary refuses to snapshot expired temporary gift-address ciphert
     undelivered_outbox: '0',
     unapplied_operations: '0',
     expired_gift_drafts: '1',
+    provider_verification_documents: '0',
     max_acknowledged_sequence: '17'
   });
   await assert.rejects(
@@ -76,6 +81,7 @@ test('backup boundary refuses to snapshot expired temporary gift-address ciphert
         undeliveredOutbox: 0,
         unappliedOperations: 0,
         expiredGiftDrafts: 1,
+    providerVerificationDocuments: 0,
         maxAcknowledgedSequence: 17
       });
       return true;
@@ -90,6 +96,7 @@ test('backup boundary fails closed on malformed database counts', async () => {
       undelivered_outbox: '0',
       unapplied_operations: '0',
       expired_gift_drafts: '0',
+    provider_verification_documents: '0',
     max_acknowledged_sequence: '17'
     })),
     /privacy_ledger_backup_preflight_count_invalid/
@@ -103,6 +110,7 @@ test('backup boundary fails closed on a malformed acknowledged Ledger watermark'
       undelivered_outbox: '0',
       unapplied_operations: '0',
       expired_gift_drafts: '0',
+    provider_verification_documents: '0',
       max_acknowledged_sequence: 'not-a-sequence'
     })),
     /privacy_ledger_backup_preflight_count_invalid/
@@ -112,4 +120,21 @@ test('backup boundary fails closed on a malformed acknowledged Ledger watermark'
 test('backup boundary fails closed when a required recovery table/query is unavailable', async () => {
   const pool = { async query() { throw new Error('relation_missing'); } };
   await assert.rejects(assertPrivacyLedgerBackupReady(pool), /relation_missing/);
+});
+
+
+test('backup boundary refuses bundles while provider verification documents lack a supported private-object backup lifecycle', async () => {
+  const pool = fakePool({
+    pending_intents: '0',
+    undelivered_outbox: '0',
+    unapplied_operations: '0',
+    expired_gift_drafts: '0',
+    provider_verification_documents: '2',
+    max_acknowledged_sequence: '17'
+  });
+  await assert.rejects(assertPrivacyLedgerBackupReady(pool), error => {
+    assert.equal(error.message, 'privacy_ledger_backup_boundary_not_drained');
+    assert.equal(error.counts.providerVerificationDocuments, 2);
+    return true;
+  });
 });
