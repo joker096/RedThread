@@ -264,16 +264,23 @@ export async function processPrivateVoiceIntroPurgeBatch(pool, {
   for (const candidate of candidates.rows) {
     let client;
     let releaseError;
+    let transactionOpen = false;
+    let commitAttempted = false;
     try {
       client = await pool.connect();
-      await client.query('BEGIN');
+      transactionOpen = true; // BEGIN may have reached PostgreSQL even if its acknowledgement is lost.
+      try { await client.query('BEGIN'); }
+      catch (error) { releaseError = error; throw error; }
       const locked = await client.query(
         'SELECT id, storage_path, attempts FROM private_voice_intro_purge_queue WHERE id = $1 AND next_attempt_at <= statement_timestamp() FOR UPDATE SKIP LOCKED',
         [candidate.id]
       );
       const task = locked.rows[0];
       if (!task) {
+        commitAttempted = true;
         await client.query('COMMIT');
+        transactionOpen = false;
+        commitAttempted = false;
         client.release();
         client = null;
         continue;
@@ -292,9 +299,13 @@ export async function processPrivateVoiceIntroPurgeBatch(pool, {
           [storagePathDigest]
         );
         await client.query('DELETE FROM private_voice_intro_purge_queue WHERE id = $1', [task.id]);
+        commitAttempted = true;
         await client.query('COMMIT');
+        transactionOpen = false;
+        commitAttempted = false;
         summary.deleted += 1;
       } catch (error) {
+        if (commitAttempted) throw error;
         const attempts = Number(task.attempts || 0) + 1;
         const delayMs = privateVoiceIntroPurgeRetryDelayMs(attempts);
         const safeCode = /^[A-Z0-9_]{1,64}$/.test(String(error?.code || ''))
@@ -307,14 +318,20 @@ export async function processPrivateVoiceIntroPurgeBatch(pool, {
            WHERE id = $1`,
           [task.id, attempts, delayMs, safeCode]
         );
+        commitAttempted = true;
         await client.query('COMMIT');
+        transactionOpen = false;
+        commitAttempted = false;
         summary.retried += 1;
         summary.failures += 1;
       }
-    } catch {
+    } catch (error) {
       if (client) {
-        try { await client.query('ROLLBACK'); }
-        catch (rollbackError) { releaseError = rollbackError; }
+        if (commitAttempted || releaseError) releaseError ||= error;
+        else if (transactionOpen) {
+          try { await client.query('ROLLBACK'); transactionOpen = false; }
+          catch (rollbackError) { releaseError = rollbackError; }
+        }
       }
       summary.failures += 1;
     } finally {
