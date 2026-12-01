@@ -155,6 +155,7 @@ test('backup artifact pair restores PostgreSQL and private media into isolated s
   const targetAdminUrl = databaseUrl(targetDatabase);
   const temporaryRoot = await mkdtemp(path.join(os.tmpdir(), 'vow-coordinated-backup-'));
   const backupRoot = path.join(temporaryRoot, 'bundles');
+  const fakeBin = path.join(temporaryRoot, 'fake-bin');
   const photoRoot = path.join(temporaryRoot, 'private-photos');
   const voiceRoot = path.join(temporaryRoot, 'private-voice-intros');
   const l3Root = path.join(temporaryRoot, 'private-identity-l3');
@@ -218,6 +219,9 @@ test('backup artifact pair restores PostgreSQL and private media into isolated s
     await chmod(drainFile, 0o700);
     await writeFile(resumeFile, '#!/usr/bin/env bash\nset -eu\nexit 0\n');
     await chmod(resumeFile, 0o700);
+    await mkdir(fakeBin, { mode: 0o700 });
+    await writeFile(path.join(fakeBin, 'mountpoint'), '#!/usr/bin/env bash\nset -eu\n[[ "${1:-}" == "-q" ]] && shift\n[[ "${1:-}" == "--" ]] && shift\n[[ -d "${1:-}" ]]\n');
+    await chmod(path.join(fakeBin, 'mountpoint'), 0o755);
     await mkdir(backupRoot, { mode: 0o700 });
     await mkdir(photoRoot, { mode: 0o700 });
     await mkdir(voiceRoot, { mode: 0o700 });
@@ -295,6 +299,7 @@ test('backup artifact pair restores PostgreSQL and private media into isolated s
 
     await runAsSnapshotAsync('bash', [admissionScript, 'snapshot', '--', 'bash', backupBundleScript], {
       DATABASE_URL: sourceUrl,
+      PATH: fakeBin + ':' + (process.env.PATH || ''),
       PHOTO_STORAGE_DIR: photoRoot,
       VOICE_INTRO_STORAGE_DIR: voiceRoot,
       IDENTITY_L3_STORAGE_DIR: l3Root,
