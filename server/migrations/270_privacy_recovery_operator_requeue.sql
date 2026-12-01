@@ -23,7 +23,7 @@ $roles$;
 
 CREATE TABLE IF NOT EXISTS public.privacy_recovery_operator_requeue_audit (
   id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-  target_type TEXT NOT NULL CHECK (target_type IN ('ledger_outbox', 'identity_l3_purge')),
+  target_type TEXT NOT NULL CHECK (target_type IN ('ledger_outbox', 'identity_l3_purge', 'identity_l3_consent_retry')),
   target_id UUID NOT NULL,
   from_status TEXT NOT NULL,
   to_status TEXT NOT NULL,
@@ -97,7 +97,35 @@ BEGIN
          AND a.from_attempts = OLD.attempts AND a.to_attempts = NEW.attempts
          AND a.actor = session_user
     ) THEN
-      RAISE EXCEPTION 'L3 purge requeue requires same-transaction operator audit' USING ERRCODE = '42501';
+      -- The authenticated L3-consent withdrawal route also retries failed
+      -- purge jobs. Permit that narrow path only while a matching immutable
+      -- withdrawal event is the current consent state for this same user.
+      IF EXISTS (
+        SELECT 1
+          FROM public.identity_l3_submissions s
+          JOIN public.identity_l3_consents c ON c.user_id = s.user_id
+          JOIN public.identity_l3_consent_events e
+            ON e.user_id = c.user_id
+           AND e.event_type = 'withdrawn'
+           AND e.consent_version = c.consent_version
+           AND e.occurred_at = c.withdrawn_at
+         WHERE s.id = OLD.submission_id
+           AND s.user_id = OLD.user_id
+           AND s.status IN ('rejected', 'withdrawn', 'revoked', 'expired', 'failed')
+           AND s.storage_object_key IS NOT NULL
+           AND c.withdrawn_at IS NOT NULL
+      ) THEN
+        INSERT INTO public.privacy_recovery_operator_requeue_audit
+          (target_type, target_id, from_status, to_status, from_attempts, to_attempts,
+           actor, ticket_ref, reason)
+        VALUES ('identity_l3_consent_retry', OLD.id, OLD.status, NEW.status,
+                OLD.attempts, NEW.attempts, session_user,
+                'consent-retry:' || OLD.id::text,
+                'Retry after recorded L3 consent withdrawal');
+      ELSE
+        RAISE EXCEPTION 'L3 purge requeue requires operator audit or matching consent withdrawal'
+          USING ERRCODE = '42501';
+      END IF;
     END IF;
     IF NEW.attempts <> 0 OR NEW.lease_token IS NOT NULL OR NEW.lease_expires_at IS NOT NULL
        OR NEW.completed_at IS NOT NULL OR NEW.last_error_code IS NOT NULL
@@ -217,8 +245,9 @@ $requeue$;
 GRANT USAGE, CREATE ON SCHEMA public TO vow_privacy_recovery_requeue_executor;
 GRANT SELECT, UPDATE ON public.privacy_recovery_ledger_outbox,
   public.identity_l3_media_purge_jobs TO vow_privacy_recovery_requeue_executor;
-GRANT SELECT ON public.identity_l3_submissions,
-  public.privacy_recovery_operator_requeue_audit TO vow_privacy_recovery_requeue_executor;
+GRANT SELECT ON public.identity_l3_submissions, public.identity_l3_consents,
+  public.identity_l3_consent_events, public.privacy_recovery_operator_requeue_audit
+  TO vow_privacy_recovery_requeue_executor;
 GRANT INSERT ON public.privacy_recovery_operator_requeue_audit TO vow_privacy_recovery_requeue_executor;
 GRANT vow_privacy_recovery_requeue_executor TO CURRENT_USER;
 
@@ -234,6 +263,7 @@ REVOKE ALL ON FUNCTION public.guard_privacy_recovery_outbox_requeue() FROM PUBLI
 REVOKE ALL ON FUNCTION public.guard_identity_l3_purge_requeue() FROM PUBLIC;
 REVOKE ALL ON FUNCTION public.requeue_privacy_recovery_ledger_outbox(UUID,TEXT,TEXT) FROM PUBLIC;
 REVOKE ALL ON FUNCTION public.requeue_identity_l3_media_purge_job(UUID,TEXT,TEXT) FROM PUBLIC;
+GRANT USAGE ON SCHEMA public TO vow_privacy_recovery_operator;
 GRANT SELECT ON public.privacy_recovery_operator_requeue_audit TO vow_privacy_recovery_operator;
 GRANT EXECUTE ON FUNCTION public.requeue_privacy_recovery_ledger_outbox(UUID,TEXT,TEXT)
   TO vow_privacy_recovery_operator;

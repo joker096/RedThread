@@ -288,3 +288,12 @@ storage availability. Requeue does not itself run the worker, prove physical
 deletion, or close the recovery gate. Verify the subsequent worker result and
 physical absence independently. Never use ad-hoc SQL to change queue states.
 The database owner/superuser remains outside this protection boundary.
+
+
+The authenticated consent-withdrawal route retains a separate automatic retry
+path for failed L3 purge jobs. The database guard permits that path only when
+the same user has a matching immutable withdrawal event for the current
+consent version and the submission remains terminal with its encrypted object
+key. It appends an `identity_l3_consent_retry` audit row in the same
+transaction. This preserves the existing retry behavior without allowing
+arbitrary failed-to-queued updates.
