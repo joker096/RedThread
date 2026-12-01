@@ -618,7 +618,9 @@ export async function runIdentityL3PurgeOnce(pool, {
       transactionOpen = false;
       return { processed: true, purgeJobId: job.id, status: 'completed' };
     } catch (error) {
-      if (transactionOpen) {
+      // BEGIN/COMMIT acknowledgement loss marks the session unusable. In
+      // particular, never issue ROLLBACK after an ambiguous completion COMMIT.
+      if (transactionOpen && !error?.discardClient) {
         await rollbackWorkerTransaction(client, error);
         transactionOpen = false;
       }
