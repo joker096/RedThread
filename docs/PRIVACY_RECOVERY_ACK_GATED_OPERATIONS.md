@@ -267,7 +267,7 @@ psql "$OPERATOR_DATABASE_URL" -X -v ON_ERROR_STOP=1 \
   -f scripts/provision-privacy-recovery-operator.sql
 ```
 
-The script creates a new `LOGIN NOINHERIT` role with no elevated attributes, prompts interactively for its password (so the secret is not placed in command arguments or shell history), grants only the operator group with `SET TRUE` and `INHERIT FALSE`, and grants database CONNECT. It refuses an existing login, rejects unsafe group attributes, and verifies that the login has exactly that one membership, that no other login can assume the operator group, and that the login is not an owner of the protected queue/audit relations. If verification fails, do not use the login; revoke the membership and drop the new role through the DBA process. Keep the operator credential separate from every API, worker, migration, backup and bootstrap credential.
+The script creates a new `LOGIN NOINHERIT` role with no elevated attributes, prompts interactively for its password (so the secret is not placed in command arguments or shell history), grants only the operator group with `SET TRUE` and `INHERIT FALSE`, and grants database CONNECT. It refuses an existing login, rejects unsafe group attributes, and verifies that the login has exactly that one membership, that no other principal can assume either the operator login or its group, and that the login is not an owner of the protected queue/audit relations. If verification fails, do not use the login; revoke the membership and drop the new role through the DBA process. Keep the operator credential separate from every API, worker, migration, backup and bootstrap credential.
 
 The only supported state resets are the SECURITY DEFINER functions
 `requeue_privacy_recovery_ledger_outbox` and
