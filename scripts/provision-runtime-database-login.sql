@@ -51,6 +51,34 @@ SELECT CASE
           AND NOT EXISTS (SELECT 1 FROM pg_class c
                            WHERE c.relkind IN ('r','p','v','m','S','f')
                              AND pg_has_role((SELECT oid FROM pg_roles WHERE rolname = 'vow_app_runtime_login'), c.relowner, 'MEMBER'))
+          AND NOT EXISTS (SELECT 1 FROM pg_largeobject_metadata lom
+                           WHERE pg_has_role((SELECT oid FROM pg_roles WHERE rolname = 'vow_app_runtime_login'), lom.lomowner, 'MEMBER'))
+          AND NOT EXISTS (SELECT 1 FROM pg_namespace n
+                           WHERE pg_has_role((SELECT oid FROM pg_roles WHERE rolname = 'vow_app_runtime_login'), n.nspowner, 'MEMBER'))
+          AND NOT EXISTS (SELECT 1 FROM pg_proc p
+                           WHERE pg_has_role((SELECT oid FROM pg_roles WHERE rolname = 'vow_app_runtime_login'), p.proowner, 'MEMBER'))
+          AND NOT EXISTS (SELECT 1 FROM pg_type t
+                           WHERE pg_has_role((SELECT oid FROM pg_roles WHERE rolname = 'vow_app_runtime_login'), t.typowner, 'MEMBER'))
+          AND NOT EXISTS (SELECT 1 FROM pg_database d
+                           WHERE pg_has_role((SELECT oid FROM pg_roles WHERE rolname = 'vow_app_runtime_login'), d.datdba, 'MEMBER'))
+          AND NOT has_database_privilege('vow_app_runtime_login', current_database(), 'CREATE')
+          AND NOT has_database_privilege('vow_app_runtime_login', current_database(), 'TEMP')
+          AND NOT EXISTS (SELECT 1 FROM pg_namespace n
+                           WHERE n.nspname <> 'information_schema' AND n.nspname NOT LIKE 'pg_%'
+                             AND has_schema_privilege('vow_app_runtime_login', n.oid, 'CREATE'))
+          AND NOT EXISTS (SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+                           WHERE n.nspname <> 'information_schema' AND n.nspname NOT LIKE 'pg_%'
+                             AND c.relkind IN ('r','p','v','m','f')
+                             AND (has_table_privilege('vow_app_runtime_login', c.oid, 'TRUNCATE')
+                               OR has_table_privilege('vow_app_runtime_login', c.oid, 'REFERENCES')
+                               OR has_table_privilege('vow_app_runtime_login', c.oid, 'TRIGGER')))
+          AND NOT EXISTS (SELECT 1 FROM pg_class c
+                           WHERE c.relkind = 'S'
+                             AND has_sequence_privilege('vow_app_runtime_login', c.oid, 'UPDATE'))
+          AND NOT EXISTS (SELECT 1 FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
+                           WHERE (n.nspname = 'public'
+                               OR (n.nspname <> 'information_schema' AND n.nspname NOT LIKE 'pg_%' AND p.prosecdef))
+                             AND has_function_privilege('vow_app_runtime_login', p.oid, 'EXECUTE'))
          THEN 'true' ELSE 'false'
        END AS runtime_login_boundary_valid
 \gset
