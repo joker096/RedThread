@@ -296,6 +296,9 @@ test('L3 keyring parser rejects malformed maps and unknown active key IDs', () =
     error => error.code === 'l3_storage_keyring_invalid');
   assert.throws(() => parseIdentityL3EncryptionKeyring({ keyringValue: JSON.stringify({ k1: 'bad' }), activeKeyId: 'k1' }),
     error => error.code === 'l3_storage_keyring_invalid');
+  assert.throws(() => parseIdentityL3EncryptionKeyring({
+    keyringValue: JSON.stringify({ k1: key }), activeKeyId: 'k1', legacyKeyValue: 'not-a-hex-key'
+  }), error => error.code === 'l3_storage_key_invalid');
 });
 
 test('L3 decryption stages plaintext only in a separate private scratch directory', async () => {
