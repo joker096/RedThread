@@ -2,7 +2,7 @@ import { constants } from 'node:fs';
 import { chmod, lstat, open, readdir, realpath, unlink } from 'node:fs/promises';
 import path from 'node:path';
 import { resolvePrivatePhotoPath } from './photoPurge.js';
-import { ensurePrivateVoiceIntroStorageRoot, resolvePrivateVoiceIntroPath } from './voiceIntroStorage.js';
+import { resolvePrivateVoiceIntroPath } from './voiceIntroStorage.js';
 import { acquirePrivateMediaObjectLock, privateMediaObjectLockKey, releasePrivateMediaObjectLock } from './privateMediaObjectLock.js';
 
 export const PRIVATE_MEDIA_ORPHAN_MAX_AGE_MS = 24 * 60 * 60 * 1000;
@@ -155,7 +155,7 @@ export async function sweepPrivateMediaOrphans(pool, {
   }
   validateOptions({ olderThanMs, now });
   const photoRoot = await assertRealRoot(photoStorageRoot, 'private_photo');
-  const voiceRoot = await ensurePrivateVoiceIntroStorageRoot(voiceIntroStorageRoot);
+  const voiceRoot = await assertRealRoot(voiceIntroStorageRoot, 'private_voice_intro');
   const summary = { scanned: 0, deleted: 0, skipped: 0, failures: 0 };
 
   await sweepKind(pool, {
