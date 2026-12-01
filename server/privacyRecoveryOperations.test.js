@@ -420,3 +420,79 @@ test('L3 consent withdrawal routes every lifecycle through ACK gating and handle
     'a changed failed-job snapshot must create a new retry-stable ACK operation');
   assert.equal(route.includes('client = await pool.connect()'), false);
 });
+
+
+test('an ambiguous intent COMMIT destroys its client without issuing ROLLBACK', async () => {
+  const pool = fakePool();
+  const calls = [];
+  let releasedWith = null;
+  const originalConnect = pool.connect.bind(pool);
+  pool.connect = async () => {
+    const client = await originalConnect();
+    const originalQuery = client.query.bind(client);
+    client.query = async (sql, values) => {
+      calls.push(String(sql));
+      if (String(sql) === 'COMMIT') throw new Error('intent_commit_ack_lost');
+      return originalQuery(sql, values);
+    };
+    client.release = error => { releasedWith = error || null; };
+    return client;
+  };
+
+  let ledgerCalls = 0;
+  await assert.rejects(runAckGatedPrivacyRecoveryOperation({
+    pool, operationId, event, env,
+    fetchImpl: async () => { ledgerCalls += 1; throw new Error('must not contact Ledger'); },
+    apply: async () => {}
+  }), /intent_commit_ack_lost/);
+
+  assert.deepEqual(calls, ['BEGIN', calls[1], 'COMMIT']);
+  assert.match(calls[1], /INSERT INTO privacy_recovery_operations/);
+  assert.equal(calls.includes('ROLLBACK'), false);
+  assert.equal(releasedWith?.message, 'intent_commit_ack_lost');
+  assert.equal(ledgerCalls, 0);
+});
+
+test('an ambiguous domain COMMIT destroys its client without issuing ROLLBACK', async () => {
+  const pool = fakePool();
+  const callsByClient = [];
+  let commitCount = 0;
+  let domainReleaseError = null;
+  const originalConnect = pool.connect.bind(pool);
+  pool.connect = async () => {
+    const client = await originalConnect();
+    const calls = [];
+    callsByClient.push(calls);
+    const originalQuery = client.query.bind(client);
+    client.query = async (sql, values) => {
+      calls.push(String(sql));
+      if (String(sql) === 'COMMIT') {
+        commitCount += 1;
+        if (commitCount === 3) throw new Error('domain_commit_ack_lost');
+      }
+      return originalQuery(sql, values);
+    };
+    client.release = error => {
+      if (commitCount === 3) domainReleaseError = error || null;
+    };
+    return client;
+  };
+
+  let applied = 0;
+  await assert.rejects(runAckGatedPrivacyRecoveryOperation({
+    pool, operationId, event, env,
+    fetchImpl: async (_url, options) => {
+      const payload = JSON.parse(options.body);
+      return new Response(JSON.stringify({
+        accepted: true, event_id: payload.event_id, sequence: 990
+      }), { status: 201 });
+    },
+    apply: async () => { applied += 1; return 'domain-change'; }
+  }), /domain_commit_ack_lost/);
+
+  assert.equal(applied, 1);
+  assert.equal(commitCount, 3);
+  assert.equal(callsByClient[2].at(-1), 'COMMIT');
+  assert.equal(callsByClient[2].includes('ROLLBACK'), false);
+  assert.equal(domainReleaseError?.message, 'domain_commit_ack_lost');
+});
