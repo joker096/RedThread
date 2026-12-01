@@ -231,6 +231,30 @@ test('physical attestation rejects permissive storage roots and media files', as
   }
 });
 
+test('physical attestation rejects a hardlink alias outside the configured storage root', async () => {
+  const { base, roots } = await fixture();
+  try {
+    const photoPath = path.join(roots.private_photo, ids.photo + '.jpg');
+    const externalAlias = path.join(base, 'external-photo-copy.jpg');
+    await writeFile(photoPath, 'synthetic private photo', { mode: 0o600 });
+    await import('node:fs/promises').then(({ link }) => link(photoPath, externalAlias));
+    await assert.rejects(
+      verifyPhysicalPurgeAbsence({
+        obligations: [],
+        storageRoots: roots,
+        liveObjectLocators: {
+          private_photo: [photoPath],
+          private_voice_intro: [],
+          identity_l3_media: []
+        }
+      }),
+      /privacy_recovery_physical_hardlink_alias_detected:private_photo/
+    );
+  } finally {
+    await rm(base, { recursive: true, force: true });
+  }
+});
+
 test('physical attestation rejects generated UUID objects absent from both obligations and live metadata', async () => {
   for (const queueName of ['private_photo', 'private_voice_intro', 'identity_l3_media']) {
     const { base, roots } = await fixture();
