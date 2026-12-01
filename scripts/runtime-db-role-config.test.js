@@ -49,6 +49,12 @@ test('runtime database role migration grants DML but not ownership, DDL or trunc
   assert.match(migration, /ALTER DEFAULT PRIVILEGES/);
   assert.match(migration, /REVOKE CREATE ON SCHEMA public FROM PUBLIC/);
   assert.doesNotMatch(migration, /GRANT ALL PRIVILEGES|GRANT TRUNCATE|ALTER .* OWNER TO vow_app_runtime/i);
+  assert.match(migration, /pg_auth_members[\s\S]*unexpected role membership/);
+  assert.match(migration, /pg_largeobject_metadata[\s\S]*must not own database objects/);
+  assert.match(migration, /has_database_privilege[\s\S]*unexpected database privileges/);
+  assert.match(migration, /has_table_privilege[\s\S]*non-DML table privileges/);
+  assert.match(migration, /has_sequence_privilege[\s\S]*sequence UPDATE privilege/);
+  assert.match(migration, /unexpected direct function EXECUTE grants/);
 });
 
 test('runtime login provisioning uses an interactive password prompt and no application membership', async () => {
@@ -79,6 +85,34 @@ test('migrated runtime role is DML-only and receives default privileges', {
       rolcanlogin: false, rolsuper: false, rolcreatedb: false, rolcreaterole: false,
       rolreplication: false, rolbypassrls: false, rolinherit: false, schema_create: false
     });
+    const membership = await client.query(
+      `SELECT count(*) AS unexpected_memberships
+         FROM pg_auth_members m
+         JOIN pg_roles runtime_role ON runtime_role.oid = m.member
+         JOIN pg_roles member_role ON member_role.oid = m.member
+        WHERE m.member = (SELECT oid FROM pg_roles WHERE rolname = 'vow_app_runtime')
+           OR (m.roleid = (SELECT oid FROM pg_roles WHERE rolname = 'vow_app_runtime')
+               AND NOT (member_role.rolname = 'vow_app_runtime_login'
+                        AND NOT m.admin_option AND m.inherit_option AND NOT m.set_option))`
+    );
+    assert.equal(Number(membership.rows[0].unexpected_memberships), 0);
+    const ownership = await client.query(
+      `SELECT
+         (SELECT count(*) FROM pg_class WHERE relowner = (SELECT oid FROM pg_roles WHERE rolname = 'vow_app_runtime')) +
+         (SELECT count(*) FROM pg_namespace WHERE nspowner = (SELECT oid FROM pg_roles WHERE rolname = 'vow_app_runtime')) +
+         (SELECT count(*) FROM pg_proc WHERE proowner = (SELECT oid FROM pg_roles WHERE rolname = 'vow_app_runtime')) +
+         (SELECT count(*) FROM pg_type WHERE typowner = (SELECT oid FROM pg_roles WHERE rolname = 'vow_app_runtime')) +
+         (SELECT count(*) FROM pg_database WHERE datdba = (SELECT oid FROM pg_roles WHERE rolname = 'vow_app_runtime')) +
+         (SELECT count(*) FROM pg_largeobject_metadata WHERE lomowner = (SELECT oid FROM pg_roles WHERE rolname = 'vow_app_runtime'))
+         AS owned_objects`
+    );
+    assert.equal(Number(ownership.rows[0].owned_objects), 0);
+    const databasePrivileges = await client.query(
+      `SELECT has_database_privilege('vow_app_runtime', current_database(), 'CREATE') AS can_create_database_objects,
+              has_database_privilege('vow_app_runtime', current_database(), 'TEMP') AS can_create_temp_objects`
+    );
+    assert.equal(databasePrivileges.rows[0].can_create_database_objects, false);
+    assert.equal(databasePrivileges.rows[0].can_create_temp_objects, false);
     const tablePrivileges = await client.query(
       `SELECT count(*) FILTER (WHERE NOT has_table_privilege('vow_app_runtime', c.oid, 'SELECT')
                                 OR NOT has_table_privilege('vow_app_runtime', c.oid, 'INSERT')
