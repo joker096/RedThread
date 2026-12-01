@@ -140,7 +140,7 @@ test('physical user/provider deletion cannot cascade private object metadata bef
       await assert.rejects(
         client.query(statement),
         error => error.code === '55000' &&
-          error.constraint === 'provider_verification_document_purge_required',
+          error.message === 'provider verification document truncation requires a verified physical purge workflow',
         'TRUNCATE must not bypass the provider-document physical purge guard'
       );
       await client.query('ROLLBACK TO SAVEPOINT before_rejected_provider_truncate');
