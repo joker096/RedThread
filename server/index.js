@@ -23,7 +23,7 @@ import { normalizeAdConsentPreferences, serializeAdConsentPreferences, hasAdCons
 import { derivePrivacyRecoveryOperationId, runAckGatedPrivacyRecoveryOperation, runAckGatedPrivacyRecoveryBatch } from './privacyRecoveryOperations.js';
 import { resumePendingPrivacyRecoveryLedgerAcks } from './privacyRecoveryAckResumer.js';
 import { consumeIdentityL3UploadCapability, IDENTITY_L3_CONSENT_NOTICE, IDENTITY_L3_CONSENT_VERSION, IdentityL3UploadTokenError, issueIdentityL3UploadCapability } from './identityL3UploadTokens.js';
-import { assertIdentityL3StorageReady, assertIdentityL3TemporaryStorageReady, clearIdentityL3TemporaryFiles, deleteIdentityL3Object, IDENTITY_L3_MAX_MEDIA_BYTES, IdentityL3StorageError, openIdentityL3Stream, parseIdentityL3EncryptionKey, storeIdentityL3Stream } from './identityL3Storage.js';
+import { assertIdentityL3StorageReady, assertIdentityL3TemporaryStorageReady, clearIdentityL3TemporaryFiles, deleteIdentityL3Object, IDENTITY_L3_MAX_MEDIA_BYTES, IdentityL3StorageError, openIdentityL3Stream, parseIdentityL3EncryptionKeyring, storeIdentityL3Stream } from './identityL3Storage.js';
 import { sanitizeProfileImage } from './photoSecurity.js';
 import { cleanupPrivateMediaUploadAfterFailure } from './privateMediaUploadCleanup.js';
 import { acquirePrivateMediaObjectLock, releasePrivateMediaObjectLock } from './privateMediaObjectLock.js';
@@ -7080,7 +7080,7 @@ app.get('/api/moderation/identity-l3/submissions/:submissionId/media', requireSe
   }
   let encryptionKey;
   try {
-    encryptionKey = parseIdentityL3EncryptionKey(process.env.IDENTITY_L3_ENCRYPTION_KEY);
+    encryptionKey = parseIdentityL3EncryptionKeyring();
   } catch {
     return res.status(503).json({ error: 'l3_media_unavailable' });
   }
@@ -7317,7 +7317,7 @@ app.post('/api/identity/l3/upload', validateRequestOrigin, requireSession, ident
   const storageRoot = process.env.IDENTITY_L3_STORAGE_DIR;
   let encryptionKey;
   try {
-    encryptionKey = parseIdentityL3EncryptionKey(process.env.IDENTITY_L3_ENCRYPTION_KEY);
+    encryptionKey = parseIdentityL3EncryptionKeyring();
   } catch {
     return res.status(503).json({ error: 'l3_upload_unavailable' });
   }

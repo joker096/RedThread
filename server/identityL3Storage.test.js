@@ -12,6 +12,7 @@ import {
   IdentityL3StorageError,
   openIdentityL3Stream,
   parseIdentityL3EncryptionKey,
+  parseIdentityL3EncryptionKeyring,
   storeIdentityL3Stream,
   sweepIdentityL3OrphanObjects
 } from './identityL3Storage.js';
@@ -241,6 +242,46 @@ test('L3 storage encrypts streams and decrypts only authenticated content', asyn
     assert.deepEqual(await collect(await openIdentityL3Stream({ objectKey: stored.objectKey, root, key })), original);
     assert.deepEqual((await readdir(root)).sort(), [stored.objectKey]);
   });
+});
+
+test('L3 versioned envelope selects key IDs and supports staged key rotation', async () => {
+  await withStorage(async root => {
+    const oldKey = '8f'.repeat(32);
+    const activeKey = 'a1'.repeat(32);
+    const keyring = parseIdentityL3EncryptionKeyring({
+      keyringValue: JSON.stringify({ l3_2026_01: oldKey, l3_2026_12: activeKey }),
+      activeKeyId: 'l3_2026_12',
+      legacyKeyValue: oldKey
+    });
+    const plaintext = Buffer.from('identity evidence encrypted with a versioned key id');
+    const stored = await storeIdentityL3Stream({ source: Readable.from([plaintext]), root, key: keyring });
+    const encrypted = await readFile(path.join(root, stored.objectKey));
+    assert.deepEqual(encrypted.subarray(0, 8), Buffer.from([0x56, 0x4f, 0x57, 0x4c, 0x33, 0x56, 0x33, 0x00]));
+    assert.deepEqual(await collect(await openIdentityL3Stream({ objectKey: stored.objectKey, root, key: keyring })), plaintext);
+    const rotated = parseIdentityL3EncryptionKeyring({
+      keyringValue: JSON.stringify({ l3_2026_01: oldKey, l3_2026_12: activeKey }),
+      activeKeyId: 'l3_2026_01',
+      legacyKeyValue: oldKey
+    });
+    assert.deepEqual(await collect(await openIdentityL3Stream({ objectKey: stored.objectKey, root, key: rotated })), plaintext);
+    const missing = parseIdentityL3EncryptionKeyring({
+      keyringValue: JSON.stringify({ l3_2026_01: oldKey }),
+      activeKeyId: 'l3_2026_01',
+      legacyKeyValue: oldKey
+    });
+    await assert.rejects(openIdentityL3Stream({ objectKey: stored.objectKey, root, key: missing }),
+      error => error instanceof IdentityL3StorageError && error.code === 'l3_storage_key_unavailable');
+  });
+});
+
+test('L3 keyring parser rejects malformed maps and unknown active key IDs', () => {
+  const key = 'ab'.repeat(32);
+  assert.throws(() => parseIdentityL3EncryptionKeyring({ keyringValue: '{bad', activeKeyId: 'k1' }),
+    error => error.code === 'l3_storage_keyring_invalid');
+  assert.throws(() => parseIdentityL3EncryptionKeyring({ keyringValue: JSON.stringify({ k1: key }), activeKeyId: 'missing' }),
+    error => error.code === 'l3_storage_keyring_invalid');
+  assert.throws(() => parseIdentityL3EncryptionKeyring({ keyringValue: JSON.stringify({ k1: 'bad' }), activeKeyId: 'k1' }),
+    error => error.code === 'l3_storage_keyring_invalid');
 });
 
 test('L3 decryption stages plaintext only in a separate private scratch directory', async () => {

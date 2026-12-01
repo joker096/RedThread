@@ -6,6 +6,7 @@ import { Readable, Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 
 const MAGIC = Buffer.from([0x56, 0x4f, 0x57, 0x4c, 0x33, 0x56, 0x32, 0x00]);
+const VERSIONED_MAGIC = Buffer.from([0x56, 0x4f, 0x57, 0x4c, 0x33, 0x56, 0x33, 0x00]);
 const NONCE_BYTES = 12;
 const TAG_BYTES = 16;
 const HEADER_BYTES = MAGIC.length + NONCE_BYTES;
@@ -25,6 +26,59 @@ export function parseIdentityL3EncryptionKey(value) {
     throw new IdentityL3StorageError('l3_storage_key_invalid');
   }
   return Buffer.from(value, 'hex');
+}
+
+export function parseIdentityL3EncryptionKeyring({
+  keyringValue = process.env.IDENTITY_L3_ENCRYPTION_KEYRING,
+  activeKeyId = process.env.IDENTITY_L3_ACTIVE_KEY_ID,
+  legacyKeyValue = process.env.IDENTITY_L3_ENCRYPTION_KEY
+} = {}) {
+  const legacyKey = typeof legacyKeyValue === 'string' && /^[0-9a-f]{64}$/i.test(legacyKeyValue)
+    ? Buffer.from(legacyKeyValue, 'hex') : null;
+  if (typeof keyringValue !== 'string' || keyringValue.trim() === '') {
+    if (legacyKey) return legacyKey;
+    throw new IdentityL3StorageError('l3_storage_key_invalid');
+  }
+  let parsed;
+  try { parsed = JSON.parse(keyringValue); } catch {
+    throw new IdentityL3StorageError('l3_storage_keyring_invalid');
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    throw new IdentityL3StorageError('l3_storage_keyring_invalid');
+  }
+  const entries = Object.entries(parsed);
+  if (entries.length < 1 || entries.length > 32 ||
+      typeof activeKeyId !== 'string' || !/^[A-Za-z0-9_-]{1,64}$/.test(activeKeyId) ||
+      !Object.hasOwn(parsed, activeKeyId)) {
+    throw new IdentityL3StorageError('l3_storage_keyring_invalid');
+  }
+  const keys = new Map();
+  for (const [id, value] of entries) {
+    if (!/^[A-Za-z0-9_-]{1,64}$/.test(id) || typeof value !== 'string' || !/^[0-9a-f]{64}$/i.test(value)) {
+      throw new IdentityL3StorageError('l3_storage_keyring_invalid');
+    }
+    keys.set(id, Buffer.from(value, 'hex'));
+  }
+  return { activeKeyId, keys, legacyKey };
+}
+
+function resolveIdentityL3Key(key, keyId = null, preferLegacy = false) {
+  if (Buffer.isBuffer(key) && key.length === 32 && keyId === null) {
+    return { encryptionKey: Buffer.from(key), keyId: null };
+  }
+  if (key?.keys instanceof Map) {
+    if (keyId === null && preferLegacy && Buffer.isBuffer(key.legacyKey) && key.legacyKey.length === 32) {
+      return { encryptionKey: Buffer.from(key.legacyKey), keyId: null };
+    }
+    const resolved = keyId === null ? key.keys.get(key.activeKeyId) : key.keys.get(keyId);
+    if (Buffer.isBuffer(resolved) && resolved.length === 32) {
+      return { encryptionKey: Buffer.from(resolved), keyId: keyId === null ? key.activeKeyId : keyId };
+    }
+    if (keyId === null && Buffer.isBuffer(key.legacyKey) && key.legacyKey.length === 32) {
+      return { encryptionKey: Buffer.from(key.legacyKey), keyId: null };
+    }
+  }
+  throw new IdentityL3StorageError('l3_storage_key_unavailable');
 }
 
 function validateObjectKey(objectKey) {
@@ -180,7 +234,7 @@ export async function assertIdentityL3StorageReady({
   // Startup cleanup recursively removes entries in the scratch directory. It
   // must never be able to target the encrypted-media root or one of its parents.
   assertIdentityL3StorageRootsAreDisjoint(root, tempRoot);
-  parseIdentityL3EncryptionKey(key);
+  resolveIdentityL3Key(typeof key === 'string' ? parseIdentityL3EncryptionKeyring({ legacyKeyValue: key }) : key);
   await assertIdentityL3StorageRootReady({ root, requireMount });
   const scratchDirectory = await ensurePrivateRoot(tempRoot);
   if (requireMount) await assertIdentityL3MountPoint(scratchDirectory);
@@ -236,29 +290,34 @@ export async function storeIdentityL3Stream({ source, root, key, maxBytes = DEFA
   if (!Number.isSafeInteger(maxBytes) || maxBytes < 1 || maxBytes > DEFAULT_MAX_BYTES) {
     throw new IdentityL3StorageError('l3_media_limit_invalid');
   }
-  const encryptionKey = Buffer.isBuffer(key) ? Buffer.from(key) : parseIdentityL3EncryptionKey(key);
-  if (encryptionKey.length !== 32) throw new IdentityL3StorageError('l3_storage_key_invalid');
+  const keyConfig = typeof key === 'string' ? parseIdentityL3EncryptionKey(key) : key;
+  const active = resolveIdentityL3Key(keyConfig);
+  const encryptionKey = active.encryptionKey;
 
   const directory = await ensurePrivateRoot(root);
   const objectKey = randomUUID();
   const temporaryPath = path.join(directory, `.tmp-${objectKey}`);
   const finalPath = path.join(directory, objectKey);
   const nonceBytes = randomBytes(NONCE_BYTES);
+  const keyIdBytes = active.keyId ? Buffer.from(active.keyId, 'utf8') : null;
+  const header = keyIdBytes
+    ? Buffer.concat([VERSIONED_MAGIC, Buffer.from([keyIdBytes.length]), keyIdBytes, nonceBytes])
+    : Buffer.concat([MAGIC, nonceBytes]);
   const cipher = createCipheriv('aes-256-gcm', encryptionKey, nonceBytes);
-  // Bind each encrypted object to its server-generated key so copying a valid
-  // ciphertext under another user's object key cannot authenticate.
-  cipher.setAAD(Buffer.from(objectKey, 'utf8'));
+  cipher.setAAD(keyIdBytes
+    ? Buffer.concat([Buffer.from(objectKey, 'utf8'), header])
+    : Buffer.from(objectKey, 'utf8'));
   const meter = createMeter(maxBytes);
   let handle;
   let published = false;
 
   try {
     handle = await open(temporaryPath, 'wx', 0o600);
-    await writeFully(handle, Buffer.concat([MAGIC, nonceBytes]), 0);
+    await writeFully(handle, header, 0);
     const output = createWriteStream(temporaryPath, {
       fd: handle.fd,
       autoClose: false,
-      start: HEADER_BYTES
+      start: header.length
     });
     await pipeline(source, meter.stream, cipher, output);
     const tag = cipher.getAuthTag();
@@ -311,8 +370,7 @@ export async function openIdentityL3Stream({
   if (!Number.isSafeInteger(maxBytes) || maxBytes < 1 || maxBytes > DEFAULT_MAX_BYTES) {
     throw new IdentityL3StorageError('l3_media_limit_invalid');
   }
-  const encryptionKey = Buffer.isBuffer(key) ? Buffer.from(key) : parseIdentityL3EncryptionKey(key);
-  if (encryptionKey.length !== 32) throw new IdentityL3StorageError('l3_storage_key_invalid');
+  const keyConfig = typeof key === 'string' ? parseIdentityL3EncryptionKey(key) : key;
   if (activeIdentityL3Decryptions >= IDENTITY_L3_MAX_CONCURRENT_DECRYPTIONS) {
     throw new IdentityL3StorageError('l3_storage_decryption_busy');
   }
@@ -335,22 +393,54 @@ export async function openIdentityL3Stream({
     const stat = await sourceHandle.stat();
     const expectedSize = stat.size;
     if (!stat.isFile() || expectedSize < HEADER_BYTES + TAG_BYTES ||
-        expectedSize > HEADER_BYTES + maxBytes + TAG_BYTES) {
+        expectedSize > VERSIONED_MAGIC.length + 1 + 64 + NONCE_BYTES + maxBytes + TAG_BYTES) {
       throw new IdentityL3StorageError('l3_storage_object_invalid');
     }
-
-    const header = Buffer.alloc(HEADER_BYTES);
+    const magic = Buffer.alloc(MAGIC.length);
+    const magicRead = await sourceHandle.read(magic, 0, magic.length, 0);
+    if (magicRead.bytesRead !== MAGIC.length) throw new IdentityL3StorageError('l3_storage_object_invalid');
+    let header;
+    let nonce;
+    let encryptionKey;
+    let aad;
+    if (magic.equals(MAGIC)) {
+      header = Buffer.alloc(HEADER_BYTES);
+      const headerRead = await sourceHandle.read(header, 0, header.length, 0);
+      if (headerRead.bytesRead !== HEADER_BYTES) throw new IdentityL3StorageError('l3_storage_object_invalid');
+      nonce = header.subarray(MAGIC.length);
+      ({ encryptionKey } = resolveIdentityL3Key(keyConfig, null, true));
+      aad = Buffer.from(objectKey, 'utf8');
+    } else if (magic.equals(VERSIONED_MAGIC)) {
+      const idLengthByte = Buffer.alloc(1);
+      const lengthRead = await sourceHandle.read(idLengthByte, 0, 1, MAGIC.length);
+      const idLength = idLengthByte[0];
+      if (lengthRead.bytesRead !== 1 || idLength < 1 || idLength > 64) {
+        throw new IdentityL3StorageError('l3_storage_object_invalid');
+      }
+      const idBytes = Buffer.alloc(idLength);
+      const idRead = await sourceHandle.read(idBytes, 0, idLength, MAGIC.length + 1);
+      if (idRead.bytesRead !== idLength) throw new IdentityL3StorageError('l3_storage_object_invalid');
+      const keyId = idBytes.toString('utf8');
+      if (!/^[A-Za-z0-9_-]{1,64}$/.test(keyId)) throw new IdentityL3StorageError('l3_storage_object_invalid');
+      const headerLength = MAGIC.length + 1 + idLength + NONCE_BYTES;
+      header = Buffer.alloc(headerLength);
+      const headerRead = await sourceHandle.read(header, 0, headerLength, 0);
+      if (headerRead.bytesRead !== headerLength) throw new IdentityL3StorageError('l3_storage_object_invalid');
+      nonce = header.subarray(MAGIC.length + 1 + idLength);
+      ({ encryptionKey } = resolveIdentityL3Key(keyConfig, keyId));
+      aad = Buffer.concat([Buffer.from(objectKey, 'utf8'), header]);
+    } else {
+      throw new IdentityL3StorageError('l3_storage_object_invalid');
+    }
+    if (expectedSize < header.length + TAG_BYTES ||
+        expectedSize > header.length + maxBytes + TAG_BYTES) {
+      throw new IdentityL3StorageError('l3_storage_object_invalid');
+    }
     const tag = Buffer.alloc(TAG_BYTES);
-    const headerRead = await sourceHandle.read(header, 0, header.length, 0);
     const tagRead = await sourceHandle.read(tag, 0, tag.length, expectedSize - TAG_BYTES);
-    if (headerRead.bytesRead !== HEADER_BYTES || tagRead.bytesRead !== TAG_BYTES ||
-        !header.subarray(0, MAGIC.length).equals(MAGIC)) {
-      throw new IdentityL3StorageError('l3_storage_object_invalid');
-    }
-
-    const nonce = header.subarray(MAGIC.length);
+    if (tagRead.bytesRead !== TAG_BYTES) throw new IdentityL3StorageError('l3_storage_object_invalid');
     const decipher = createDecipheriv('aes-256-gcm', encryptionKey, nonce);
-    decipher.setAAD(Buffer.from(objectKey, 'utf8'));
+    decipher.setAAD(aad);
     decipher.setAuthTag(tag);
 
     // GCM plaintext must not reach a moderator/client until final() authenticates
@@ -362,7 +452,7 @@ export async function openIdentityL3Stream({
       autoClose: false
     });
     const ciphertext = sourceHandle.createReadStream({
-      start: HEADER_BYTES,
+      start: header.length,
       end: expectedSize - TAG_BYTES - 1,
       autoClose: false
     });

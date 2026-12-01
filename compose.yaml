@@ -237,6 +237,8 @@ services:
       IDENTITY_L3_REQUIRE_MOUNT: "true"
       IDENTITY_L3_TEMP_DIR: /run/identity-l3-tmp
       IDENTITY_L3_ENCRYPTION_KEY: ${IDENTITY_L3_ENCRYPTION_KEY:-}
+      IDENTITY_L3_ENCRYPTION_KEYRING: ${IDENTITY_L3_ENCRYPTION_KEYRING:-}
+      IDENTITY_L3_ACTIVE_KEY_ID: ${IDENTITY_L3_ACTIVE_KEY_ID:-}
       IDENTITY_L3_CLAMD_HOST: clamav
       IDENTITY_L3_CLAMD_PORT: "3310"
     command: ["node", "server/process-identity-l3-queue.js"]

@@ -414,3 +414,8 @@ ORDER BY status;
 ```
 
 Before enabling production recovery, configure the Ledger URL, HMAC secret and pseudonym key in the deployment secret manager, apply migrations, run the worker against a staging Ledger, and test rollback, retry, duplicate delivery, lease expiry and dead-letter alerting.
+
+
+### Identity L3 encryption key rotation
+
+Identity L3 supports a versioned V3 envelope. Configure `IDENTITY_L3_ENCRYPTION_KEYRING` as a JSON object mapping stable key IDs to 64-character hexadecimal keys, and set `IDENTITY_L3_ACTIVE_KEY_ID` to the key used for new uploads. Retain every key ID referenced by existing V3 objects. Keep `IDENTITY_L3_ENCRYPTION_KEY` set to the original single-key value while any legacy V2 objects remain: V2 has no key ID, so it cannot be decrypted from the keyring alone. Changing the active key ID affects new uploads only; it does not re-encrypt existing objects. Back up key material separately in an approved secrets manager or escrow and verify recovery before retiring any old key. Never put key material in the backup bundle, repository, or database.

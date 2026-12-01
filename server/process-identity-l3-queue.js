@@ -8,7 +8,7 @@ import {
   IdentityL3MediaProcessingError,
   processIdentityL3Media
 } from './identityL3MediaProcessing.js';
-import { assertIdentityL3StorageReady, assertIdentityL3StorageRootReady, clearIdentityL3TemporaryFiles, deleteIdentityL3Object, openIdentityL3Stream, parseIdentityL3EncryptionKey, sweepIdentityL3OrphanObjects } from './identityL3Storage.js';
+import { assertIdentityL3StorageReady, assertIdentityL3StorageRootReady, clearIdentityL3TemporaryFiles, deleteIdentityL3Object, openIdentityL3Stream, parseIdentityL3EncryptionKeyring, sweepIdentityL3OrphanObjects } from './identityL3Storage.js';
 
 const { Pool } = pg;
 export const IDENTITY_L3_WORKER_LEASE_MS = 180_000;
@@ -271,7 +271,7 @@ export async function processClaimedIdentityL3Submission(pool, claim, {
   if (!storageRoot || !tempRoot || !encryptionKey) {
     throw new Error('identity_l3_worker_storage_not_configured');
   }
-  const parsedKey = parseIdentityL3EncryptionKey(encryptionKey);
+  const parsedKey = parseIdentityL3EncryptionKeyring({ legacyKeyValue: encryptionKey });
   let heartbeatRunning = false;
   let leaseLost = false;
   const heartbeat = setInterval(async () => {
@@ -668,7 +668,7 @@ async function main() {
     await assertIdentityL3StorageReady({
       root: process.env.IDENTITY_L3_STORAGE_DIR,
       tempRoot: process.env.IDENTITY_L3_TEMP_DIR,
-      key: process.env.IDENTITY_L3_ENCRYPTION_KEY
+      key: parseIdentityL3EncryptionKeyring()
     });
     await clearIdentityL3TemporaryFiles({ root: process.env.IDENTITY_L3_TEMP_DIR });
   } else {
