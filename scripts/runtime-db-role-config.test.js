@@ -131,15 +131,24 @@ test('migrated runtime role is DML-only and receives default privileges', {
     assert.equal(Number(tablePrivileges.rows[0].missing_dml), 0);
     assert.equal(Number(tablePrivileges.rows[0].truncate_grants), 0);
     const sequencePrivileges = await client.query(
-      `SELECT count(*) FILTER (WHERE acl.grantee = (SELECT oid FROM pg_roles WHERE rolname = 'vow_app_runtime')
-                                  AND acl.privilege_type IN ('USAGE', 'SELECT')) AS runtime_sequence_grants,
-              count(*) FILTER (WHERE acl.grantee IN ((SELECT oid FROM pg_roles WHERE rolname = 'vow_app_runtime'), 0::oid)
-                                  AND acl.privilege_type = 'UPDATE') AS forbidden_sequence_update_grants
-         FROM pg_class c
-         CROSS JOIN LATERAL aclexplode(COALESCE(c.relacl, acldefault('S', c.relowner))) acl
-         JOIN pg_namespace n ON n.oid = c.relnamespace
-        WHERE n.nspname = 'public' AND c.relkind = 'S'`
+      `SELECT
+         (SELECT count(*) * 2 FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+           WHERE n.nspname = 'public' AND c.relkind = 'S') AS expected_sequence_grants,
+         (SELECT count(*) FROM pg_class c
+           CROSS JOIN LATERAL aclexplode(COALESCE(c.relacl, acldefault('S', c.relowner))) acl
+           JOIN pg_namespace n ON n.oid = c.relnamespace
+          WHERE n.nspname = 'public' AND c.relkind = 'S'
+            AND acl.grantee = (SELECT oid FROM pg_roles WHERE rolname = 'vow_app_runtime')
+            AND acl.privilege_type IN ('USAGE', 'SELECT')) AS actual_sequence_grants,
+         (SELECT count(*) FROM pg_class c
+           CROSS JOIN LATERAL aclexplode(COALESCE(c.relacl, acldefault('S', c.relowner))) acl
+           JOIN pg_namespace n ON n.oid = c.relnamespace
+          WHERE n.nspname = 'public' AND c.relkind = 'S'
+            AND acl.grantee IN ((SELECT oid FROM pg_roles WHERE rolname = 'vow_app_runtime'), 0::oid)
+            AND acl.privilege_type = 'UPDATE') AS forbidden_sequence_update_grants`
     );
+    assert.equal(Number(sequencePrivileges.rows[0].actual_sequence_grants),
+      Number(sequencePrivileges.rows[0].expected_sequence_grants));
     assert.equal(Number(sequencePrivileges.rows[0].forbidden_sequence_update_grants), 0);
     const defaults = await client.query(
       `SELECT EXISTS (
