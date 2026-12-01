@@ -37,9 +37,9 @@ async function withClient(pool, callback) {
   try {
     return await callback(client);
   } catch (error) {
-    // A callback may have attempted ROLLBACK and swallowed a rollback failure.
-    // Destroy the connection on any failed transaction path rather than return
+    // Destroy the connection after any failed transaction path rather than return
     // a client whose PostgreSQL transaction/protocol state may be uncertain.
+    // In particular, COMMIT acknowledgement loss must never trigger ROLLBACK.
     releaseError = error;
     throw error;
   } finally {
@@ -139,8 +139,8 @@ export async function runAckGatedPrivacyRecoveryOperation({
     // transaction fails, a resumer can continue from acknowledged without
     // depending on the remote service being available again.
     await withClient(pool, async client => {
-    let commitAttempted = false;
-    await client.query('BEGIN');
+      let commitAttempted = false;
+      await client.query('BEGIN');
     try {
       const locked = await client.query(
         `SELECT status, ledger_sequence
@@ -189,7 +189,7 @@ export async function runAckGatedPrivacyRecoveryOperation({
       const operation = locked.rows[0];
       if (operation.status === 'applied') {
         commitAttempted = true;
-      await client.query('COMMIT');
+        await client.query('COMMIT');
         return { operationId, applied: true, duplicate: true, sequence: Number(operation.ledger_sequence) };
       }
       if (operation.status !== 'acknowledged') {
@@ -261,7 +261,7 @@ export async function runAckGatedPrivacyRecoveryBatch({
 
       await withClient(pool, async client => {
         let commitAttempted = false;
-    await client.query('BEGIN');
+        await client.query('BEGIN');
         try {
           const locked = await client.query(
             `SELECT status, ledger_sequence
@@ -285,7 +285,7 @@ export async function runAckGatedPrivacyRecoveryBatch({
             throw new Error('privacy_recovery_operation_ack_sequence_conflict');
           }
           commitAttempted = true;
-      await client.query('COMMIT');
+          await client.query('COMMIT');
         } catch (error) {
           if (!commitAttempted) await client.query('ROLLBACK').catch(() => {});
           throw error;
@@ -316,7 +316,7 @@ export async function runAckGatedPrivacyRecoveryBatch({
       const statuses = locked.rows.map(row => row.status);
       if (statuses.every(status => status === 'applied')) {
         commitAttempted = true;
-      await client.query('COMMIT');
+        await client.query('COMMIT');
         return {
           applied: true,
           duplicate: true,
