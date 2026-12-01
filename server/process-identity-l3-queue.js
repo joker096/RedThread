@@ -150,8 +150,8 @@ export async function claimIdentityL3Submission(pool, {
   let discardConnection = false;
   try {
     const lockKey = `gift-safety-user:${selected.user_id}`;
+    lockAcquired = true; // acquisition may succeed even if its acknowledgement is lost.
     await client.query('SELECT pg_advisory_lock(hashtext($1))', [lockKey]);
-    lockAcquired = true;
     await beginWorkerTransaction(client);
     transactionOpen = true;
 
@@ -490,10 +490,10 @@ export async function runIdentityL3PurgeOnce(pool, {
   let transactionOpen = false;
   let discardError = null;
   try {
+    lockAcquired = true; // acquisition may succeed even if its acknowledgement is lost.
     await client.query('SELECT pg_advisory_lock(hashtext($1))', [
       `gift-safety-user:${selected.user_id}`
     ]);
-    lockAcquired = true;
     await beginWorkerTransaction(client);
     transactionOpen = true;
     const locked = await client.query(
