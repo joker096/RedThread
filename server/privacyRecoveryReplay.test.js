@@ -77,27 +77,23 @@ test('stages only events newer than the restored snapshot watermark', async () =
   assert.equal(client.calls.some(call => call.sql.includes('FOR SHARE')), false);
 });
 
-test('staging attempts rollback when BEGIN acknowledgement is lost and exposes rollback failure', async () => {
+test('staging discards its caller-owned client when BEGIN acknowledgement is lost', async () => {
   const client = fakeClient();
   const beginFailure = new Error('begin acknowledgement lost');
-  const rollbackFailure = new Error('rollback connection lost');
   const originalQuery = client.query.bind(client);
   client.query = async (sql, values = []) => {
     if (sql === 'BEGIN') {
       client.calls.push({ sql, values });
       throw beginFailure;
     }
-    if (sql === 'ROLLBACK') {
-      client.calls.push({ sql, values });
-      throw rollbackFailure;
-    }
     return originalQuery(sql, values);
   };
   await assert.rejects(
     stage(client, { snapshotLedgerSequence: 0, events: [event(1)] }),
-    error => error === beginFailure && error.rollbackError === rollbackFailure && error.discardClient === true
+    error => error === beginFailure && error.discardClient === true
   );
-  assert.equal(client.calls.some(call => call.sql === 'ROLLBACK'), true);
+  assert.equal(client.calls.some(call => call.sql === 'ROLLBACK'), false,
+    'the BEGIN outcome is uncertain; do not send another command on this client');
   assert.equal(client.calls.some(call => call.sql === 'COMMIT'), false);
 });
 
