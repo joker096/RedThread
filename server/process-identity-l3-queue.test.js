@@ -177,6 +177,49 @@ test('L3 worker only advances a submission after processing and fences completio
   assert.equal(completion.params[2], 42);
 });
 
+test('L3 worker uses the versioned keyring when the legacy key is absent', async () => {
+  const original = {
+    legacy: process.env.IDENTITY_L3_ENCRYPTION_KEY,
+    keyring: process.env.IDENTITY_L3_ENCRYPTION_KEYRING,
+    active: process.env.IDENTITY_L3_ACTIVE_KEY_ID
+  };
+  process.env.IDENTITY_L3_ENCRYPTION_KEY = '';
+  process.env.IDENTITY_L3_ENCRYPTION_KEYRING = JSON.stringify({ current: 'a1'.repeat(32) });
+  process.env.IDENTITY_L3_ACTIVE_KEY_ID = 'current';
+  try {
+    const client = fakeClient();
+    const claim = {
+      client,
+      leaseToken: 'dddddddd-dddd-4ddd-8ddd-dddddddddddd',
+      row: {
+        id: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',
+        user_id: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
+        storage_object_key: 'cccccccc-cccc-4ccc-8ccc-cccccccccccc',
+        media_mime_type: 'video/mp4',
+        processing_attempts: 1
+      }
+    };
+    const result = await processClaimedIdentityL3Submission({}, claim, {
+      storageRoot: '/private/l3',
+      tempRoot: '/private/l3-scratch',
+      heartbeatMs: 60_000,
+      processMedia: async input => {
+        assert.equal(input.encryptionKey.activeKeyId, 'current');
+        assert.equal(input.encryptionKey.keys.get('current').toString('hex'), 'a1'.repeat(32));
+        return { durationSeconds: 42, sizeBytes: 1024 };
+      }
+    });
+    assert.deepEqual(result, { status: 'pending_review', durationSeconds: 42 });
+  } finally {
+    if (original.legacy === undefined) delete process.env.IDENTITY_L3_ENCRYPTION_KEY;
+    else process.env.IDENTITY_L3_ENCRYPTION_KEY = original.legacy;
+    if (original.keyring === undefined) delete process.env.IDENTITY_L3_ENCRYPTION_KEYRING;
+    else process.env.IDENTITY_L3_ENCRYPTION_KEYRING = original.keyring;
+    if (original.active === undefined) delete process.env.IDENTITY_L3_ACTIVE_KEY_ID;
+    else process.env.IDENTITY_L3_ACTIVE_KEY_ID = original.active;
+  }
+});
+
 test('L3 worker discards a connection when transaction rollback fails', async () => {
   const calls = [];
   let submissionUpdates = 0;

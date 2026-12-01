@@ -262,16 +262,20 @@ export async function claimIdentityL3Submission(pool, {
 export async function processClaimedIdentityL3Submission(pool, claim, {
   storageRoot = process.env.IDENTITY_L3_STORAGE_DIR,
   tempRoot = process.env.IDENTITY_L3_TEMP_DIR,
-  encryptionKey = process.env.IDENTITY_L3_ENCRYPTION_KEY,
+  encryptionKey = null,
   leaseMs = IDENTITY_L3_WORKER_LEASE_MS,
   heartbeatMs = IDENTITY_L3_WORKER_HEARTBEAT_MS,
   processMedia = processIdentityL3Media
 } = {}) {
   const { client, row, leaseToken } = claim;
-  if (!storageRoot || !tempRoot || !encryptionKey) {
+  if (!storageRoot || !tempRoot) {
     throw new Error('identity_l3_worker_storage_not_configured');
   }
-  const parsedKey = parseIdentityL3EncryptionKeyring({ legacyKeyValue: encryptionKey });
+  const parsedKey = encryptionKey === null || encryptionKey === undefined
+    ? parseIdentityL3EncryptionKeyring()
+    : typeof encryptionKey === 'string'
+      ? parseIdentityL3EncryptionKeyring({ legacyKeyValue: encryptionKey })
+      : encryptionKey;
   let heartbeatRunning = false;
   let leaseLost = false;
   const heartbeat = setInterval(async () => {
