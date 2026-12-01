@@ -7100,8 +7100,9 @@ app.get('/api/moderation/identity-l3/submissions/:submissionId/media', requireSe
   let mediaStream = null;
   try {
     client = await pool.connect();
-    await client.query('BEGIN');
+    // BEGIN may have reached PostgreSQL even if its acknowledgement is lost.
     transactionOpen = true;
+    await client.query('BEGIN');
     await acquireGiftSafetyUserLocks(client, req.authUser.id);
     const moderator = await client.query(
       "SELECT role FROM users WHERE id = $1 AND status = 'active' FOR SHARE",
