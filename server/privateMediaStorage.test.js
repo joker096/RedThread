@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { link, lstat, mkdtemp, mkdir, rm, readFile, stat, symlink, unlink, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { ensurePrivateMediaStorageRoot, writePrivateMediaFileDurably } from './privateMediaStorage.js';
+import { assertPrivateMediaStorageMount, ensurePrivateMediaStorageRoot, writePrivateMediaFileDurably } from './privateMediaStorage.js';
 
 const photoId = '123e4567-e89b-42d3-a456-426614174121';
 const voiceId = '123e4567-e89b-42d3-a456-426614174122';
@@ -119,6 +119,22 @@ test('partial private-media cleanup preserves a hardlinked object for investigat
     assert.equal(unlinkCalls, 0);
     assert.equal((await lstat(target)).nlink, 2);
     assert.equal((await readFile(alias)).toString(), 'private bytes');
+  } finally {
+    await rm(base, { recursive: true, force: true });
+  }
+});
+
+
+test('production private-media readiness requires the configured path to be an actual mountpoint', async () => {
+  const base = await mkdtemp(path.join(os.tmpdir(), 'vow-private-mount-'));
+  const root = path.join(base, 'media');
+  try {
+    await mkdir(root);
+    await assert.rejects(
+      ensurePrivateMediaStorageRoot(root, { requireMount: true }),
+      /private_media_storage_mount_missing/
+    );
+    assert.equal(await assertPrivateMediaStorageMount('/proc'), true);
   } finally {
     await rm(base, { recursive: true, force: true });
   }
