@@ -233,10 +233,11 @@ test('coordinator rejects an incomplete staged sequence range', async () => {
 
 test('coordinator destroys pooled client when rollback fails during snapshot read', async () => {
   const rollbackFailure = new Error('rollback connection lost');
-  const { pool, calls, releasedWith } = poolFor({
+  const fixture = poolFor({
     failEventRead: true,
     rollbackFailure
   });
+  const { pool, calls } = fixture;
   await assert.rejects(
     runPrivateMediaPrivacyRecovery({
       pool, env: isolatedEnv, snapshotLedgerSequence: 0, throughSequence: 1
@@ -244,7 +245,7 @@ test('coordinator destroys pooled client when rollback fails during snapshot rea
     /privacy_recovery_snapshot_read_failed/
   );
   assert.equal(calls.includes('ROLLBACK'), true);
-  assert.equal(releasedWith, rollbackFailure,
+  assert.equal(fixture.releasedWith, rollbackFailure,
     'failed rollback must poison and discard the pooled connection');
 });
 
