@@ -2116,6 +2116,11 @@ test('Paddle checkout route marks durable-attempt reconciliation before an ambig
     'the database connection must be released during the external Paddle request and reacquired only to persist its result');
   assert.match(route, /if \(attemptStarted\) \{[\s\S]*?status = 'reconciliation_required'/,
     'an ambiguous initial COMMIT must fail closed into reconciliation');
+  assert.match(route, /let providerRequestStarted = false/);
+  assert.match(route, /providerRequestStarted = true;[\s\S]*?await fetch\('https:\/\/sandbox-api\.paddle\.com\/transactions'/,
+    'distinguish a durable attempt whose provider request was never sent');
+  assert.match(route, /status = CASE WHEN \$4::boolean THEN 'reconciliation_required' ELSE 'canceled' END/,
+    'a pre-provider ambiguous COMMIT can be safely canceled, while a sent request must be reconciled');
 });
 
 test('Paddle checkout reconciles a provider transaction when the account becomes inactive before response persistence', async () => {
