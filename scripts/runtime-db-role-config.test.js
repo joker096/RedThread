@@ -1,6 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
+import pg from 'pg';
+
+const { Client } = pg;
 
 const root = new URL('../', import.meta.url);
 
@@ -48,4 +51,70 @@ test('runtime login provisioning uses an interactive password prompt and no appl
   assert.match(provision, /GRANT vow_app_runtime TO vow_app_runtime_login WITH ADMIN FALSE, INHERIT TRUE, SET FALSE/);
   assert.match(provision, /NOT EXISTS\\s*\\(\\s*SELECT 1 FROM pg_class/);
   assert.doesNotMatch(provision, /POSTGRES_PASSWORD|VOW_RUNTIME_DATABASE_URL/);
+});
+
+
+test('migrated runtime role is DML-only and receives default privileges', {
+  skip: !process.env.DATABASE_URL ? 'DATABASE_URL is not configured' : false,
+  timeout: 30_000
+}, async () => {
+  const client = new Client({ connectionString: process.env.DATABASE_URL });
+  await client.connect();
+  try {
+    const role = await client.query(
+      `SELECT rolcanlogin, rolsuper, rolcreatedb, rolcreaterole, rolreplication,
+              rolbypassrls, rolinherit,
+              has_schema_privilege('vow_app_runtime', 'public', 'CREATE') AS schema_create
+         FROM pg_roles WHERE rolname = 'vow_app_runtime'`
+    );
+    assert.equal(role.rowCount, 1, 'migration must create the runtime group');
+    assert.deepEqual(role.rows[0], {
+      rolcanlogin: false, rolsuper: false, rolcreatedb: false, rolcreaterole: false,
+      rolreplication: false, rolbypassrls: false, rolinherit: false, schema_create: false
+    });
+    const tablePrivileges = await client.query(
+      `SELECT count(*) FILTER (WHERE NOT has_table_privilege('vow_app_runtime', c.oid, 'SELECT')
+                                OR NOT has_table_privilege('vow_app_runtime', c.oid, 'INSERT')
+                                OR NOT has_table_privilege('vow_app_runtime', c.oid, 'UPDATE')
+                                OR NOT has_table_privilege('vow_app_runtime', c.oid, 'DELETE')) AS missing_dml,
+              count(*) FILTER (WHERE has_table_privilege('vow_app_runtime', c.oid, 'TRUNCATE')) AS truncate_grants
+         FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+        WHERE n.nspname = 'public' AND c.relkind IN ('r','p','v','f')`
+    );
+    assert.equal(Number(tablePrivileges.rows[0].missing_dml), 0);
+    assert.equal(Number(tablePrivileges.rows[0].truncate_grants), 0);
+    const sequencePrivileges = await client.query(
+      `SELECT count(*) FILTER (WHERE NOT has_sequence_privilege('vow_app_runtime', c.oid, 'USAGE')
+                                OR NOT has_sequence_privilege('vow_app_runtime', c.oid, 'SELECT')) AS missing_sequence_grants
+         FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+        WHERE n.nspname = 'public' AND c.relkind = 'S'`
+    );
+    assert.equal(Number(sequencePrivileges.rows[0].missing_sequence_grants), 0);
+    const defaults = await client.query(
+      `SELECT EXISTS (
+         SELECT 1 FROM pg_default_acl d
+         JOIN pg_roles owner_role ON owner_role.oid = d.defaclrole
+         CROSS JOIN LATERAL aclexplode(d.defaclacl) acl
+         WHERE d.defaclnamespace = 'public'::regnamespace
+           AND d.defaclobjtype = 'r'
+           AND owner_role.rolname = current_user
+           AND acl.grantee = (SELECT oid FROM pg_roles WHERE rolname = 'vow_app_runtime')
+           AND acl.privilege_type = 'INSERT'
+       ) AS table_default_grant,
+       EXISTS (
+         SELECT 1 FROM pg_default_acl d
+         JOIN pg_roles owner_role ON owner_role.oid = d.defaclrole
+         CROSS JOIN LATERAL aclexplode(d.defaclacl) acl
+         WHERE d.defaclnamespace = 'public'::regnamespace
+           AND d.defaclobjtype = 'S'
+           AND owner_role.rolname = current_user
+           AND acl.grantee = (SELECT oid FROM pg_roles WHERE rolname = 'vow_app_runtime')
+           AND acl.privilege_type = 'USAGE'
+       ) AS sequence_default_grant`
+    );
+    assert.equal(defaults.rows[0].table_default_grant, true);
+    assert.equal(defaults.rows[0].sequence_default_grant, true);
+  } finally {
+    await client.end();
+  }
 });
