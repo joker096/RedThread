@@ -15,17 +15,12 @@ export async function purgeExpiredGiftAddressDrafts(pool, {
   const limit = normalizeGiftAddressDraftPurgeBatchSize(batchSize);
   return withPooledTransaction(pool, async client => {
     const due = await client.query(
-      `WITH candidates AS MATERIALIZED (
-         SELECT order_id, recipient_user_id
-           FROM gift_address_drafts
-          WHERE expires_at <= statement_timestamp()
-          ORDER BY expires_at, order_id
-          LIMIT $1
-       )
-       SELECT candidates.order_id, candidates.recipient_user_id
-         FROM candidates
-         JOIN gift_delivery_orders o ON o.id = candidates.order_id
-        ORDER BY o.id
+      `SELECT d.order_id, d.recipient_user_id
+         FROM gift_address_drafts d
+         JOIN gift_delivery_orders o ON o.id = d.order_id
+        WHERE d.expires_at <= statement_timestamp()
+        ORDER BY d.expires_at, d.order_id
+        LIMIT $1
         FOR UPDATE OF o SKIP LOCKED`,
       [limit]
     );
