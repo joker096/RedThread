@@ -43,9 +43,16 @@ async function fixture() {
   await writeFile(path.join(mediaRoot, 'private-photo.jpg'), 'fixture-private-photo-content');
   const tar = path.join(fakeBin, 'tar');
   const age = path.join(fakeBin, 'age');
+  const mountpoint = path.join(fakeBin, 'mountpoint');
   await writeFile(tar, `#!/usr/bin/env bash
 set -Eeuo pipefail
 printf 'fixture-archive-with-private-photo-content'
+`);
+  await writeFile(mountpoint, `#!/usr/bin/env bash
+set -eu
+[[ "\${1:-}" == "-q" ]] && shift
+[[ "\${1:-}" == "--" ]] && shift
+[[ -d "\${1:-}" ]]
 `);
   await writeFile(age, `#!/usr/bin/env bash
 set -Eeuo pipefail
@@ -64,6 +71,7 @@ rm -f "$input"
 `);
   await chmod(tar, 0o750);
   await chmod(age, 0o750);
+  await chmod(mountpoint, 0o750);
   await chmod(fakeBin, 0o750);
   await chmod(mediaRoot, 0o750);
   const fixtureOwner = rootRun(['chown', '-R', `${writerUid}:${sharedGid}`, fakeBin, mediaRoot, backupDir]);
@@ -270,6 +278,28 @@ printf 'fixture-archive-with-private-photo-content'
     assert.ok(files.some(name => name.endsWith('.tar.age')));
   } finally {
     if (backup && backup.exitCode === null) backup.kill('SIGKILL');
+    await cleanup(f);
+  }
+});
+
+
+test('private media backup refuses a directory that is not a mounted volume', async () => {
+  const f = await fixture();
+  try {
+    await writeFile(path.join(f.fakeBin, 'mountpoint'), '#!/usr/bin/env bash\nexit 1\n');
+    await chmod(path.join(f.fakeBin, 'mountpoint'), 0o750);
+    const result = run({
+      ...process.env,
+      PATH: `${f.fakeBin}:${process.env.PATH || ''}`,
+      PRIVATE_MEDIA_DIR: f.mediaRoot,
+      BACKUP_DIR: f.backupDir,
+      BACKUP_AGE_RECIPIENT: 'age1fixturepublicrecipient',
+      LOCK_FILE: f.lock
+    });
+    assert.notEqual(result.status, 0);
+    assert.match(result.stderr, /actual mounted volume/);
+    assert.deepEqual(await readdir(f.backupDir).catch(() => []), []);
+  } finally {
     await cleanup(f);
   }
 });
