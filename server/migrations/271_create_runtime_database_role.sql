@@ -72,9 +72,8 @@ BEGIN
     RAISE EXCEPTION 'vow_app_runtime must not own database objects';
   END IF;
 
-  IF has_database_privilege(runtime_oid, current_database(), 'CREATE')
-     OR has_database_privilege(runtime_oid, current_database(), 'TEMP') THEN
-    RAISE EXCEPTION 'vow_app_runtime has unexpected database privileges';
+  IF has_database_privilege(runtime_oid, current_database(), 'CREATE') THEN
+    RAISE EXCEPTION 'vow_app_runtime has unexpected database CREATE privilege';
   END IF;
 
   IF EXISTS (

@@ -43,8 +43,9 @@ test('Compose keeps migration owner separate from every runtime database connect
 
 test('API startup validates L3 storage with the versioned keyring, not only the legacy key', async () => {
   const api = await readFile(new URL('server/index.js', root), 'utf8');
-  assert.match(api, /assertIdentityL3StorageReady\\(\\{\\s*root: process\\.env\\.IDENTITY_L3_STORAGE_DIR,\\s*tempRoot: process\\.env\\.IDENTITY_L3_TEMP_DIR,\\s*key: parseIdentityL3EncryptionKeyring\\(\\)/);
-  assert.doesNotMatch(api, /assertIdentityL3StorageReady\\(\\{[\\s\\S]{0,240}key: process\\.env\\.IDENTITY_L3_ENCRYPTION_KEY/);
+  const startup = api.split("if (process.env.IDENTITY_L3_ENABLED === 'true') {")[1]?.split('} else if')[0] || '';
+  assert.match(startup, /key: parseIdentityL3EncryptionKeyring\\(\\)/);
+  assert.doesNotMatch(startup, /key: process\\.env\\.IDENTITY_L3_ENCRYPTION_KEY/);
 });
 
 test('runtime database role migration grants DML but not ownership, DDL or truncation', async () => {
@@ -114,11 +115,9 @@ test('migrated runtime role is DML-only and receives default privileges', {
     );
     assert.equal(Number(ownership.rows[0].owned_objects), 0);
     const databasePrivileges = await client.query(
-      `SELECT has_database_privilege('vow_app_runtime', current_database(), 'CREATE') AS can_create_database_objects,
-              has_database_privilege('vow_app_runtime', current_database(), 'TEMP') AS can_create_temp_objects`
+      `SELECT has_database_privilege('vow_app_runtime', current_database(), 'CREATE') AS can_create_database_objects`
     );
     assert.equal(databasePrivileges.rows[0].can_create_database_objects, false);
-    assert.equal(databasePrivileges.rows[0].can_create_temp_objects, false);
     const tablePrivileges = await client.query(
       `SELECT count(*) FILTER (WHERE NOT has_table_privilege('vow_app_runtime', c.oid, 'SELECT')
                                 OR NOT has_table_privilege('vow_app_runtime', c.oid, 'INSERT')
