@@ -1,13 +1,14 @@
 import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
+import { createReadStream } from 'node:fs';
 import { lstat, readFile, readdir, rm } from 'node:fs/promises';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 const ID=/^[A-Za-z0-9_-]{1,64}$/, HASH=/^[a-f0-9]{64}$/i;
 const ARTIFACTS=[['postgres_archive','postgres_sha256'],['private_photo_archive','private_photo_sha256'],['private_voice_intro_archive','private_voice_intro_sha256'],['identity_l3_archive','identity_l3_sha256'],['privacy_ledger_archive','privacy_ledger_sha256']];
 const digest=b=>createHash('sha256').update(b).digest('hex');
-async function readRegular(file){const s=await lstat(file);if(!s.isFile()||s.isSymbolicLink())throw Error('backup_bundle_file_not_regular');return readFile(file);}
+async function readRegular(file,maxBytes=1048576){const s=await lstat(file);if(!s.isFile()||s.isSymbolicLink()||s.size>maxBytes)throw Error('backup_bundle_file_not_regular_or_too_large');return readFile(file);}
+async function hashRegular(file){const s=await lstat(file);if(!s.isFile()||s.isSymbolicLink())throw Error('backup_bundle_file_not_regular');const h=createHash('sha256');for await(const chunk of createReadStream(file))h.update(chunk);return h.digest('hex');}
 async function verifyBundle(dir,name,secret){
- const manifest=await readRegular(path.join(dir,'manifest.txt')), sig=await readRegular(path.join(dir,'manifest.hmac')), sums=await readRegular(path.join(dir,'manifest.sha256'));
+ const manifest=await readRegular(path.join(dir,'manifest.txt'),1048576), sig=await readRegular(path.join(dir,'manifest.hmac'),128), sums=await readRegular(path.join(dir,'manifest.sha256'),4096);
  const map=new Map();for(const line of sums.toString().trimEnd().split('\n')){const m=line.match(/^([a-f0-9]{64})  (manifest\.txt|manifest\.hmac)$/i);if(!m||map.has(m[2]))throw Error('manifest_checksum_invalid');map.set(m[2],m[1].toLowerCase());}
  if(map.size!==2||map.get('manifest.txt')!==digest(manifest)||map.get('manifest.hmac')!==digest(sig))throw Error('manifest_checksum_mismatch');
  const expected=createHmac('sha256',secret).update(manifest).digest('hex'), actual=sig.toString().trim();
@@ -17,8 +18,8 @@ async function verifyBundle(dir,name,secret){
  if(fields.get('format')!=='vow-backup-bundle-v4'||fields.get('snapshot_id')!==name||fields.get('snapshot_consistency')!=='writer_quiesced')throw Error('manifest_identity_invalid');
  for(const [fk,hk] of ARTIFACTS){const rel=fields.get(fk),want=fields.get(hk);if(!rel||path.isAbsolute(rel)||rel.split(/[\\/]/).some(x=>!x||x==='.'||x==='..')||!HASH.test(want||''))throw Error('artifact_manifest_invalid');
   const file=path.resolve(dir,rel);if(!file.startsWith(dir+path.sep))throw Error('artifact_path_invalid');const parent=await lstat(path.dirname(file));if(!parent.isDirectory()||parent.isSymbolicLink())throw Error('artifact_parent_invalid');
-  const actualHash=digest(await readRegular(file));if(actualHash!==want.toLowerCase())throw Error('artifact_digest_mismatch');
-  const side=(await readRegular(file+'.sha256')).toString().trim().match(/^([a-f0-9]{64})  ([^/\\]+)$/i);if(!side||side[1].toLowerCase()!==actualHash||side[2]!==path.basename(file))throw Error('artifact_sidecar_invalid');
+  const actualHash=await hashRegular(file);if(actualHash!==want.toLowerCase())throw Error('artifact_digest_mismatch');
+  const side=(await readRegular(file+'.sha256',4096)).toString().trim().match(/^([a-f0-9]{64})  ([^/\\]+)$/i);if(!side||side[1].toLowerCase()!==actualHash||side[2]!==path.basename(file))throw Error('artifact_sidecar_invalid');
  }
 }
 export async function expireCompletedBackupBundles({backupRoot,retentionDays=30,manifestSecret,currentSnapshotId=null,now=Date.now()}){
