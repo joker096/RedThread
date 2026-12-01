@@ -59,11 +59,11 @@ test('runtime database role migration grants DML but not ownership, DDL or trunc
   assert.doesNotMatch(migration, /GRANT ALL PRIVILEGES|GRANT TRUNCATE|ALTER .* OWNER TO vow_app_runtime/i);
   assert.match(boundary, /pg_auth_members[\s\S]*unexpected role membership/);
   assert.match(boundary, /pg_largeobject_metadata[\s\S]*must not own database objects/);
-  assert.match(boundary, /has_database_privilege[\s\S]*unexpected database CREATE privilege/);
+  assert.match(boundary, /has_database_privilege[\s\S]*'TEMP'[\s\S]*unexpected database CREATE or TEMP privilege/);
   assert.match(boundary, /has_table_privilege[\s\S]*non-DML table privileges/);
   assert.match(boundary, /aclexplode\(COALESCE\(c\.relacl, acldefault\('S', c\.relowner\)\)\)[\s\S]*sequence UPDATE privilege/);
   assert.match(boundary, /unexpected direct function EXECUTE grants/);
-  assert.match(boundary, /has_function_privilege[\\s\\S]*can execute SECURITY DEFINER functions/);
+  assert.match(boundary, /has_function_privilege[\s\S]*can execute SECURITY DEFINER functions/);
 });
 
 test('runtime login provisioning uses an interactive password prompt and no application membership', async () => {
