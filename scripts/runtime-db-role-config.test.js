@@ -51,6 +51,7 @@ test('API startup validates L3 storage with the versioned keyring, not only the 
 test('runtime database role migration grants DML but not ownership, DDL or truncation', async () => {
   const migration = await readFile(new URL('server/migrations/271_create_runtime_database_role.sql', root), 'utf8');
   const boundary = await readFile(new URL('server/migrations/272_validate_runtime_database_role_boundary.sql', root), 'utf8');
+  const loginBoundary = await readFile(new URL('server/migrations/273_validate_runtime_login_effective_boundary.sql', root), 'utf8');
   assert.match(migration, /CREATE ROLE vow_app_runtime NOLOGIN NOINHERIT/);
   assert.match(migration, /GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES/);
   assert.match(migration, /GRANT USAGE, SELECT ON ALL SEQUENCES/);
@@ -68,6 +69,13 @@ test('runtime database role migration grants DML but not ownership, DDL or trunc
   assert.match(boundary, /REVOKE EXECUTE ON FUNCTIONS FROM PUBLIC/);
   assert.match(boundary, /effective function EXECUTE privilege/);
   assert.match(boundary, /has_function_privilege[\s\S]*can execute SECURITY DEFINER functions/);
+  assert.match(loginBoundary, /vow_app_runtime_login/);
+  assert.match(loginBoundary, /unexpected role membership/);
+  assert.match(loginBoundary, /is granted to another role/);
+  assert.match(loginBoundary, /pg_has_role\\(login_oid, c\\.relowner, 'MEMBER'\\)/);
+  assert.match(loginBoundary, /has_database_privilege\\(login_oid[\\s\\S]*'TEMP'/);
+  assert.match(loginBoundary, /has_sequence_privilege\\(login_oid[\\s\\S]*'UPDATE'/);
+  assert.match(loginBoundary, /has_function_privilege\\(login_oid[\\s\\S]*'EXECUTE'/);
 });
 
 test('runtime login provisioning uses an interactive password prompt and grants CONNECT to its own database', async () => {
