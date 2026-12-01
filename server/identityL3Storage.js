@@ -601,7 +601,9 @@ export async function sweepIdentityL3OrphanObjects({
     // therefore publish an old-looking UUID file moments before the DB row is
     // committed. ctime is refreshed by publication; require both timestamps to
     // be old before treating a generated object as an orphan.
-    if (!stat.isFile() || stat.isSymbolicLink() ||
+    // Unlinking one directory entry does not erase an inode that has another
+    // hardlink outside this private root. Preserve it for explicit investigation.
+    if (!stat.isFile() || stat.isSymbolicLink() || stat.nlink !== 1 ||
         now - Math.max(stat.mtimeMs, stat.ctimeMs) < olderThanMs) continue;
     try {
       await unlink(objectPath);
