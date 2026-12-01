@@ -289,6 +289,7 @@ test('backup artifact pair restores PostgreSQL and private media into isolated s
     await source.query('CREATE TABLE privacy_recovery_ledger_outbox (event_id uuid PRIMARY KEY, status text NOT NULL, ledger_sequence bigint)');
     await source.query('CREATE TABLE privacy_recovery_operations (operation_id uuid PRIMARY KEY, status text NOT NULL, ledger_sequence bigint)');
     await source.query('CREATE TABLE gift_address_drafts (id uuid PRIMARY KEY, expires_at timestamptz NOT NULL)');
+    await source.query('CREATE TABLE provider_verification_documents (id uuid PRIMARY KEY)');
     await source.end();
     source = undefined;
 
