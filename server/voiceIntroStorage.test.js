@@ -310,3 +310,16 @@ test('voice intro purge retains a hardlinked file and schedules retry instead of
     await rm(parent, { recursive: true, force: true });
   }
 });
+
+
+test('production voice storage readiness requires a real mounted volume', async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'vow-voice-mount-'));
+  try {
+    await assert.rejects(
+      ensurePrivateVoiceIntroStorageRoot(root, { requireMount: true }),
+      /private_media_storage_mount_missing/
+    );
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
