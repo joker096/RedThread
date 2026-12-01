@@ -49,10 +49,12 @@ export async function verifyPrivateMediaPrivacyRecovery({
   }
 
   const client = await pool.connect();
-  let open = false;
+  let transactionOpen = false;
+  let releaseError = null;
   try {
+    // BEGIN may reach PostgreSQL even when its acknowledgement is lost.
+    transactionOpen = true;
     await client.query('BEGIN TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY');
-    open = true;
     await assertPrivacyRecoveryRestoreTarget(client, env);
     const result = await client.query(
       `SELECT e.ledger_sequence, e.event_id, e.schema_version, e.event_type,
@@ -469,7 +471,7 @@ export async function verifyPrivateMediaPrivacyRecovery({
     }
 
     await client.query('COMMIT');
-    open = false;
+    transactionOpen = false;
     return {
       complete: true,
       verifiedEventCount: events.length,
@@ -487,11 +489,16 @@ export async function verifyPrivateMediaPrivacyRecovery({
       throughSequence
     };
   } catch (error) {
-    if (open) {
-      try { await client.query('ROLLBACK'); } catch { /* preserve original error */ }
+    if (transactionOpen) {
+      try {
+        await client.query('ROLLBACK');
+      } catch (rollbackError) {
+        // Never return a connection with unknown transaction state to the pool.
+        releaseError = rollbackError;
+      }
     }
     throw error;
   } finally {
-    client.release();
+    client.release(releaseError);
   }
 }
