@@ -492,3 +492,21 @@ test('L3 orphan sweep preserves a hardlinked object instead of reporting physica
     assert.equal((await readFile(objectPath, 'utf8')), 'private L3 object');
   });
 });
+
+
+test('L3 purge refuses to unlink an object with a hardlink outside its private root', async () => {
+  await withStorage(async root => {
+    const objectKey = '123e4567-e89b-42d3-a456-426614174006';
+    const objectPath = path.join(root, objectKey);
+    const aliasPath = path.join(root, 'operator-hardlink-alias');
+    await writeFile(objectPath, 'encrypted L3 identity media', { mode: 0o600 });
+    await link(objectPath, aliasPath);
+
+    await assert.rejects(
+      deleteIdentityL3Object({ objectKey, root }),
+      error => error instanceof IdentityL3StorageError && error.code === 'l3_storage_object_hardlinked'
+    );
+    assert.equal((await readFile(objectPath, 'utf8')), 'encrypted L3 identity media');
+    assert.equal((await readdir(root)).length, 2);
+  });
+});
