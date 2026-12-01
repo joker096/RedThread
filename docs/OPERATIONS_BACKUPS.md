@@ -93,6 +93,21 @@ Automated regression coverage is included in `npm test`: `scripts/restore-postgr
 
 Verify schema/migrations, account access, profiles, matches, messages, photo metadata and billing state. Do not restore production data into an unapproved development environment. Delete staging copies after verification. The database restore does not restore private media; use the separate private-media restore procedure and reconcile deletion tombstones, consent and moderation state before enabling access.
 
+## Automatic privacy Ledger ACK repair
+
+The API contains a separate ACK-saga resumer for `privacy_recovery_operations`. It is not the transactional Ledger outbox worker: the outbox worker delivers staged events, while the ACK resumer revisits operations whose Ledger acknowledgement was persisted but whose domain-application step did not finish. The API interval runs one bounded batch of up to 25 operations every 15 seconds and uses the durable operation lease/claim protocol; it does not hold PostgreSQL row locks while making Ledger HTTP requests.
+
+Compose passes both switches explicitly to the API container:
+
+- `PRIVACY_RECOVERY_LEDGER_REQUIRED=true` keeps the Ledger dependency mandatory and fail-closed.
+- `PRIVACY_RECOVERY_ACK_RESUMER_ENABLED=true` enables the in-process ACK repair interval, but it only starts when the Ledger-required flag is also true.
+
+Keep both enabled in a deployment that uses the external Privacy Ledger. Do not set either flag on the separate `privacy-recovery-outbox` service; that service must only run the outbox delivery loop. The API defaults both values to true in Compose, but production configuration should still state them explicitly in the protected environment and verify the resolved Compose configuration before rollout. If the Ledger endpoint or credentials are missing/invalid, the Ledger-required path must remain unavailable rather than silently falling back to local-only privacy mutations.
+
+Monitor the `privacy_recovery_ack_gated_operations` row in `npm run ops:health`. It reports pending and acknowledged-but-unapplied work, including the oldest outstanding operation age, without exposing user identifiers. The existing health thresholds warn when outstanding work is at least 60 minutes old and become critical at 24 hours; any failed health report must page/notify the responsible operator through the configured monitoring channel. Run the health report every 15 minutes or faster. A non-zero backlog is not automatically evidence of failure if a Ledger round-trip is in progress, but an increasing count or an oldest-age alert requires investigation. The one-shot `npm run privacy:reconcile-ledger-acks` command is an operator diagnostic/recovery fallback, not a replacement for the API interval.
+
+A deployment/configuration regression test asserts that both flags are passed to `api` and that the outbox worker does not receive the ACK-resumer switch. The API resumer is deliberately opt-in at the application-code level and does not run merely because the outbox worker is active.
+
 ## Backup and deletion-queue health report
 
 Run the read-only operations report from a trusted scheduler or monitoring runner with a read-only PostgreSQL account and access to the encrypted backup directories:
