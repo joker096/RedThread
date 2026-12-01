@@ -539,10 +539,10 @@ app.post('/api/paddle/checkout', validateRequestOrigin, requireSession, async (r
         }
         await reconciliationClient.query(
           `UPDATE paddle_checkout_attempts
-           SET transaction_id = COALESCE(transaction_id, $3),
-               status = CASE WHEN $4::boolean THEN 'reconciliation_required' ELSE 'canceled' END,
-           updated_at = NOW()
-           WHERE user_id =             AND attempt_id =            AND status = 'creating'`,
+            SET transaction_id = COALESCE(transaction_id, $3),
+                status = CASE WHEN $4::boolean THEN 'reconciliation_required' ELSE 'canceled' END,
+                updated_at = NOW()
+            WHERE user_id = $1 AND attempt_id = $2 AND status = 'creating'`,
           [req.authUser.id, checkoutAttemptId, providerTransactionId, providerRequestStarted]
         );
       } catch {
