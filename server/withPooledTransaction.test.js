@@ -109,15 +109,15 @@ test('manual rollback helper destroys a client when rollback fails', async () =>
   assert.equal(releasedWith, failure);
 });
 
-test('manual rollback helper keeps a client reusable after successful rollback', async () => {
+test('manual rollback helper destroys a client even when best-effort rollback succeeds', async () => {
   const { rollbackPooledTransaction } = await import('./withPooledTransaction.js');
   const calls = [];
-  let released = false;
+  let releasedWith;
   const client = {
     async query(sql) { calls.push(sql); },
-    release() { released = true; }
+    release(error) { releasedWith = error; }
   };
-  assert.equal(await rollbackPooledTransaction(client), true);
+  assert.equal(await rollbackPooledTransaction(client), false);
   assert.deepEqual(calls, ['ROLLBACK']);
-  assert.equal(released, false);
+  assert.match(releasedWith.message, /discard pooled client/);
 });
