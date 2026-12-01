@@ -72,10 +72,10 @@ test('purge worker deletes a file and its queue row transactionally', async () =
   const removed = [];
   const { processPrivatePhotoPurgeBatch } = await import('./photoPurge.js');
   const summary = await processPrivatePhotoPurgeBatch(pool, {
-    syncDirectory: async () => {},
+    syncDirectory: async () => { operationOrder.push('fsync'); },
     statFile: regularFileStat,
     storageRoot: root,
-    unlinkFile: async file => removed.push(file)
+    unlinkFile: async file => { operationOrder.push('unlink'); removed.push(file); }
   });
   assert.deepEqual(summary, { scanned: 1, deleted: 1, retried: 0, failures: 0 });
   assert.deepEqual(removed, [validPath]);
