@@ -71,6 +71,7 @@ test('purge worker deletes a file and its queue row transactionally', async () =
   const removed = [];
   const { processPrivatePhotoPurgeBatch } = await import('./photoPurge.js');
   const summary = await processPrivatePhotoPurgeBatch(pool, {
+    syncDirectory: async () => {},
     statFile: regularFileStat,
     storageRoot: root,
     unlinkFile: async file => removed.push(file)
@@ -101,6 +102,7 @@ test('purge worker retains failed tasks and schedules a retry', async () => {
   };
   const { processPrivatePhotoPurgeBatch } = await import('./photoPurge.js');
   const summary = await processPrivatePhotoPurgeBatch(pool, {
+    syncDirectory: async () => {},
     statFile: regularFileStat,
     storageRoot: root,
     unlinkFile: async () => { const error = new Error('permission denied'); error.code = 'EACCES'; throw error; }
@@ -160,6 +162,7 @@ test('photo purge skips a queue row already locked by another worker', async () 
   let unlinkCalls = 0;
   const { processPrivatePhotoPurgeBatch } = await import('./photoPurge.js');
   const summary = await processPrivatePhotoPurgeBatch(pool, {
+    syncDirectory: async () => {},
     statFile: regularFileStat,
     storageRoot: root,
     unlinkFile: async () => { unlinkCalls += 1; }
@@ -214,6 +217,7 @@ test('photo purge safely resumes when the worker loses its commit after unlink',
     }
   };
   const first = await processPrivatePhotoPurgeBatch(pool, {
+    syncDirectory: async () => {},
     statFile: regularFileStat,
     storageRoot: root,
     unlinkFile: async () => { unlinkCount += 1; }
@@ -223,6 +227,7 @@ test('photo purge safely resumes when the worker loses its commit after unlink',
   assert.equal(unlinkCount, 1);
 
   const second = await processPrivatePhotoPurgeBatch(pool, {
+    syncDirectory: async () => {},
     statFile: regularFileStat,
     storageRoot: root,
     unlinkFile: async () => {
@@ -256,6 +261,7 @@ test('photo purge destroys its client when BEGIN acknowledgement is lost', async
   };
   const { processPrivatePhotoPurgeBatch } = await import('./photoPurge.js');
   const result = await processPrivatePhotoPurgeBatch(pool, {
+    syncDirectory: async () => {},
     statFile: regularFileStat,
     storageRoot: root, unlinkFile: async () => assert.fail('must not unlink')
   });
@@ -286,6 +292,7 @@ test('photo purge destroys its client after an ambiguous COMMIT without retry wr
   };
   const { processPrivatePhotoPurgeBatch } = await import('./photoPurge.js');
   const result = await processPrivatePhotoPurgeBatch(pool, {
+    syncDirectory: async () => {},
     statFile: regularFileStat,
     storageRoot: root,
     unlinkFile: async () => { unlinkCalls += 1; }
@@ -327,6 +334,7 @@ test('photo purge retains a hardlinked file and schedules retry instead of claim
   try {
     const { processPrivatePhotoPurgeBatch } = await import('./photoPurge.js');
     const result = await processPrivatePhotoPurgeBatch(pool, {
+    syncDirectory: async () => {},
       storageRoot,
       unlinkFile: async () => { unlinkCalls += 1; }
     });
