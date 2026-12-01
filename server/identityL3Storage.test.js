@@ -510,3 +510,20 @@ test('L3 purge refuses to unlink an object with a hardlink outside its private r
     assert.equal((await readdir(root)).length, 2);
   });
 });
+
+
+test('L3 startup scratch cleanup refuses to erase a hardlinked plaintext file', async () => {
+  await withStorage(async root => {
+    const plaintextPath = path.join(root, '.decrypt-123e4567-e89b-42d3-a456-426614174007');
+    const aliasPath = path.join(root, 'plaintext-alias');
+    await writeFile(plaintextPath, 'decrypted private identity media', { mode: 0o600 });
+    await link(plaintextPath, aliasPath);
+
+    await assert.rejects(
+      clearIdentityL3TemporaryFiles({ root }),
+      error => error instanceof IdentityL3StorageError && error.code === 'l3_storage_object_hardlinked'
+    );
+    assert.equal((await readFile(plaintextPath, 'utf8')), 'decrypted private identity media');
+    assert.equal((await readdir(root)).length, 2);
+  });
+});
