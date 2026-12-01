@@ -7,13 +7,14 @@ const userId = '123e4567-e89b-42d3-a456-426614174000';
 const key = 'recovery-test-key-material-which-is-long-enough';
 const subjectRef = createHmac('sha256', key).update(userId, 'utf8').digest('hex');
 
-function poolFor({ events = [], users = [{ id: userId }], voiceIntros = [], photos = [], giftOrders = [], failEventRead = false, rollbackFailure = null } = {}) {
+function poolFor({ events = [], users = [{ id: userId }], voiceIntros = [], photos = [], giftOrders = [], failEventRead = false, rollbackFailure = null, beginFailure = null, commitFailure = null } = {}) {
   const calls = [];
   let releasedWith;
   const client = {
     async query(sql) {
       calls.push(sql);
-      if (sql.startsWith('BEGIN TRANSACTION')) return { rows: [] };
+      if (sql.startsWith('BEGIN TRANSACTION')) { if (beginFailure) throw beginFailure; return { rows: [] }; }
+      if (sql === 'COMMIT' && commitFailure) throw commitFailure;
       if (sql.includes('SELECT current_database() AS database_name')) return { rows: [{ database_name: 'vow_restore_test', database_role: 'vow_restore_replay_test' }] };
       if (sql.includes('FROM pg_roles r')) return { rows: [{ rolsuper: false, rolcreatedb: false, rolcreaterole: false, rolreplication: false, rolbypassrls: false, rolcanlogin: true, has_role_memberships: false, has_relation_write_outside_allowlist: false, has_unsafe_relation_privileges: false, has_sequence_write_outside_allowlist: false, has_sequence_update_privileges: false, owns_relations: false, has_relation_write_privileges: false, has_sequence_write_privileges: false, has_schema_create_privileges: false, has_security_definer_execute_privileges: false, has_database_create_privilege: false, has_database_temp_privilege: false, has_existing_temp_schema: false }], rowCount: 1 };
       if (sql.includes('FROM privacy_recovery_events')) {
@@ -430,4 +431,31 @@ test('coordinator replays subject-only ad consent revocation events', async () =
     subjectUserId: userId,
     resourceId: null
   }]);
+});
+
+
+test('coordinator destroys its client after a lost BEGIN acknowledgement', async () => {
+  const beginFailure = new Error('coordinator_begin_ack_lost');
+  const fixture = poolFor({ beginFailure });
+  await assert.rejects(
+    runPrivateMediaPrivacyRecovery({
+      pool: fixture.pool, env: isolatedEnv, snapshotLedgerSequence: 0, throughSequence: 0
+    }),
+    /coordinator_begin_ack_lost/
+  );
+  assert.equal(fixture.calls.includes('ROLLBACK'), false);
+  assert.equal(fixture.releasedWith, beginFailure);
+});
+
+test('coordinator destroys its client after an ambiguous COMMIT without issuing ROLLBACK', async () => {
+  const commitFailure = new Error('coordinator_commit_ack_lost');
+  const fixture = poolFor({ commitFailure });
+  await assert.rejects(
+    runPrivateMediaPrivacyRecovery({
+      pool: fixture.pool, env: isolatedEnv, snapshotLedgerSequence: 0, throughSequence: 0
+    }),
+    /coordinator_commit_ack_lost/
+  );
+  assert.equal(fixture.calls.includes('ROLLBACK'), false);
+  assert.equal(fixture.releasedWith, commitFailure);
 });
