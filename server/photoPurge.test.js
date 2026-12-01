@@ -230,3 +230,62 @@ test('photo purge safely resumes when the worker loses its commit after unlink',
   assert.equal(completionExists, true, 'retry after ENOENT must durably record the purge completion');
   assert.equal(unlinkCount, 1);
 });
+
+
+test('photo purge destroys its client when BEGIN acknowledgement is lost', async () => {
+  const calls = [];
+  const beginFailure = new Error('begin acknowledgement lost');
+  let releasedWith;
+  const client = {
+    async query(sql) {
+      calls.push(sql);
+      if (sql === 'BEGIN') throw beginFailure;
+      return { rows: [], rowCount: 0 };
+    },
+    release(error) { releasedWith = error; }
+  };
+  const pool = {
+    async query() { return { rows: [{ id: 'begin-lost' }] }; },
+    async connect() { return client; }
+  };
+  const { processPrivatePhotoPurgeBatch } = await import('./photoPurge.js');
+  const result = await processPrivatePhotoPurgeBatch(pool, {
+    storageRoot: root, unlinkFile: async () => assert.fail('must not unlink')
+  });
+  assert.deepEqual(result, { scanned: 1, deleted: 0, retried: 0, failures: 1 });
+  assert.deepEqual(calls, ['BEGIN']);
+  assert.equal(releasedWith, beginFailure);
+});
+
+test('photo purge destroys its client after an ambiguous COMMIT without retry writes or rollback', async () => {
+  const calls = [];
+  const commitFailure = new Error('commit acknowledgement lost');
+  let releasedWith;
+  let unlinkCalls = 0;
+  const client = {
+    async query(sql) {
+      calls.push(sql);
+      if (sql.includes('SELECT id, storage_path, attempts')) {
+        return { rows: [{ id: 'commit-lost', storage_path: validPath, attempts: 0 }], rowCount: 1 };
+      }
+      if (sql === 'COMMIT') throw commitFailure;
+      return { rows: [], rowCount: 1 };
+    },
+    release(error) { releasedWith = error; }
+  };
+  const pool = {
+    async query() { return { rows: [{ id: 'commit-lost' }] }; },
+    async connect() { return client; }
+  };
+  const { processPrivatePhotoPurgeBatch } = await import('./photoPurge.js');
+  const result = await processPrivatePhotoPurgeBatch(pool, {
+    storageRoot: root,
+    unlinkFile: async () => { unlinkCalls += 1; }
+  });
+  assert.deepEqual(result, { scanned: 1, deleted: 0, retried: 0, failures: 1 });
+  assert.equal(unlinkCalls, 1);
+  assert.equal(calls.at(-1), 'COMMIT');
+  assert.equal(calls.includes('ROLLBACK'), false);
+  assert.equal(calls.some(sql => sql.startsWith('UPDATE private_photo_purge_queue')), false);
+  assert.equal(releasedWith, commitFailure);
+});
