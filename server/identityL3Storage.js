@@ -33,8 +33,13 @@ export function parseIdentityL3EncryptionKeyring({
   activeKeyId = process.env.IDENTITY_L3_ACTIVE_KEY_ID,
   legacyKeyValue = process.env.IDENTITY_L3_ENCRYPTION_KEY
 } = {}) {
-  const legacyKey = typeof legacyKeyValue === 'string' && /^[0-9a-f]{64}$/i.test(legacyKeyValue)
-    ? Buffer.from(legacyKeyValue, 'hex') : null;
+  let legacyKey = null;
+  if (legacyKeyValue !== undefined && legacyKeyValue !== null && legacyKeyValue !== '') {
+    if (typeof legacyKeyValue !== 'string' || !/^[0-9a-f]{64}$/i.test(legacyKeyValue)) {
+      throw new IdentityL3StorageError('l3_storage_key_invalid');
+    }
+    legacyKey = Buffer.from(legacyKeyValue, 'hex');
+  }
   if (typeof keyringValue !== 'string' || keyringValue.trim() === '') {
     if (legacyKey) return legacyKey;
     throw new IdentityL3StorageError('l3_storage_key_invalid');
