@@ -5,9 +5,19 @@ import path from 'node:path';
 const ID=/^[A-Za-z0-9_-]{1,64}$/, HASH=/^[a-f0-9]{64}$/i;
 const ARTIFACTS=[['postgres_archive','postgres_sha256'],['private_photo_archive','private_photo_sha256'],['private_voice_intro_archive','private_voice_intro_sha256'],['identity_l3_archive','identity_l3_sha256'],['privacy_ledger_archive','privacy_ledger_sha256']];
 const digest=b=>createHash('sha256').update(b).digest('hex');
-async function readRegular(file,maxBytes=1048576){const s=await lstat(file);if(!s.isFile()||s.isSymbolicLink()||s.size>maxBytes)throw Error('backup_bundle_file_not_regular_or_too_large');return readFile(file);}
-async function hashRegular(file){const s=await lstat(file);if(!s.isFile()||s.isSymbolicLink())throw Error('backup_bundle_file_not_regular');const h=createHash('sha256');for await(const chunk of createReadStream(file))h.update(chunk);return h.digest('hex');}
+async function readRegular(file,maxBytes=1048576){const s=await lstat(file);if(!s.isFile()||s.isSymbolicLink()||s.nlink!==1||s.size>maxBytes)throw Error('backup_bundle_file_not_regular_or_too_large');return readFile(file);}
+async function hashRegular(file){const s=await lstat(file);if(!s.isFile()||s.isSymbolicLink()||s.nlink!==1)throw Error('backup_bundle_file_not_regular');const h=createHash('sha256');for await(const chunk of createReadStream(file))h.update(chunk);return h.digest('hex');}
+async function assertNoHardlinkedFiles(dir){
+ for(const name of await readdir(dir)){
+  const file=path.join(dir,name),info=await lstat(file);
+  if(info.isSymbolicLink())throw Error('backup_bundle_symlink_entry');
+  if(info.isDirectory())await assertNoHardlinkedFiles(file);
+  else if(!info.isFile())throw Error('backup_bundle_entry_not_regular');
+  else if(info.nlink!==1)throw Error('backup_bundle_hardlinked_file');
+ }
+}
 async function verifyBundle(dir,name,secret){
+ await assertNoHardlinkedFiles(dir);
  const manifest=await readRegular(path.join(dir,'manifest.txt'),1048576), sig=await readRegular(path.join(dir,'manifest.hmac'),128), sums=await readRegular(path.join(dir,'manifest.sha256'),4096);
  const map=new Map();for(const line of sums.toString().trimEnd().split('\n')){const m=line.match(/^([a-f0-9]{64})  (manifest\.txt|manifest\.hmac)$/i);if(!m||map.has(m[2]))throw Error('manifest_checksum_invalid');map.set(m[2],m[1].toLowerCase());}
  if(map.size!==2||map.get('manifest.txt')!==digest(manifest)||map.get('manifest.hmac')!==digest(sig))throw Error('manifest_checksum_mismatch');
