@@ -8095,6 +8095,14 @@ app.use('/api', (_req, res) => {
   res.status(404).json({ error: 'api_route_not_found' });
 });
 
+// Validate and lock down both private media roots before the API accepts traffic.
+// A missing volume must never be mistaken for an empty store, and existing
+// named volumes created by an older image must not retain permissive modes.
+if (process.env.PRIVATE_MEDIA_REQUIRE_MOUNT === 'true' || process.env.NODE_ENV === 'production') {
+  await ensurePrivateMediaStorageRoot(photoStorageDir, { create: true, mode: 0o700 });
+  await ensurePrivateVoiceIntroStorageDirectory();
+}
+
 // Decrypted moderator-review staging files live only in the API container's
 // bounded private tmpfs. Clear abandoned files on every restart, even while the
 // feature flag is off; never leave plaintext from a previous enabled process.
