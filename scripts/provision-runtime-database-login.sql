@@ -1,0 +1,57 @@
+\set ON_ERROR_STOP on
+
+\if :{?runtime_login}
+\else
+  \echo 'Set runtime_login to vow_app_runtime_login'
+  \quit 2
+\endif
+
+SELECT CASE WHEN :'runtime_login' = 'vow_app_runtime_login' THEN 'true' ELSE 'false' END AS runtime_login_valid
+\gset
+\if :runtime_login_valid
+\else
+  \echo 'Runtime login must use the fixed vow_app_runtime_login name'
+  \quit 2
+\endif
+
+SELECT CASE
+         WHEN EXISTS (
+           SELECT 1 FROM pg_roles WHERE rolname = 'vow_app_runtime'
+             AND rolcanlogin = false AND rolsuper = false AND rolcreatedb = false
+             AND rolcreaterole = false AND rolreplication = false AND rolbypassrls = false
+             AND rolinherit = false
+         )
+          AND NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = :'runtime_login')
+         THEN 'true' ELSE 'false'
+       END AS provisioning_preconditions_met
+\gset
+\if :provisioning_preconditions_met
+\else
+  \echo 'Runtime group missing/unsafe or runtime login already exists'
+  \quit 2
+\endif
+
+CREATE ROLE vow_app_runtime_login LOGIN INHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;
+\password vow_app_runtime_login
+GRANT CONNECT ON DATABASE :"DBNAME" TO vow_app_runtime_login;
+GRANT vow_app_runtime TO vow_app_runtime_login WITH ADMIN FALSE, INHERIT TRUE, SET FALSE;
+
+SELECT CASE
+         WHEN (SELECT count(*) = 1 AND bool_and(parent.rolname = 'vow_app_runtime'
+                       AND NOT m.admin_option AND m.inherit_option AND NOT m.set_option)
+                 FROM pg_auth_members m JOIN pg_roles parent ON parent.oid = m.roleid
+                WHERE m.member = (SELECT oid FROM pg_roles WHERE rolname = 'vow_app_runtime_login'))
+          AND NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'vow_app_runtime_login'
+                           AND (rolsuper OR rolcreatedb OR rolcreaterole OR rolreplication OR rolbypassrls OR NOT rolcanlogin OR NOT rolinherit))
+          AND NOT EXISTS (SELECT 1 FROM pg_class c
+                           WHERE c.relkind IN ('r','p','v','m','S','f')
+                             AND pg_has_role((SELECT oid FROM pg_roles WHERE rolname = 'vow_app_runtime_login'), c.relowner, 'MEMBER'))
+         THEN 'true' ELSE 'false'
+       END AS runtime_login_boundary_valid
+\gset
+\if :runtime_login_boundary_valid
+  \echo 'Dedicated DML-only runtime login provisioned and verified.'
+\else
+  \echo 'Runtime login boundary verification failed. Revoke membership and drop the login; do not use it.'
+  \quit 3
+\endif
