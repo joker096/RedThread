@@ -39,6 +39,8 @@ SELECT CASE
   \quit 2
 \endif
 
+BEGIN;
+
 SELECT format(
   'CREATE ROLE %I LOGIN NOINHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS',
   :'operator_login'
@@ -48,7 +50,10 @@ SELECT format(
 -- psql prompts twice; the password is not placed in SQL, shell history, or argv.
 \password :operator_login
 
-GRANT CONNECT ON DATABASE :"DBNAME" TO :"operator_login";
+-- Grant CONNECT to the database selected by this authenticated psql session;
+-- do not depend on a caller-supplied DBNAME variable.
+SELECT format('GRANT CONNECT ON DATABASE %I TO %I', current_database(), :'operator_login')
+\gexec
 GRANT vow_privacy_recovery_operator TO :"operator_login"
   WITH ADMIN FALSE, INHERIT FALSE, SET TRUE;
 
@@ -99,6 +104,7 @@ SELECT CASE
 \gset
 \if :operator_login_boundary_valid
   \echo 'Dedicated privacy recovery operator login provisioned and verified.'
+  COMMIT;
 \else
   \echo 'Operator login boundary verification failed. Revoke membership and drop the login; do not use it.'
   \quit 3
