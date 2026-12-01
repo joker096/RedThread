@@ -60,7 +60,6 @@ test('rejecting a voice intro queues encrypted media for purge and writes an aud
   const client = {
     query: async (sql, params) => {
       statements.push({ sql: sql.replace(/\s+/g, ' ').trim(), params });
-      operationOrder.push('sql:' + sql.replace(/\s+/g, ' ').trim().split(' ')[0]);
       if (sql.includes('UPDATE profile_voice_intros')) {
         return { rows: [{ id: 'voice-1', userId: 'user-1', storagePath }], rowCount: 1 };
       }
@@ -203,6 +202,7 @@ test('voice intro purge records immutable recovery completion before deleting it
   const client = {
     async query(sql, params) {
       statements.push({ sql: sql.replace(/\\s+/g, ' ').trim(), params });
+      operationOrder.push('sql:' + sql.replace(/\\s+/g, ' ').trim().split(' ')[0]);
       if (sql.includes('SELECT id, storage_path, attempts')) return { rows: [task], rowCount: 1 };
       return { rows: [], rowCount: 1 };
     },
