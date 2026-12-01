@@ -32,7 +32,7 @@ export async function assertPrivateMediaStorageMount(storageRoot) {
 
 export async function ensurePrivateMediaStorageRoot(storageRoot, {
   create = false, mode = 0o700,
-  requireMount = process.env.NODE_ENV === 'production'
+  requireMount = process.env.PRIVATE_MEDIA_REQUIRE_MOUNT === 'true' || process.env.NODE_ENV === 'production'
 } = {}) {
   if (typeof storageRoot !== 'string' || !storageRoot.trim()) {
     throw new TypeError('private_media_storage_root_required');
