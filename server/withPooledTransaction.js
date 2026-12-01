@@ -5,12 +5,10 @@
  * than returned to the pool in an unknown protocol/transaction state.
  */
 /**
- * Best-effort rollback for a manually managed transaction in an error path.
+ * Destroy a manually managed transaction client after an error.
  *
- * Even when ROLLBACK responds successfully, callers cannot use this helper to
- * prove that a preceding COMMIT did not already succeed. Error-path clients are
- * therefore always destroyed instead of being returned to the pool. This is
- * deliberately conservative for failures that happened before COMMIT too.
+ * No follow-up SQL is sent: the failure may have occurred during BEGIN, COMMIT
+ * or ROLLBACK, and closing the connection safely aborts any still-open transaction.
  */
 export async function rollbackPooledTransaction(client) {
   // The helper is called from catch paths where the failure may have happened
