@@ -65,10 +65,10 @@ BEGIN
   IF EXISTS (
     SELECT 1
       FROM pg_class c
-      JOIN pg_namespace n ON n.oid = c.relnamespace
-     WHERE n.nspname = 'public'
-       AND c.relkind = 'S'
-       AND has_sequence_privilege(runtime_oid, c.oid, 'UPDATE')
+      CROSS JOIN LATERAL aclexplode(COALESCE(c.relacl, acldefault('S', c.relowner))) acl
+     WHERE c.relkind = 'S'
+       AND acl.grantee IN (runtime_oid, 0::oid)
+       AND acl.privilege_type = 'UPDATE'
   ) THEN
     RAISE EXCEPTION 'vow_app_runtime has sequence UPDATE privilege';
   END IF;
