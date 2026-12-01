@@ -75,6 +75,8 @@ test('runtime login provisioning uses an interactive password prompt and grants 
   assert.match(provision, /\\password vow_app_runtime_login/);
   assert.ok(provision.includes("SELECT format('GRANT CONNECT ON DATABASE %I TO vow_app_runtime_login', current_database())"));
   assert.ok(provision.includes("\\gexec"), 'the generated GRANT must be executed by psql');
+  assert.match(provision, /BEGIN;[\s\S]*COMMIT;/, 'role creation and grants must be atomic');
+  assert.ok(provision.includes("pg_auth_members WHERE roleid = (SELECT oid FROM pg_roles WHERE rolname = 'vow_app_runtime_login')"), 'no other role may inherit the runtime login');
   assert.ok(!provision.includes(':"DBNAME"'), 'provisioning must not depend on an unset psql variable');
   assert.match(provision, /GRANT vow_app_runtime TO vow_app_runtime_login WITH ADMIN FALSE, INHERIT TRUE, SET FALSE/);
   assert.match(provision, /NOT EXISTS/);
