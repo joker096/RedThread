@@ -1,4 +1,5 @@
 import test from 'node:test';
+import { readFileSync } from 'node:fs';
 import assert from 'node:assert/strict';
 import { link, lstat, mkdtemp, mkdir, rm, readFile, stat, symlink, unlink, writeFile } from 'node:fs/promises';
 import os from 'node:os';
@@ -138,4 +139,15 @@ test('production private-media readiness requires the configured path to be an a
   } finally {
     await rm(base, { recursive: true, force: true });
   }
+});
+
+
+test('production API validates and privatizes media mounts before listening', () => {
+  const source = readFileSync(new URL('./index.js', import.meta.url), 'utf8');
+  const rootGuard = source.indexOf("if (process.env.PRIVATE_MEDIA_REQUIRE_MOUNT === 'true' || process.env.NODE_ENV === 'production')");
+  const photoReady = source.indexOf('await ensurePrivateMediaStorageRoot(photoStorageDir, { create: true, mode: 0o700 })', rootGuard);
+  const voiceReady = source.indexOf('await ensurePrivateVoiceIntroStorageDirectory()', rootGuard);
+  const listen = source.indexOf("const server = app.listen");
+  assert.ok(rootGuard >= 0 && photoReady > rootGuard && voiceReady > photoReady);
+  assert.ok(listen > voiceReady, 'the API must not accept traffic before both mounted roots are validated');
 });
