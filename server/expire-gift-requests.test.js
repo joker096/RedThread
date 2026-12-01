@@ -211,3 +211,83 @@ test('expiry worker discards a connection when transaction rollback fails', asyn
   assert.equal(releases.length, 1);
   assert.equal(releases[0], failure);
 });
+
+
+test('expiry worker destroys a client after an ambiguous COMMIT without issuing ROLLBACK', async () => {
+  const calls = [];
+  const failure = new Error('gift_expiry_commit_ack_lost');
+  let releasedWith = null;
+  const pool = {
+    async query() { return { rows: [pair] }; },
+    async connect() {
+      return {
+        async query(sql) {
+          calls.push(String(sql));
+          if (String(sql) === 'COMMIT') throw failure;
+          return { rows: [] };
+        },
+        release(error) { releasedWith = error || null; }
+      };
+    }
+  };
+  const result = await processExpiredGiftRequestBatch(pool, {
+    acquireRateLocks: async () => {},
+    acquireSafetyLocks: async () => {},
+    acquirePairLock: async () => {},
+    expirePair: async () => ({ ok: true, expiredOrders: [{ id: 'order-1' }] })
+  });
+  assert.equal(result.pairFailures, 1);
+  assert.deepEqual(calls, ['BEGIN', 'COMMIT']);
+  assert.equal(releasedWith, failure);
+});
+
+test('expiry worker discards a client after lost BEGIN acknowledgement without retrying ROLLBACK', async () => {
+  const calls = [];
+  const failure = new Error('gift_expiry_begin_ack_lost');
+  let releasedWith = null;
+  const pool = {
+    async query() { return { rows: [pair] }; },
+    async connect() {
+      return {
+        async query(sql) {
+          calls.push(String(sql));
+          if (String(sql) === 'BEGIN') throw failure;
+          return { rows: [] };
+        },
+        release(error) { releasedWith = error || null; }
+      };
+    }
+  };
+  const result = await processExpiredGiftRequestBatch(pool);
+  assert.equal(result.pairFailures, 1);
+  assert.deepEqual(calls, ['BEGIN']);
+  assert.equal(releasedWith, failure);
+});
+
+test('expiry worker does not retry a failed explicit ROLLBACK on the same client', async () => {
+  const calls = [];
+  const failure = new Error('gift_expiry_rollback_failed');
+  let releasedWith = null;
+  const pool = {
+    async query() { return { rows: [pair] }; },
+    async connect() {
+      return {
+        async query(sql) {
+          calls.push(String(sql));
+          if (String(sql) === 'ROLLBACK') throw failure;
+          return { rows: [] };
+        },
+        release(error) { releasedWith = error || null; }
+      };
+    }
+  };
+  const result = await processExpiredGiftRequestBatch(pool, {
+    acquireRateLocks: async () => {},
+    acquireSafetyLocks: async () => {},
+    acquirePairLock: async () => {},
+    expirePair: async () => ({ ok: false, commit: false })
+  });
+  assert.equal(result.pairFailures, 1);
+  assert.deepEqual(calls, ['BEGIN', 'ROLLBACK']);
+  assert.equal(releasedWith, failure);
+});
