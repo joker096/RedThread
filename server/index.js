@@ -7381,7 +7381,7 @@ app.post('/api/identity/l3/upload', validateRequestOrigin, requireSession, ident
     if (error instanceof IdentityL3StorageError) {
       const status = error.code === 'l3_media_too_large' ? 413
         : error.code === 'l3_media_empty' ? 400
-          : error.code === 'l3_storage_key_invalid' || error.code === 'l3_storage_root_missing' ? 503 : 400;
+          : ['l3_storage_key_invalid', 'l3_storage_keyring_invalid', 'l3_storage_key_unavailable', 'l3_storage_root_missing'].includes(error.code) ? 503 : 400;
       return res.status(status).json({ error: error.code });
     }
     console.error('L3 encrypted upload failed:', error?.code || 'upload_failed');

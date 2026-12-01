@@ -265,7 +265,7 @@ test('L3 versioned envelope selects key IDs and supports staged key rotation', a
     const keyring = parseIdentityL3EncryptionKeyring({
       keyringValue: JSON.stringify({ l3_2026_01: oldKey, l3_2026_12: activeKey }),
       activeKeyId: 'l3_2026_12',
-      legacyKeyValue: oldKey
+      legacyKeyValue: ''
     });
     const plaintext = Buffer.from('identity evidence encrypted with a versioned key id');
     const stored = await storeIdentityL3Stream({ source: Readable.from([plaintext]), root, key: keyring });
@@ -275,13 +275,13 @@ test('L3 versioned envelope selects key IDs and supports staged key rotation', a
     const rotated = parseIdentityL3EncryptionKeyring({
       keyringValue: JSON.stringify({ l3_2026_01: oldKey, l3_2026_12: activeKey }),
       activeKeyId: 'l3_2026_01',
-      legacyKeyValue: oldKey
+      legacyKeyValue: ''
     });
     assert.deepEqual(await collect(await openIdentityL3Stream({ objectKey: stored.objectKey, root, key: rotated })), plaintext);
     const missing = parseIdentityL3EncryptionKeyring({
       keyringValue: JSON.stringify({ l3_2026_01: oldKey }),
       activeKeyId: 'l3_2026_01',
-      legacyKeyValue: oldKey
+      legacyKeyValue: ''
     });
     await assert.rejects(openIdentityL3Stream({ objectKey: stored.objectKey, root, key: missing }),
       error => error instanceof IdentityL3StorageError && error.code === 'l3_storage_key_unavailable');
