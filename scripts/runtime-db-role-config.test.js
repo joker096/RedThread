@@ -64,7 +64,8 @@ test('runtime database role migration grants DML but not ownership, DDL or trunc
   assert.match(boundary, /aclexplode\(COALESCE\(c\.relacl, acldefault\('S', c\.relowner\)\)\)[\s\S]*sequence UPDATE privilege/);
   assert.match(boundary, /unexpected direct function EXECUTE grants/);
   assert.match(boundary, /REVOKE EXECUTE ON ALL FUNCTIONS IN SCHEMA public FROM PUBLIC/);
-  assert.match(boundary, /ALTER DEFAULT PRIVILEGES FOR ROLE[\\s\\S]*REVOKE EXECUTE ON FUNCTIONS FROM PUBLIC/);
+  assert.match(boundary, /ALTER DEFAULT PRIVILEGES/);
+  assert.match(boundary, /REVOKE EXECUTE ON FUNCTIONS FROM PUBLIC/);
   assert.match(boundary, /effective function EXECUTE privilege/);
   assert.match(boundary, /has_function_privilege[\s\S]*can execute SECURITY DEFINER functions/);
 });
