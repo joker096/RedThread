@@ -28,13 +28,15 @@ const mapping = {
   resourceId: null
 };
 
-function fakePool({ receipt = null, failOnEventRead = false, rollbackFailure = null } = {}) {
+function fakePool({ receipt = null, failOnEventRead = false, rollbackFailure = null, beginFailure = null, commitFailure = null } = {}) {
   const calls = [];
   let releasedWith;
   const client = {
     async query(sql, params = []) {
       calls.push({ sql, params });
       if (sql === 'ROLLBACK' && rollbackFailure) throw rollbackFailure;
+      if (sql === 'BEGIN' && beginFailure) throw beginFailure;
+      if (sql === 'COMMIT' && commitFailure) throw commitFailure;
       if (sql === 'BEGIN' || sql === 'COMMIT' || sql === 'ROLLBACK' ||
           sql.includes('pg_advisory_xact_lock') ||
           sql.includes("set_config('app.privacy_recovery_replay_event_id'")) {
@@ -567,4 +569,38 @@ test('executor rejects subject-only ad consent events carrying a resource refere
   );
   assert.equal(calls.some(sql => sql.includes('INSERT INTO ad_consent_preferences')), false);
   assert.ok(calls.includes('ROLLBACK'));
+});
+
+
+test('executor destroys its client after a lost BEGIN acknowledgement', async () => {
+  const beginFailure = new Error('executor_begin_ack_lost');
+  const fixture = fakePool({ beginFailure });
+  await assert.rejects(
+    applyPrivateMediaPrivacyRecoveryEvent({
+      pool: fixture.pool, mapping, env: isolatedEnv, pseudonymKey: 'x'.repeat(32)
+    }),
+    /executor_begin_ack_lost/
+  );
+  assert.equal(fixture.calls.some(call => call.sql === 'ROLLBACK'), false);
+  assert.equal(fixture.releasedWith, beginFailure);
+});
+
+test('executor destroys its client after an ambiguous COMMIT without issuing ROLLBACK', async () => {
+  const receipt = {
+    ledger_sequence: '42',
+    event_id: event.event_id,
+    event_digest: digest,
+    event_type: event.event_type,
+    outcome_code: 'photo_erasure_queued'
+  };
+  const commitFailure = new Error('executor_commit_ack_lost');
+  const fixture = fakePool({ receipt, commitFailure });
+  await assert.rejects(
+    applyPrivateMediaPrivacyRecoveryEvent({
+      pool: fixture.pool, mapping, env: isolatedEnv, pseudonymKey: 'x'.repeat(32)
+    }),
+    /executor_commit_ack_lost/
+  );
+  assert.equal(fixture.calls.some(call => call.sql === 'ROLLBACK'), false);
+  assert.equal(fixture.releasedWith, commitFailure);
 });
