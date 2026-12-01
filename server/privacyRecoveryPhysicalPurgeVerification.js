@@ -218,6 +218,12 @@ export async function verifyPhysicalPurgeAbsence({
       if (!objectInfo?.isFile() || (objectInfo.mode & 0o077) !== 0) {
         throw new Error('privacy_recovery_physical_object_permissions_unsafe:' + queueName);
       }
+      // A link count above one proves that the same inode is reachable through
+      // another directory entry, potentially outside this read-only root.
+      // Reject it rather than claiming the expected locator is the only link.
+      if (objectInfo.nlink !== 1) {
+        throw new Error('privacy_recovery_physical_hardlink_alias_detected:' + queueName);
+      }
       const objectPath = path.join(path.resolve(root), entry.name);
       const locator = queueName === 'identity_l3_media' ? entry.name : objectPath;
       const objectDigest = digest(locator);
