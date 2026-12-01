@@ -278,6 +278,42 @@ test('private media restore rejects archives exceeding the unpacked byte budget'
   }
 });
 
+test('private media restore rejects one oversized member before extracting anything', async () => {
+  const f = await fixture();
+  try {
+    const result = run(f, { RESTORE_MAX_MEDIA_FILE_BYTES: '8' });
+    assert.notEqual(result.status, 0);
+    assert.match(result.stderr, /per-file size limit/);
+    await assert.rejects(lstat(f.destination), { code: 'ENOENT' });
+  } finally {
+    await rm(f.root, { recursive: true, force: true });
+  }
+});
+
+test('private media restore rejects sparse tar members before extracting anything', async () => {
+  const f = await fixture();
+  const sparseDir = path.join(f.root, 'sparse');
+  try {
+    await mkdir(sparseDir);
+    const sparseFile = path.join(sparseDir, 'sparse.bin');
+    await writeFile(sparseFile, Buffer.from([0]));
+    const resized = spawnSync('truncate', ['-s', '10485760', sparseFile]);
+    assert.equal(resized.status, 0, resized.stderr?.toString());
+    const packed = spawnSync('tar', ['--create', '--sparse', '--format=pax', '--file', f.backup,
+      '--directory', sparseDir, 'sparse.bin']);
+    assert.equal(packed.status, 0, packed.stderr?.toString());
+    const { createHash } = await import('node:crypto');
+    const digest = createHash('sha256').update(await readFile(f.backup)).digest('hex');
+    await writeFile(`${f.backup}.sha256`, `${digest}  ${path.basename(f.backup)}\\n`);
+    const result = run(f);
+    assert.notEqual(result.status, 0);
+    assert.match(result.stderr, /sparse file or sparse extension/);
+    await assert.rejects(lstat(f.destination), { code: 'ENOENT' });
+  } finally {
+    await rm(f.root, { recursive: true, force: true });
+  }
+});
+
 test('private media restore rejects archives exceeding the filesystem entry budget', async () => {
   const f = await fixture();
   try {
