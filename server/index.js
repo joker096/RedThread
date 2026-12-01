@@ -7580,26 +7580,6 @@ app.delete('/api/identity/l3/consent', validateRequestOrigin, requireSession, id
         );
       }
 
-      if (submission.storage_object_key) {
-        // Terminal transitions create the durable purge job through the DB
-        // trigger. Only failed jobs are requeued explicitly here.
-        const requeued = await transactionClient.query(
-          `UPDATE identity_l3_media_purge_jobs
-              SET status = 'queued',
-                  attempts = 0,
-                  next_attempt_at = statement_timestamp(),
-                  lease_token = NULL,
-                  lease_expires_at = NULL,
-                  last_error_code = NULL,
-                  updated_at = statement_timestamp()
-            WHERE submission_id = $1
-              AND user_id = $2
-              AND status = 'failed'
-            RETURNING id`,
-          [submission.id, userId]
-        );
-        queuedPurgeJobs += requeued.rowCount;
-      }
     }
 
     // The consent trigger requires every active submission to be terminal
@@ -7620,6 +7600,29 @@ app.delete('/api/identity/l3/consent', validateRequestOrigin, requireSession, id
          VALUES ($1, $1, 'withdrawn', $2, $3)`,
         [userId, withdrawn.rows[0].consent_version, withdrawn.rows[0].withdrawn_at]
       );
+    }
+
+    // Requeue only after the immutable withdrawal event and current consent
+    // state are visible to the DB guard in this same transaction. For an
+    // already-withdrawn account, the prior matching event remains the proof.
+    for (const submission of submissions.rows) {
+      if (!submission.storage_object_key) continue;
+      const requeued = await transactionClient.query(
+        `UPDATE identity_l3_media_purge_jobs
+            SET status = 'queued',
+                attempts = 0,
+                next_attempt_at = statement_timestamp(),
+                lease_token = NULL,
+                lease_expires_at = NULL,
+                last_error_code = NULL,
+                updated_at = statement_timestamp()
+          WHERE submission_id = $1
+            AND user_id = $2
+            AND status = 'failed'
+          RETURNING id`,
+        [submission.id, userId]
+      );
+      queuedPurgeJobs += requeued.rowCount;
     }
 
     const purgeCounts = await transactionClient.query(
