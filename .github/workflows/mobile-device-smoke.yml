@@ -196,7 +196,7 @@ jobs:
           rm -rf \
             "$HOME/Library/Caches/org.swift.swiftpm/artifacts" \
             "$HOME/Library/Developer/Xcode/DerivedData/SourcePackages/artifacts" \
-            "$RUNNER_TEMP/vow-swiftpm-artifacts"
+            "$RUNNER_TEMP/vow-source-packages"
       - name: Build iOS Simulator app
         run: |
           xcodebuild \
@@ -206,6 +206,7 @@ jobs:
             -configuration Debug \
             -destination 'generic/platform=iOS Simulator' \
             -derivedDataPath ios/build \
+            -clonedSourcePackagesDirPath "$RUNNER_TEMP/vow-source-packages" \
             build
       - name: Boot simulator, grant microphone permission and launch Vow
         run: |
