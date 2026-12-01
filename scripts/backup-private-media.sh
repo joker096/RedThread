@@ -96,7 +96,21 @@ chmod 600 "$temporary_file"
 mv -- "$temporary_file" "$backup_file"
 (cd -- "$BACKUP_DIR" && sha256sum "$(basename "$backup_file")" > "$(basename "$backup_file").sha256")
 chmod 600 "$backup_file.sha256"
-find "$BACKUP_ROOT" -maxdepth 1 -type f -name 'vow-private-media-*.tar.age*' -mtime "+$RETENTION_DAYS" -delete
+mapfile -d '' expired_artifacts < <(
+  find "$BACKUP_ROOT" -maxdepth 1 -type f -name 'vow-private-media-*.tar.age*' -mtime "+$RETENTION_DAYS" -print0
+)
+# Validate the entire expiry set before unlinking anything. Removing one name
+# from a hardlinked archive would leave private backup bytes reachable elsewhere.
+for artifact in "${expired_artifacts[@]}"; do
+  if [[ ! -f "$artifact" || -L "$artifact" ]] || [[ "$(stat -c '%h' -- "$artifact")" != "1" ]]; then
+    echo "refusing to expire a non-regular or hardlinked backup artifact" >&2
+    exit 1
+  fi
+done
+if (("${#expired_artifacts[@]}" > 0)); then
+  for artifact in "${expired_artifacts[@]}"; do rm -f -- "$artifact"; done
+  sync -f "$BACKUP_ROOT"
+fi
 
 printf 'Created encrypted private-media backup: %s\n' "$backup_file"
 printf 'Verify its checksum and perform a restore drill before relying on it.\n'
