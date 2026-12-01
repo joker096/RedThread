@@ -89,6 +89,16 @@ test('runtime login provisioning uses an interactive password prompt and grants 
   assert.match(provision, /GRANT vow_app_runtime TO vow_app_runtime_login WITH ADMIN FALSE, INHERIT TRUE, SET FALSE/);
   assert.match(provision, /NOT EXISTS/);
   assert.match(provision, /FROM pg_class/);
+  assert.match(provision, /FROM pg_largeobject_metadata[\\s\\S]*lom\\.lomowner/);
+  assert.match(provision, /FROM pg_namespace[\\s\\S]*n\\.nspowner/);
+  assert.match(provision, /FROM pg_proc[\\s\\S]*p\\.proowner/);
+  assert.match(provision, /FROM pg_type[\\s\\S]*t\\.typowner/);
+  assert.match(provision, /FROM pg_database[\\s\\S]*d\\.datdba/);
+  assert.match(provision, /has_database_privilege[\\s\\S]*'TEMP'/);
+  assert.match(provision, /has_schema_privilege[\\s\\S]*'CREATE'/);
+  assert.match(provision, /has_table_privilege[\\s\\S]*'TRUNCATE'/);
+  assert.match(provision, /has_sequence_privilege[\\s\\S]*'UPDATE'/);
+  assert.match(provision, /has_function_privilege[\\s\\S]*'EXECUTE'/);
   assert.doesNotMatch(provision, /POSTGRES_PASSWORD|VOW_RUNTIME_DATABASE_URL/);
 
   const runbook = await readFile(new URL('docs/OPERATIONS_BACKUPS.md', root), 'utf8');
