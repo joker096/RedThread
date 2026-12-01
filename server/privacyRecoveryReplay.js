@@ -126,7 +126,10 @@ export async function stagePrivacyRecoveryEvents(client, {
     commitAttempted = false;
   } catch (error) {
     if (commitAttempted) error.discardClient = true;
-    if (transactionOpen) {
+    // Once COMMIT has been sent its outcome is unknown. Never issue ROLLBACK:
+    // it cannot establish whether the transaction committed, and the caller
+    // must destroy this connection rather than reuse an uncertain session.
+    if (transactionOpen && !commitAttempted) {
       try { await client.query('ROLLBACK'); }
       catch (rollbackError) { error.rollbackError = rollbackError; error.discardClient = true; }
     }
