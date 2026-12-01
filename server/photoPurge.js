@@ -1,4 +1,5 @@
 import path from 'node:path';
+import { lstat } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 
 export const DEFAULT_PRIVATE_PHOTO_PURGE_BATCH_SIZE = 100;
@@ -61,7 +62,8 @@ export async function queuePrivatePhotoPurges(client, storagePaths) {
 export async function processPrivatePhotoPurgeBatch(pool, {
   storageRoot,
   batchSize = DEFAULT_PRIVATE_PHOTO_PURGE_BATCH_SIZE,
-  unlinkFile
+  unlinkFile,
+  statFile = lstat
 } = {}) {
   const limit = normalizePrivatePhotoPurgeBatchSize(batchSize);
   if (typeof unlinkFile !== 'function') throw new TypeError('unlinkFile is required');
@@ -100,6 +102,12 @@ export async function processPrivatePhotoPurgeBatch(pool, {
       try {
         const target = resolvePrivatePhotoPath(task.storage_path, storageRoot);
         try {
+          const stat = await statFile(target);
+          if (!stat.isFile() || stat.isSymbolicLink() || stat.nlink !== 1) {
+            const error = new Error('private_photo_purge_object_not_single_link');
+            error.code = 'PRIVATE_MEDIA_OBJECT_HARDLINKED_OR_UNSAFE';
+            throw error;
+          }
           await unlinkFile(target);
         } catch (error) {
           if (error?.code !== 'ENOENT') throw error;
