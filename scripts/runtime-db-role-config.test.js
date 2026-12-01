@@ -15,7 +15,7 @@ test('Compose keeps migration owner separate from every runtime database connect
     if (match) {
       if (current) services.push(current);
       current = { name: match[1], databaseUrl: null };
-    } else if (current && /^      DATABASE_URL:/.test(line.trimStart())) {
+    } else if (current && /^DATABASE_URL:/.test(line.trimStart())) {
       current.databaseUrl = line.trim();
     }
   }
