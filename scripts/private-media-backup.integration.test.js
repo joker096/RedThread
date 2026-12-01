@@ -55,6 +55,7 @@ test('private media backup and restore round-trip with real age encryption and t
 }, async () => {
   const temporaryRoot = await mkdtemp(path.join(os.tmpdir(), 'vow-private-media-real-restore-'));
   const source = path.join(temporaryRoot, 'private-media');
+  const fakeBin = path.join(temporaryRoot, 'fake-bin');
   const backupDir = path.join(temporaryRoot, 'encrypted-backups');
   const identityFile = path.join(temporaryRoot, 'age-identity.txt');
   const lockDir = path.join(temporaryRoot, 'admission');
@@ -65,6 +66,9 @@ test('private media backup and restore round-trip with real age encryption and t
   const nestedFixture = Buffer.from([0, 1, 2, 3, 254, 255]);
 
   try {
+    await mkdir(fakeBin, { mode: 0o700 });
+    await writeFile(path.join(fakeBin, 'mountpoint'), '#!/usr/bin/env bash\nset -eu\n[[ "${1:-}" == "-q" ]] && shift\n[[ "${1:-}" == "--" ]] && shift\n[[ -d "${1:-}" ]]\n');
+    await chmod(path.join(fakeBin, 'mountpoint'), 0o755);
     await mkdir(path.join(source, 'nested'), { recursive: true, mode: 0o700 });
     await mkdir(backupDir, { mode: 0o700 });
     await mkdir(path.dirname(destination), { mode: 0o700 });
@@ -90,6 +94,7 @@ test('private media backup and restore round-trip with real age encryption and t
     assert.ok(recipient, 'age-keygen must produce a valid public recipient');
 
     runAsWriter('bash', [admissionScript, 'writer', '--', 'bash', backupScript], {
+      PATH: fakeBin + ':' + (process.env.PATH || ''),
       PRIVATE_MEDIA_DIR: source,
       BACKUP_DIR: backupDir,
       BACKUP_AGE_RECIPIENT: recipient,
