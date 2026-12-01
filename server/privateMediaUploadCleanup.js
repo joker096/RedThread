@@ -1,3 +1,5 @@
+import { lstat } from 'node:fs/promises';
+
 /**
  * A file published before a PostgreSQL transaction is committed must not be
  * unlinked after COMMIT has been sent: a lost acknowledgement cannot distinguish
@@ -7,7 +9,8 @@ export async function cleanupPrivateMediaUploadAfterFailure({
   fileWriteCompleted,
   commitAttempted,
   filePath,
-  unlinkFile
+  unlinkFile,
+  statFile = lstat
 } = {}) {
   if (fileWriteCompleted !== true) return 'not_written';
   if (commitAttempted === true) return 'retained_commit_outcome_unknown';
@@ -15,6 +18,8 @@ export async function cleanupPrivateMediaUploadAfterFailure({
     throw new TypeError('private_media_upload_cleanup_input_invalid');
   }
   try {
+    const stat = await statFile(filePath);
+    if (!stat.isFile() || stat.isSymbolicLink() || stat.nlink !== 1) return 'cleanup_failed';
     await unlinkFile(filePath);
     return 'removed';
   } catch (error) {
