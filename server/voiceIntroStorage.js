@@ -182,6 +182,11 @@ export const VOICE_INTRO_LIMITS = Object.freeze({
   allowedMimeTypes: Object.freeze([...ALLOWED_MIME_TYPES])
 });
 
+async function syncPrivateVoiceIntroDirectory(root) {
+  const handle = await open(root, 'r');
+  try { await handle.sync(); } finally { await handle.close(); }
+}
+
 export const DEFAULT_PRIVATE_VOICE_INTRO_PURGE_BATCH_SIZE = 100;
 export const PRIVATE_VOICE_INTRO_PURGE_MAX_RETRY_DELAY_MS = 6 * 60 * 60 * 1000;
 
@@ -250,10 +255,13 @@ export async function processPrivateVoiceIntroPurgeBatch(pool, {
   storageRoot,
   batchSize = DEFAULT_PRIVATE_VOICE_INTRO_PURGE_BATCH_SIZE,
   unlinkFile,
-  statFile = lstat
+  statFile = lstat,
+  syncDirectory = syncPrivateVoiceIntroDirectory
 } = {}) {
   const limit = normalizePrivateVoiceIntroPurgeBatchSize(batchSize);
-  if (typeof unlinkFile !== 'function') throw new TypeError('unlinkFile is required');
+  if (typeof unlinkFile !== 'function' || typeof statFile !== 'function' || typeof syncDirectory !== 'function') {
+    throw new TypeError('private voice intro purge filesystem dependencies are required');
+  }
   const candidates = await pool.query(
     `SELECT id FROM private_voice_intro_purge_queue
      WHERE next_attempt_at <= statement_timestamp()
@@ -297,6 +305,8 @@ export async function processPrivateVoiceIntroPurgeBatch(pool, {
           }
           await unlinkFile(target);
         } catch (error) { if (error?.code !== 'ENOENT') throw error; }
+        // Persist directory-entry removal before recording durable purge completion.
+        await syncDirectory(storageRoot);
         const storagePathDigest = createHash('sha256').update(task.storage_path, 'utf8').digest('hex');
         await client.query(
           `INSERT INTO privacy_recovery_replay_purge_completions
