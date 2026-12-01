@@ -299,7 +299,7 @@ test('backup artifact pair restores PostgreSQL and private media into isolated s
 
     await runAsSnapshotAsync('bash', [admissionScript, 'snapshot', '--', 'bash', backupBundleScript], {
       DATABASE_URL: sourceUrl,
-      PATH: fakeBin + ':' + (process.env.PATH || ''),
+      PATH: fakeBin + ':/usr/lib/postgresql/16/bin:' + (process.env.PATH || ''),
       PHOTO_STORAGE_DIR: photoRoot,
       VOICE_INTRO_STORAGE_DIR: voiceRoot,
       IDENTITY_L3_STORAGE_DIR: l3Root,
