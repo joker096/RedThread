@@ -120,7 +120,7 @@ test('Docker database network is isolated from the public web proxy container', 
 
   const admissionServices = [
     'migrate', 'ad-event-retention', 'female-profile-exposure-retention',
-    'account-reuse-retention', 'privacy-recovery-outbox', 'gift-request-expiry', 'identity-l3-worker',
+    'account-reuse-retention', 'privacy-recovery-outbox', 'private-media-orphan-sweep', 'gift-request-expiry', 'identity-l3-worker',
     'identity-l3-purge-worker', 'identity-l3-expiry', 'private-photo-purge',
     'private-voice-intro-purge', 'voice-intro-migration', 'api'
   ];
