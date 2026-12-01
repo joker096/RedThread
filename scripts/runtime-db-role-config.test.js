@@ -33,6 +33,9 @@ test('Compose keeps migration owner separate from every runtime database connect
     assert.match(service.databaseUrl, /VOW_RUNTIME_DATABASE_URL/, service.name + ' must use the DML-only runtime login');
     assert.doesNotMatch(service.databaseUrl, /POSTGRES_USER/, service.name + ' must not inherit the migration owner');
   }
+  assert.match(compose, /identity-l3-worker:[\\s\\S]*?IDENTITY_L3_ENCRYPTION_KEYRING/);
+  assert.match(compose, /api:[\\s\\S]*?IDENTITY_L3_ENCRYPTION_KEYRING/);
+  assert.match(compose, /IDENTITY_L3_ACTIVE_KEY_ID/);
 });
 
 test('runtime database role migration grants DML but not ownership, DDL or truncation', async () => {
