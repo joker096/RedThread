@@ -63,6 +63,7 @@ test('runtime database role migration grants DML but not ownership, DDL or trunc
   assert.match(boundary, /has_table_privilege[\s\S]*non-DML table privileges/);
   assert.match(boundary, /aclexplode\(COALESCE\(c\.relacl, acldefault\('S', c\.relowner\)\)\)[\s\S]*sequence UPDATE privilege/);
   assert.match(boundary, /unexpected direct function EXECUTE grants/);
+  assert.match(boundary, /has_function_privilege[\\s\\S]*can execute SECURITY DEFINER functions/);
 });
 
 test('runtime login provisioning uses an interactive password prompt and no application membership', async () => {
@@ -116,9 +117,18 @@ test('migrated runtime role is DML-only and receives default privileges', {
     );
     assert.equal(Number(ownership.rows[0].owned_objects), 0);
     const databasePrivileges = await client.query(
-      `SELECT has_database_privilege('vow_app_runtime', current_database(), 'CREATE') AS can_create_database_objects`
+      `SELECT has_database_privilege('vow_app_runtime', current_database(), 'CREATE') AS can_create_database_objects,
+              has_database_privilege('vow_app_runtime', current_database(), 'TEMP') AS can_create_temp_objects`
     );
     assert.equal(databasePrivileges.rows[0].can_create_database_objects, false);
+    assert.equal(databasePrivileges.rows[0].can_create_temp_objects, false);
+    const executableDefinerFunctions = await client.query(
+      `SELECT count(*) AS count
+         FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
+        WHERE n.nspname = 'public' AND p.prosecdef
+          AND has_function_privilege('vow_app_runtime', p.oid, 'EXECUTE')`
+    );
+    assert.equal(Number(executableDefinerFunctions.rows[0].count), 0);
     const tablePrivileges = await client.query(
       `SELECT count(*) FILTER (WHERE NOT has_table_privilege('vow_app_runtime', c.oid, 'SELECT')
                                 OR NOT has_table_privilege('vow_app_runtime', c.oid, 'INSERT')
