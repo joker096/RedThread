@@ -246,6 +246,34 @@ export async function assertIdentityL3StorageReady({
   return true;
 }
 
+async function unlinkSingleLinkRegularFile(filePath) {
+  let stat;
+  try {
+    stat = await lstat(filePath);
+  } catch (error) {
+    if (error?.code === 'ENOENT') return false;
+    throw error;
+  }
+  if (!stat.isFile() || stat.isSymbolicLink() || stat.nlink !== 1) {
+    throw new IdentityL3StorageError('l3_storage_object_hardlinked');
+  }
+  await unlink(filePath);
+  return true;
+}
+
+async function assertNoHardlinkedFiles(entryPath) {
+  const stat = await lstat(entryPath);
+  if (stat.isSymbolicLink()) return;
+  if (stat.isFile()) {
+    if (stat.nlink !== 1) throw new IdentityL3StorageError('l3_storage_object_hardlinked');
+    return;
+  }
+  if (!stat.isDirectory()) throw new IdentityL3StorageError('l3_storage_temporary_entry_unsafe');
+  for (const entry of await readdir(entryPath)) {
+    await assertNoHardlinkedFiles(path.join(entryPath, entry));
+  }
+}
+
 async function writeFully(handle, buffer, position) {
   let written = 0;
   while (written < buffer.length) {
@@ -348,8 +376,8 @@ export async function storeIdentityL3Stream({ source, root, key, maxBytes = DEFA
     };
   } catch (error) {
     if (handle) await handle.close().catch(() => {});
-    await unlink(temporaryPath).catch(() => {});
-    if (published) await unlink(finalPath).catch(() => {});
+    await unlinkSingleLinkRegularFile(temporaryPath).catch(() => {});
+    if (published) await unlinkSingleLinkRegularFile(finalPath).catch(() => {});
     throw error;
   }
 }
@@ -472,7 +500,9 @@ export async function openIdentityL3Stream({
     // cancellation, or stream error/close.
     plaintext.once('close', () => {
       activeIdentityL3Decryptions = Math.max(0, activeIdentityL3Decryptions - 1);
-      unlink(plaintextPath).catch(() => {});
+      unlinkSingleLinkRegularFile(plaintextPath).catch(error => {
+        console.error('Identity L3 plaintext staging cleanup requires investigation:', error?.code || 'cleanup_failed');
+      });
     });
     plaintext.once('error', () => {
       plaintext.destroy();
@@ -496,7 +526,11 @@ export async function openIdentityL3Stream({
   } finally {
     if (sourceHandle) await sourceHandle.close().catch(() => {});
     if (outputHandle) await outputHandle.close().catch(() => {});
-    if (!plaintextReady && plaintextPath) await unlink(plaintextPath).catch(() => {});
+    if (!plaintextReady && plaintextPath) {
+      await unlinkSingleLinkRegularFile(plaintextPath).catch(error => {
+        console.error('Identity L3 partial plaintext staging cleanup requires investigation:', error?.code || 'cleanup_failed');
+      });
+    }
     if (!handedOff) activeIdentityL3Decryptions = Math.max(0, activeIdentityL3Decryptions - 1);
   }
 }
@@ -520,7 +554,9 @@ export async function clearIdentityL3TemporaryFiles({ root }) {
       throw new IdentityL3StorageError('l3_storage_root_unsafe');
     });
     if (!stat) continue;
-    // fs.rm does not follow symlinks; a symlink entry is unlinked, never traversed.
+    // Inspect every regular file before recursive removal: unlinking a hardlink
+    // inside this scratch tree would leave the same plaintext inode elsewhere.
+    await assertNoHardlinkedFiles(filePath);
     await rm(filePath, { recursive: true, force: true });
     deletedCount += 1;
   }
