@@ -27,7 +27,10 @@ test('purge appends consent expiry before deleting expired ciphertext', async ()
   const pool = { async connect() { return client; } };
   assert.deepEqual(await purgeExpiredGiftAddressDrafts(pool, { batchSize: 10 }), { purged: 3 });
   assert.equal(calls[0].sql, 'BEGIN');
-  assert.match(calls[1].sql, /FOR UPDATE OF o SKIP LOCKED/);
+  assert.match(calls[1].sql, /JOIN gift_delivery_orders o ON o\.id = d\.order_id/);
+  assert.match(calls[1].sql, /ORDER BY d\.expires_at, d\.order_id\s+LIMIT \$1\s+FOR UPDATE OF o SKIP LOCKED/);
+  assert.doesNotMatch(calls[1].sql, /WITH candidates AS MATERIALIZED/,
+    'locked early candidates must not consume the batch limit before SKIP LOCKED can find later rows');
   assert.match(calls[2].sql, /SELECT action, consent_version/);
   const expiryInsertIndexes = calls
     .map((call, index) => call.sql?.includes('INSERT INTO gift_address_draft_consent_events') ? index : -1)
