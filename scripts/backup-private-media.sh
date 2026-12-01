@@ -101,6 +101,9 @@ chmod 600 "$temporary_file"
 mv -- "$temporary_file" "$backup_file"
 (cd -- "$BACKUP_DIR" && sha256sum "$(basename "$backup_file")" > "$(basename "$backup_file").sha256")
 chmod 600 "$backup_file.sha256"
+sync -f "$backup_file"
+sync -f "$backup_file.sha256"
+sync -f "$BACKUP_ROOT"
 mapfile -d '' expired_artifacts < <(
   find "$BACKUP_ROOT" -maxdepth 1 -type f -name 'vow-private-media-*.tar.age*' -mtime "+$RETENTION_DAYS" -print0
 )
