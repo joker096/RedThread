@@ -239,3 +239,52 @@ mutations. Those mutations remain gated by the original deterministic
 operation ID and must be resumed by the corresponding authenticated retry or
 event-specific reconciliation path. This PR changes configuration and
 documentation only; it does not deploy or enable anything on Production.
+
+
+## Audited operator requeue for terminal delivery and purge failures
+
+Migration `270_privacy_recovery_operator_requeue.sql` adds two isolated
+NOLOGIN/NOINHERIT roles: `vow_privacy_recovery_operator` (the only role
+granted procedure execution) and
+`vow_privacy_recovery_requeue_executor` (the narrowly privileged owner of
+the SECURITY DEFINER procedures and transition guards). The executor has
+only SELECT/UPDATE access to the two queue tables and SELECT/INSERT access
+to the audit table; it is never granted to a runtime or operator login.
+
+A DBA must provision a dedicated non-superuser, non-owner operator login and
+explicitly grant it membership in `vow_privacy_recovery_operator`. Do not
+grant either role to the API, worker, migration, shared application or
+PostgreSQL bootstrap login. The procedures reject superusers and owners of
+the protected tables. The existing shared-superuser runtime configuration
+must be replaced by least-privilege runtime logins before this mechanism can
+be considered an effective operator boundary.
+
+The only supported state resets are the SECURITY DEFINER functions
+`requeue_privacy_recovery_ledger_outbox` and
+`requeue_identity_l3_media_purge_job`. They require the original login
+identity, a ticket reference and a bounded reason. The CLI assumes the
+NOLOGIN operator role for the call while the audit records the original
+login:
+
+```bash
+npm run privacy:operator-requeue -- outbox <event-uuid> <ticket-ref> "Verified Ledger endpoint and repaired credentials" --confirm
+npm run privacy:operator-requeue -- l3 <purge-job-uuid> <ticket-ref> "Confirmed encrypted storage root is healthy" --confirm
+```
+
+The outbox operation accepts only `dead` rows and preserves the exact event
+UUID and JSON payload; it resets only retry/lease/error state. The L3 operation
+accepts only `failed` jobs whose submission is still in a terminal lifecycle
+state. It takes the same `gift-safety-user` advisory lock as upload, consent
+withdrawal and purge processing, preserves job/submission/user identity, and
+resets only retry/lease/error state. Each transition and its audit row commit
+in the same transaction. Database triggers reject either transition without
+a matching same-transaction audit row; the audit table rejects UPDATE, DELETE
+and TRUNCATE.
+
+Before requeueing, the operator must diagnose and repair the underlying cause.
+Do not requeue permanent L3 validation/malware failures merely to force another
+attempt; this procedure is for corrected operational failures such as restored
+storage availability. Requeue does not itself run the worker, prove physical
+deletion, or close the recovery gate. Verify the subsequent worker result and
+physical absence independently. Never use ad-hoc SQL to change queue states.
+The database owner/superuser remains outside this protection boundary.
