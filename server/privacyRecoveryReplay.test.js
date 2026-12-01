@@ -95,7 +95,7 @@ test('staging attempts rollback when BEGIN acknowledgement is lost and exposes r
   };
   await assert.rejects(
     stage(client, { snapshotLedgerSequence: 0, events: [event(1)] }),
-    error => error === beginFailure && error.rollbackError === rollbackFailure
+    error => error === beginFailure && error.rollbackError === rollbackFailure && error.discardClient === true
   );
   assert.equal(client.calls.some(call => call.sql === 'ROLLBACK'), true);
   assert.equal(client.calls.some(call => call.sql === 'COMMIT'), false);
@@ -228,4 +228,24 @@ test('refuses to stage when isolated restore confirmation is absent', async () =
     env: { ...targetEnv, PRIVACY_RECOVERY_RESTORE_CONFIRMATION: '' }
   }), /target_not_explicitly_configured/);
   assert.equal(client.calls.length, 0);
+});
+
+
+test('staging marks its caller-owned client for destruction after an ambiguous COMMIT', async () => {
+  const client = fakeClient();
+  const commitFailure = new Error('staging_commit_ack_lost');
+  const originalQuery = client.query.bind(client);
+  client.query = async (sql, values = []) => {
+    if (sql === 'COMMIT') {
+      client.calls.push({ sql, values });
+      throw commitFailure;
+    }
+    return originalQuery(sql, values);
+  };
+  await assert.rejects(
+    stage(client, { snapshotLedgerSequence: 0, events: [event(1)] }),
+    error => error === commitFailure && error.discardClient === true
+  );
+  assert.equal(client.calls.some(call => call.sql === 'ROLLBACK'), false,
+    'a ROLLBACK response cannot prove that a failed COMMIT did not succeed');
 });
