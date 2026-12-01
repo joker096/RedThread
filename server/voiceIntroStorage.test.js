@@ -151,6 +151,46 @@ test('private voice intro storage root rejects symlinked ancestors and creates n
 });
 
 
+test('voice intro purge destroys a pooled client when rollback also fails', async () => {
+  const storageRoot = await mkdtemp(path.join(os.tmpdir(), 'vow-voice-purge-rollback-'));
+  const storagePath = path.join(storageRoot, randomUUID() + '.enc');
+  const task = { id: 'voice-purge-rollback-task', storage_path: storagePath, attempts: 0 };
+  const rollbackFailure = new Error('rollback connection lost');
+  let releasedWith;
+  let unlinkCalls = 0;
+  const client = {
+    async query(sql) {
+      if (sql.includes('SELECT id, storage_path, attempts')) return { rows: [task], rowCount: 1 };
+      if (sql.startsWith('INSERT INTO privacy_recovery_replay_purge_completions')) {
+        throw new Error('transaction write failed');
+      }
+      if (sql.startsWith('UPDATE private_voice_intro_purge_queue')) {
+        throw new Error('transaction is aborted');
+      }
+      if (sql === 'ROLLBACK') throw rollbackFailure;
+      return { rows: [], rowCount: 1 };
+    },
+    release(error) { releasedWith = error; }
+  };
+  const pool = {
+    async query() { return { rows: [{ id: task.id }] }; },
+    async connect() { return client; }
+  };
+  try {
+    const { processPrivateVoiceIntroPurgeBatch } = await import('./voiceIntroStorage.js');
+    const summary = await processPrivateVoiceIntroPurgeBatch(pool, {
+      storageRoot,
+      unlinkFile: async () => { unlinkCalls += 1; }
+    });
+    assert.deepEqual(summary, { scanned: 1, deleted: 0, retried: 0, failures: 1 });
+    assert.equal(unlinkCalls, 1);
+    assert.equal(releasedWith, rollbackFailure,
+      'a connection with an unknown transaction state must be destroyed, not pooled');
+  } finally {
+    await rm(storageRoot, { recursive: true, force: true });
+  }
+});
+
 test('voice intro purge records immutable recovery completion before deleting its queue task', async () => {
   const storageRoot = await mkdtemp(path.join(os.tmpdir(), 'vow-voice-purge-'));
   const storagePath = path.join(storageRoot, randomUUID() + '.enc');

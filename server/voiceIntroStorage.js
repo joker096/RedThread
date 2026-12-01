@@ -263,6 +263,7 @@ export async function processPrivateVoiceIntroPurgeBatch(pool, {
   const summary = { scanned: candidates.rows.length, deleted: 0, retried: 0, failures: 0 };
   for (const candidate of candidates.rows) {
     let client;
+    let releaseError;
     try {
       client = await pool.connect();
       await client.query('BEGIN');
@@ -312,11 +313,12 @@ export async function processPrivateVoiceIntroPurgeBatch(pool, {
       }
     } catch {
       if (client) {
-        try { await client.query('ROLLBACK'); } catch {}
+        try { await client.query('ROLLBACK'); }
+        catch (rollbackError) { releaseError = rollbackError; }
       }
       summary.failures += 1;
     } finally {
-      client?.release();
+      client?.release(releaseError);
     }
   }
   return summary;
