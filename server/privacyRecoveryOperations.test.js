@@ -498,3 +498,48 @@ test('an ambiguous domain COMMIT destroys its client without issuing ROLLBACK', 
   assert.equal(callsByClient[2].includes('ROLLBACK'), false);
   assert.equal(domainReleaseError?.message, 'domain_commit_ack_lost');
 });
+
+
+test('an ambiguous ACK-persistence COMMIT destroys its client without ROLLBACK or domain mutation', async () => {
+  const pool = fakePool();
+  const callsByClient = [];
+  let commitCount = 0;
+  let ackReleaseError = null;
+  const originalConnect = pool.connect.bind(pool);
+  pool.connect = async () => {
+    const client = await originalConnect();
+    const calls = [];
+    callsByClient.push(calls);
+    const originalQuery = client.query.bind(client);
+    client.query = async (sql, values) => {
+      calls.push(String(sql));
+      if (String(sql) === 'COMMIT') {
+        commitCount += 1;
+        if (commitCount === 2) throw new Error('ack_commit_ack_lost');
+      }
+      return originalQuery(sql, values);
+    };
+    client.release = error => {
+      if (commitCount === 2) ackReleaseError = error || null;
+    };
+    return client;
+  };
+
+  let applied = 0;
+  await assert.rejects(runAckGatedPrivacyRecoveryOperation({
+    pool, operationId, event, env,
+    fetchImpl: async (_url, options) => {
+      const payload = JSON.parse(options.body);
+      return new Response(JSON.stringify({
+        accepted: true, event_id: payload.event_id, sequence: 991
+      }), { status: 201 });
+    },
+    apply: async () => { applied += 1; }
+  }), /ack_commit_ack_lost/);
+
+  assert.equal(commitCount, 2);
+  assert.equal(callsByClient[1].at(-1), 'COMMIT');
+  assert.equal(callsByClient[1].includes('ROLLBACK'), false);
+  assert.equal(ackReleaseError?.message, 'ack_commit_ack_lost');
+  assert.equal(applied, 0);
+});
