@@ -86,7 +86,7 @@ export async function purgeDeletedAccountL3SubmissionMetadata(client, submission
 
 async function beginWorkerTransaction(client) {
   try {
-    await client.query('BEGIN');await beginWorkerTransaction(client);
+    await client.query('BEGIN');
   } catch (error) {
     error.discardClient = true;
     throw error;
