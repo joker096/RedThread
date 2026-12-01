@@ -50,11 +50,14 @@ export async function verifyPrivateMediaPrivacyRecovery({
 
   const client = await pool.connect();
   let transactionOpen = false;
+  let beginAcknowledged = false;
+  let commitAttempted = false;
   let releaseError = null;
   try {
     // BEGIN may reach PostgreSQL even when its acknowledgement is lost.
     transactionOpen = true;
     await client.query('BEGIN TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY');
+    beginAcknowledged = true;
     await assertPrivacyRecoveryRestoreTarget(client, env);
     const result = await client.query(
       `SELECT e.ledger_sequence, e.event_id, e.schema_version, e.event_type,
@@ -470,6 +473,7 @@ export async function verifyPrivateMediaPrivacyRecovery({
       throw new Error('privacy_recovery_verification_ack_gated_operations_pending');
     }
 
+    commitAttempted = true;
     await client.query('COMMIT');
     transactionOpen = false;
     return {
@@ -489,7 +493,11 @@ export async function verifyPrivateMediaPrivacyRecovery({
       throughSequence
     };
   } catch (error) {
-    if (transactionOpen) {
+    if (!beginAcknowledged || commitAttempted) {
+      // A lost BEGIN/COMMIT acknowledgement leaves the transaction outcome
+      // uncertain. Do not issue another command on this connection.
+      releaseError = error;
+    } else if (transactionOpen) {
       try {
         await client.query('ROLLBACK');
       } catch (rollbackError) {
