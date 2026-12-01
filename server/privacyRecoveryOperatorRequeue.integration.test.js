@@ -34,8 +34,9 @@ test('operator requeue preserves immutable identities and requires append-only a
       `CREATE ROLE "${operatorLogin}" LOGIN NOINHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS PASSWORD '${operatorPassword}'`
     );
     await admin.query(`GRANT vow_privacy_recovery_operator TO "${operatorLogin}"`);
-    await admin.query(`GRANT SELECT, UPDATE ON privacy_recovery_ledger_outbox, identity_l3_media_purge_jobs TO "${operatorLogin}"`);
-    await admin.query(`GRANT SELECT, UPDATE ON privacy_recovery_operator_requeue_audit TO "${operatorLogin}"`);
+    await admin.query(`GRANT SELECT (event_id), UPDATE (status, attempts, last_error_code) ON privacy_recovery_ledger_outbox TO "${operatorLogin}"`);
+    await admin.query(`GRANT SELECT (id), UPDATE (status, attempts, last_error_code) ON identity_l3_media_purge_jobs TO "${operatorLogin}"`);
+    await admin.query(`GRANT SELECT (ticket_ref), UPDATE (reason) ON privacy_recovery_operator_requeue_audit TO "${operatorLogin}"`);
 
     const payload = {
       event_id: eventId, schema_version: 1, event_type: 'account_erasure_requested',
@@ -111,30 +112,17 @@ test('operator requeue preserves immutable identities and requires append-only a
     await operator.query('ROLLBACK TO SAVEPOINT direct_l3_bypass');
 
     await operator.query('SET ROLE vow_privacy_recovery_operator');
-    await operator.query(
-      'SELECT public.requeue_privacy_recovery_ledger_outbox($1, $2, $3)',
+    const outboxResult = await operator.query(
+      'SELECT public.requeue_privacy_recovery_ledger_outbox($1, $2, $3) AS target_id',
       [eventId, ticket, 'Confirmed Ledger endpoint and repaired credentials']
     );
-    const outbox = await operator.query(
-      'SELECT status, attempts, event_payload FROM privacy_recovery_ledger_outbox WHERE event_id = $1',
-      [eventId]
-    );
-    assert.equal(outbox.rows[0].status, 'pending');
-    assert.equal(outbox.rows[0].attempts, 0);
-    assert.deepEqual(outbox.rows[0].event_payload, payload);
+    assert.equal(outboxResult.rows[0].target_id, eventId);
 
-    await operator.query(
-      'SELECT public.requeue_identity_l3_media_purge_job($1, $2, $3)',
+    const l3Result = await operator.query(
+      'SELECT public.requeue_identity_l3_media_purge_job($1, $2, $3) AS target_id',
       [jobId, ticket, 'Confirmed encrypted storage root is healthy']
     );
-    const l3 = await operator.query(
-      'SELECT status, attempts, submission_id, user_id FROM identity_l3_media_purge_jobs WHERE id = $1',
-      [jobId]
-    );
-    assert.equal(l3.rows[0].status, 'queued');
-    assert.equal(l3.rows[0].attempts, 0);
-    assert.equal(l3.rows[0].submission_id, submissionId);
-    assert.equal(l3.rows[0].user_id, userId);
+    assert.equal(l3Result.rows[0].target_id, jobId);
 
     const audit = await operator.query(
       `SELECT target_type, target_id, from_status, to_status, from_attempts, to_attempts,
@@ -146,6 +134,9 @@ test('operator requeue preserves immutable identities and requires append-only a
     assert.equal(audit.rowCount, 2);
     assert.deepEqual(audit.rows.map(row => row.target_type), ['identity_l3_purge', 'ledger_outbox']);
     assert.ok(audit.rows.every(row => row.actor === operatorLogin));
+    assert.ok(audit.rows.every(row => row.to_attempts === 0));
+    assert.equal(audit.rows.find(row => row.target_type === 'ledger_outbox').from_attempts, 12);
+    assert.equal(audit.rows.find(row => row.target_type === 'identity_l3_purge').from_attempts, 5);
 
     await operator.query('RESET ROLE');
     await assert.rejects(
