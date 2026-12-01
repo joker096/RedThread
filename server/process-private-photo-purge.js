@@ -31,7 +31,7 @@ export async function runPrivatePhotoPurge({
     const resolvedStorageRoot = await ensurePrivateMediaStorageRoot(path.resolve(storageRoot), {
       create: true,
       mode: 0o700,
-      requireMount: process.env.NODE_ENV === 'production'
+      requireMount: process.env.PRIVATE_MEDIA_REQUIRE_MOUNT === 'true' || process.env.NODE_ENV === 'production'
     });
     return await processPrivatePhotoPurgeBatch(pool, {
       storageRoot: resolvedStorageRoot,
