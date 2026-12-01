@@ -73,10 +73,11 @@ test('operator requeue preserves immutable identities and requires append-only a
     await admin.query('COMMIT');
     fixtureCommitted = true;
 
+    const operatorUrl = new URL(process.env.DATABASE_URL);
+    operatorUrl.username = operatorLogin;
+    operatorUrl.password = operatorPassword;
     operatorPool = new Pool({
-      connectionString: process.env.DATABASE_URL,
-      user: operatorLogin,
-      password: operatorPassword,
+      connectionString: operatorUrl.toString(),
       max: 1,
       connectionTimeoutMillis: 5000
     });
