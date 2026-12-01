@@ -76,11 +76,15 @@ export async function processExpiredGiftRequestBatch(pool, {
   for (const pair of candidates.rows) {
     let client;
     let releaseError;
+    let transactionOpen = false;
+    let commitAttempted = false;
     try {
       // Connection acquisition is part of this pair's work too. A transient
       // pool/connect failure must not abort the remaining bounded batch.
       client = await pool.connect();
-      await client.query('BEGIN');
+      transactionOpen = true; // BEGIN may have reached PostgreSQL before its acknowledgement was lost.
+      try { await client.query('BEGIN'); }
+      catch (error) { releaseError = error; throw error; }
       await acquireRateLocks(client, pair.senderId, pair.recipientId);
       await acquireSafetyLocks(client, pair.senderId, pair.recipientId);
       await acquirePairLock(client, pair.senderId, pair.recipientId);
@@ -88,9 +92,17 @@ export async function processExpiredGiftRequestBatch(pool, {
       // The helper deliberately asks callers to commit when it queued payment
       // reconciliation, even though the pair remains unavailable for replacement.
       if (result.commit === true || result.ok === true) {
+        commitAttempted = true;
         await client.query('COMMIT');
+        transactionOpen = false;
       } else {
-        await client.query('ROLLBACK');
+        try {
+          await client.query('ROLLBACK');
+          transactionOpen = false;
+        } catch (rollbackError) {
+          releaseError = rollbackError;
+          throw rollbackError;
+        }
         continue;
       }
       summary.expiredOrders += result.expiredOrders?.length ?? 0;
@@ -105,9 +117,16 @@ export async function processExpiredGiftRequestBatch(pool, {
       // Only pass an error to pg's release() when rollback itself fails and the
       // connection protocol state can no longer be trusted.
       if (client) {
-        await client.query('ROLLBACK').catch(rollbackError => {
-          releaseError = rollbackError;
-        });
+        if (commitAttempted || releaseError) {
+          releaseError ||= error;
+        } else if (transactionOpen) {
+          try {
+            await client.query('ROLLBACK');
+            transactionOpen = false;
+          } catch (rollbackError) {
+            releaseError = rollbackError;
+          }
+        }
       }
       summary.pairFailures += 1;
       // Isolate a broken pair: a transient database/application error must not
