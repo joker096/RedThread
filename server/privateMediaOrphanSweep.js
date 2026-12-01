@@ -29,7 +29,9 @@ async function assertRealRoot(root, kind) {
   if (!info?.isDirectory() || info.isSymbolicLink() || await realpath(absolute) !== absolute) {
     throw new Error('private_media_orphan_storage_root_unsafe:' + kind);
   }
-  if (process.env.NODE_ENV === 'production') await assertPrivateMediaStorageMount(absolute);
+  if (process.env.PRIVATE_MEDIA_REQUIRE_MOUNT === 'true' || process.env.NODE_ENV === 'production') {
+    await assertPrivateMediaStorageMount(absolute);
+  }
   await chmod(absolute, 0o700);
   const secured = await lstat(absolute);
   if (!secured.isDirectory() || secured.isSymbolicLink() || (secured.mode & 0o077) !== 0) {
