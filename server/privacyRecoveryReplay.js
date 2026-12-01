@@ -64,10 +64,12 @@ export async function stagePrivacyRecoveryEvents(client, {
   }
 
   let transactionOpen = true; // BEGIN may have reached PostgreSQL even if its acknowledgement is lost.
+  let commitAttempted = false;
   let insertedCount = 0;
   let alreadyPresentCount = 0;
   try {
-    await client.query('BEGIN');
+    try { await client.query('BEGIN'); }
+    catch (error) { error.discardClient = true; throw error; }
     for (const event of pending) {
       const values = [
         event.sequence, event.event_id, event.schema_version, event.event_type,
@@ -118,12 +120,15 @@ export async function stagePrivacyRecoveryEvents(client, {
       }
       alreadyPresentCount += 1;
     }
+    commitAttempted = true;
     await client.query('COMMIT');
     transactionOpen = false;
+    commitAttempted = false;
   } catch (error) {
+    if (commitAttempted) error.discardClient = true;
     if (transactionOpen) {
       try { await client.query('ROLLBACK'); }
-      catch (rollbackError) { error.rollbackError = rollbackError; }
+      catch (rollbackError) { error.rollbackError = rollbackError; error.discardClient = true; }
     }
     throw error;
   }
