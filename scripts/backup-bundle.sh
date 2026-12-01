@@ -207,3 +207,8 @@ printf 'Created encrypted Vow backup bundle under exclusive writer quiescence: %
 printf 'Snapshot ID: %s\n' "$SNAPSHOT_ID"
 printf 'Privacy Ledger watermark: %s (events: %s)\n' "$LEDGER_WATERMARK" "$LEDGER_EVENT_COUNT"
 printf 'All cooperative writers were drained and blocked while PostgreSQL, photo, voice, L3 and Ledger artifacts were captured; host-level writers that bypass admission remain outside this guarantee. Restore only into isolated staging and reconcile the privacy Ledger before any release.\n'
+
+# Expire only old complete bundles with authenticated manifests and verified artifacts.
+BACKUP_BUNDLE_RETENTION_DAYS="${BACKUP_BUNDLE_RETENTION_DAYS:-30}" \
+  BACKUP_MANIFEST_HMAC_SECRET="$BACKUP_MANIFEST_HMAC_SECRET" \
+  node "$SCRIPT_DIR/expire-backup-bundles.mjs" "$BACKUP_ROOT" "$SNAPSHOT_ID"
