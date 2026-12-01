@@ -222,7 +222,7 @@ BEGIN
   SELECT j.status,j.attempts,s.status,s.storage_object_key INTO v_status,v_attempts,v_submission_status,v_storage_object_key
     FROM public.identity_l3_media_purge_jobs j
     JOIN public.identity_l3_submissions s ON s.id=j.submission_id AND s.user_id=j.user_id
-   WHERE j.id=p_job_id FOR UPDATE OF j,s;
+   WHERE j.id=p_job_id FOR UPDATE OF j;
   IF NOT FOUND OR v_status <> 'failed' OR v_storage_object_key IS NULL
      OR v_submission_status NOT IN ('rejected','withdrawn','revoked','expired','failed') THEN
     RAISE EXCEPTION 'L3 purge target is not a failed job for a terminal submission' USING ERRCODE = '55000';
