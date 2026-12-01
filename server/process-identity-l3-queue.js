@@ -86,7 +86,7 @@ export async function purgeDeletedAccountL3SubmissionMetadata(client, submission
 
 async function beginWorkerTransaction(client) {
   try {
-    await client.query('BEGIN');
+    await client.query('BEGIN');await beginWorkerTransaction(client);
   } catch (error) {
     error.discardClient = true;
     throw error;
@@ -140,7 +140,7 @@ export async function claimIdentityL3Submission(pool, {
     const lockKey = `gift-safety-user:${selected.user_id}`;
     await client.query('SELECT pg_advisory_lock(hashtext($1))', [lockKey]);
     lockAcquired = true;
-    await client.query('BEGIN');
+    await beginWorkerTransaction(client);
     transactionOpen = true;
 
     const active = await client.query(
@@ -233,14 +233,11 @@ export async function claimIdentityL3Submission(pool, {
     transactionOpen = false;
     return { client, row: claimed.rows[0], leaseToken, lockKey };
   } catch (error) {
-    if (transactionOpen) {
-      try {
-        await client.query('ROLLBACK');
-        transactionOpen = false;
-      } catch (rollbackError) {
-        discardConnection = true;
-        error.rollbackError = rollbackError;
-      }
+    if (error?.discardClient) discardConnection = true;
+    if (transactionOpen && !discardConnection) {
+      await rollbackWorkerTransaction(client, error);
+      transactionOpen = false;
+      if (error?.discardClient) discardConnection = true;
     }
     if (lockAcquired && !discardConnection) {
       try {
@@ -481,7 +478,7 @@ export async function runIdentityL3PurgeOnce(pool, {
       `gift-safety-user:${selected.user_id}`
     ]);
     lockAcquired = true;
-    await client.query('BEGIN');
+    await beginWorkerTransaction(client);
     transactionOpen = true;
     const locked = await client.query(
       `SELECT j.id, j.submission_id, j.user_id, j.attempts, j.status,
@@ -561,7 +558,7 @@ export async function runIdentityL3PurgeOnce(pool, {
         await deleteObject({ objectKey: job.storage_object_key, root: storageRoot });
       }
 
-      await client.query('BEGIN');
+      await beginWorkerTransaction(client);
       transactionOpen = true;
       await client.query(
         "SELECT set_config('app.identity_l3_actor_user_id', '', true), set_config('app.identity_l3_reason_code', 'media_purged', true)"
@@ -610,13 +607,14 @@ export async function runIdentityL3PurgeOnce(pool, {
       return { processed: true, purgeJobId: job.id, status: 'completed' };
     } catch (error) {
       if (transactionOpen) {
-        await client.query('ROLLBACK');
+        await rollbackWorkerTransaction(client, error);
         transactionOpen = false;
       }
+      if (error?.discardClient) throw error;
       const code = safeErrorCode(error);
       const terminal = attempt >= IDENTITY_L3_PURGE_MAX_ATTEMPTS;
       const delay = terminal ? 0 : identityL3PurgeRetryDelayMs(attempt);
-      await client.query('BEGIN');
+      await beginWorkerTransaction(client);
       transactionOpen = true;
       await client.query(
         `UPDATE identity_l3_media_purge_jobs
@@ -640,14 +638,11 @@ export async function runIdentityL3PurgeOnce(pool, {
       };
     }
   } catch (error) {
-    if (transactionOpen) {
-      try {
-        await client.query('ROLLBACK');
-        transactionOpen = false;
-      } catch (rollbackError) {
-        error.rollbackError = rollbackError;
-        discardError = error;
-      }
+    if (error?.discardClient) discardError = error;
+    if (transactionOpen && !discardError) {
+      await rollbackWorkerTransaction(client, error);
+      transactionOpen = false;
+      if (error?.discardClient) discardError = error;
     }
     throw error;
   } finally {
