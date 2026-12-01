@@ -108,7 +108,7 @@ export function decryptVoiceIntro(encrypted, key) {
  */
 export async function ensurePrivateVoiceIntroStorageRoot(storageRoot, {
   create = false, mode = 0o700,
-  requireMount = process.env.NODE_ENV === 'production'
+  requireMount = process.env.PRIVATE_MEDIA_REQUIRE_MOUNT === 'true' || process.env.NODE_ENV === 'production'
 } = {}) {
   if (typeof storageRoot !== 'string' || storageRoot.trim() === '') {
     throw new TypeError('VOICE_INTRO_STORAGE_DIR_required');
