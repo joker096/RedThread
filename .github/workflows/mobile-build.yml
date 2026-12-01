@@ -46,7 +46,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: mobile-build-${{ github.event_name }}-${{ github.ref }}
+  group: mobile-build-${{ github.event.pull_request.head.sha || github.sha }}
   cancel-in-progress: true
 
 jobs:
