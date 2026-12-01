@@ -2114,8 +2114,8 @@ test('Paddle checkout route marks durable-attempt reconciliation before an ambig
   assert.ok(released > commit && providerRequest > released &&
     responseParsed > providerRequest && reconnected > responseParsed,
     'the database connection must be released during the external Paddle request and reacquired only to persist its result');
-  assert.match(route, /if \(attemptStarted\) \{[\s\S]*?status = 'reconciliation_required'/,
-    'an ambiguous initial COMMIT must fail closed into reconciliation');
+  assert.match(route, /if \(attemptStarted\) \{[\s\S]*?status = CASE WHEN \$4::boolean THEN 'reconciliation_required' ELSE 'canceled' END/,
+    'an ambiguous initial COMMIT must be reconciled only if the external provider request may have started');
   assert.match(route, /let providerRequestStarted = false/);
   assert.match(route, /providerRequestStarted = true;[\s\S]*?await fetch\('https:\/\/sandbox-api\.paddle\.com\/transactions'/,
     'distinguish a durable attempt whose provider request was never sent');
@@ -2144,7 +2144,7 @@ test('Paddle checkout reconciles a provider transaction when the account becomes
   assert.ok(payloadParsed >= 0 && providerIdCaptured > payloadParsed && databaseReconnected > providerIdCaptured,
     'capture the validated provider transaction ID before attempting to reconnect to PostgreSQL');
   assert.match(route, /SET transaction_id = COALESCE\(transaction_id, \$3\)/);
-  assert.match(route, /providerTransactionId\]/);
+  assert.match(route, /providerTransactionId, providerRequestStarted\]/);
 });
 
 test('completed Paddle transactions recover account ownership from archived checkout attempts', async () => {
