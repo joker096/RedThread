@@ -521,3 +521,63 @@ test('L3 purge worker does not connect when no deletion is due', async () => {
   assert.deepEqual(await runIdentityL3PurgeOnce(pool), { processed: false });
   assert.equal(connects, 0);
 });
+
+
+test('L3 submission claim destroys its connection after a lost BEGIN acknowledgement', async () => {
+  const calls = [];
+  let releasedWith = null;
+  const client = {
+    async query(sql) {
+      calls.push(String(sql));
+      if (sql === 'BEGIN') throw Object.assign(new Error('claim_begin_ack_lost'), { code: '08006' });
+      return { rows: [], rowCount: 0 };
+    },
+    release(error) { releasedWith = error || null; }
+  };
+  const pool = {
+    async query() {
+      return { rows: [{
+        id: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',
+        user_id: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'
+      }], rowCount: 1 };
+    },
+    async connect() { return client; }
+  };
+  await assert.rejects(
+    claimIdentityL3Submission(pool),
+    error => error.message === 'claim_begin_ack_lost' && error.discardClient === true
+  );
+  assert.ok(calls.includes('SELECT pg_advisory_lock(hashtext($1))'));
+  assert.ok(calls.includes('BEGIN'));
+  assert.ok(!calls.includes('SELECT pg_advisory_unlock(hashtext($1))'),
+    'do not issue SQL after the BEGIN acknowledgement was lost');
+  assert.equal(releasedWith?.message, 'claim_begin_ack_lost');
+});
+
+test('L3 purge worker destroys its connection when BEGIN acknowledgement is lost after media deletion', async () => {
+  const { pool, client } = fakePurgePool();
+  const originalQuery = client.query.bind(client);
+  const calls = [];
+  let beginCount = 0;
+  let releasedWith = null;
+  client.query = async (sql, params) => {
+    calls.push(String(sql));
+    if (sql === 'BEGIN' && ++beginCount === 2) {
+      throw Object.assign(new Error('purge_commit_begin_ack_lost'), { code: '08006' });
+    }
+    return originalQuery(sql, params);
+  };
+  client.release = error => { releasedWith = error || null; };
+  const deleted = [];
+  await assert.rejects(
+    runIdentityL3PurgeOnce(pool, {
+      storageRoot: '/private/l3',
+      deleteObject: async input => { deleted.push(input); return true; }
+    }),
+    error => error.message === 'purge_commit_begin_ack_lost' && error.discardClient === true
+  );
+  assert.equal(deleted.length, 1, 'encrypted object deletion happened before the DB completion transaction');
+  assert.ok(!calls.some(sql => sql.includes('pg_advisory_unlock')),
+    'do not unlock through a connection whose transaction state is uncertain');
+  assert.equal(releasedWith?.message, 'purge_commit_begin_ack_lost');
+});
