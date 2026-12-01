@@ -97,19 +97,7 @@ test('pooled transaction destroys a client after a failed COMMIT without attempt
     'a COMMIT with no confirmed response must destroy the pooled client');
 });
 
-test('manual rollback helper destroys a client when rollback fails', async () => {
-  const { rollbackPooledTransaction } = await import('./withPooledTransaction.js');
-  const failure = new Error('rollback connection lost');
-  let releasedWith;
-  const client = {
-    async query(sql) { assert.equal(sql, 'ROLLBACK'); throw failure; },
-    release(error) { releasedWith = error; }
-  };
-  assert.equal(await rollbackPooledTransaction(client), false);
-  assert.equal(releasedWith, failure);
-});
-
-test('manual rollback helper destroys a client even when best-effort rollback succeeds', async () => {
+test('manual transaction failure helper destroys a client without sending follow-up SQL', async () => {
   const { rollbackPooledTransaction } = await import('./withPooledTransaction.js');
   const calls = [];
   let releasedWith;
@@ -118,6 +106,19 @@ test('manual rollback helper destroys a client even when best-effort rollback su
     release(error) { releasedWith = error; }
   };
   assert.equal(await rollbackPooledTransaction(client), false);
-  assert.deepEqual(calls, ['ROLLBACK']);
+  assert.deepEqual(calls, []);
+  assert.match(releasedWith.message, /discard pooled client/);
+});
+
+test('manual transaction failure helper closes the client even when ROLLBACK would have succeeded', async () => {
+  const { rollbackPooledTransaction } = await import('./withPooledTransaction.js');
+  const calls = [];
+  let releasedWith;
+  const client = {
+    async query(sql) { calls.push(sql); },
+    release(error) { releasedWith = error; }
+  };
+  assert.equal(await rollbackPooledTransaction(client), false);
+  assert.deepEqual(calls, []);
   assert.match(releasedWith.message, /discard pooled client/);
 });
