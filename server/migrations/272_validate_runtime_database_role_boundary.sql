@@ -12,6 +12,16 @@ $database_acl$;
 -- effective-privilege assertions below.
 REVOKE EXECUTE ON ALL FUNCTIONS IN SCHEMA public FROM PUBLIC;
 
+-- Future functions created by the migration owner must not regain PUBLIC EXECUTE.
+DO $function_defaults$
+BEGIN
+  EXECUTE format(
+    'ALTER DEFAULT PRIVILEGES FOR ROLE %I REVOKE EXECUTE ON FUNCTIONS FROM PUBLIC',
+    current_user
+  );
+END;
+$function_defaults$;
+
 -- A pre-existing role must not smuggle in ownership, inherited memberships or
 -- privileges outside the reviewed DML boundary. The only permitted member is
 -- the dedicated runtime login, with a non-admin, non-SET, inheriting membership.
