@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, mkdir, rm, readFile, stat, symlink, writeFile } from 'node:fs/promises';
+import { link, lstat, mkdtemp, mkdir, rm, readFile, stat, symlink, unlink, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { ensurePrivateMediaStorageRoot, writePrivateMediaFileDurably } from './privateMediaStorage.js';
@@ -87,6 +87,38 @@ test('private media root rejects symlinked path components', async () => {
       ensurePrivateMediaStorageRoot(path.join(linked, 'media'), { create: true }),
       /private_media_storage_root_unsafe/
     );
+  } finally {
+    await rm(base, { recursive: true, force: true });
+  }
+});
+
+
+test('partial private-media cleanup preserves a hardlinked object for investigation', async () => {
+  const base = await mkdtemp(path.join(os.tmpdir(), 'vow-private-hardlink-'));
+  const root = path.join(base, 'media');
+  const target = path.join(root, photoId + '.jpg');
+  const alias = path.join(base, 'outside-alias');
+  let unlinkCalls = 0;
+  try {
+    await ensurePrivateMediaStorageRoot(root, { create: true });
+    await assert.rejects(
+      writePrivateMediaFileDurably({
+        filePath: target,
+        storageRoot: root,
+        mediaKind: 'private_photo',
+        bytes: Buffer.from('private bytes'),
+        unlinkFile: async filePath => { unlinkCalls += 1; await unlink(filePath); },
+        syncDirectory: async () => {
+          await link(target, alias);
+          throw new Error('directory sync failed');
+        }
+      }),
+      error => error.message === 'directory sync failed' &&
+        error.cleanupError?.code === 'PRIVATE_MEDIA_PARTIAL_WRITE_UNSAFE'
+    );
+    assert.equal(unlinkCalls, 0);
+    assert.equal((await lstat(target)).nlink, 2);
+    assert.equal((await readFile(alias)).toString(), 'private bytes');
   } finally {
     await rm(base, { recursive: true, force: true });
   }
