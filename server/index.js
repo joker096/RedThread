@@ -7157,7 +7157,11 @@ app.get('/api/moderation/identity-l3/submissions/:submissionId/media', requireSe
     await pipeline(mediaStream, res);
   } catch (error) {
     if (transactionOpen && client) {
-      try { await client.query('ROLLBACK'); } catch { client.release(error); client = null; }
+      // This catch also handles a lost COMMIT response. A successful ROLLBACK
+      // would not prove that the access-audit transaction did not commit, so
+      // discard the connection instead of returning it to the pool.
+      client.release(error);
+      client = null;
       transactionOpen = false;
     }
     if (!res.headersSent) {
