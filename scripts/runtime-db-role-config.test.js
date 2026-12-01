@@ -73,7 +73,7 @@ test('runtime database role migration grants DML but not ownership, DDL or trunc
   assert.match(loginBoundary, /unexpected role membership/);
   assert.match(loginBoundary, /is granted to another role/);
   assert.match(loginBoundary, /pg_has_role\(login_oid, c\.relowner, 'MEMBER'\)/);
-  assert.match(loginBoundary, /pg_largeobject_metadata[\\s\\S]*lom\\.lomowner/);
+  assert.match(loginBoundary, /pg_largeobject_metadata[\s\S]*lom\.lomowner/);
   assert.match(loginBoundary, /has_database_privilege\(login_oid[\s\S]*'TEMP'/);
   assert.match(loginBoundary, /has_sequence_privilege\(login_oid[\s\S]*'UPDATE'/);
   assert.match(loginBoundary, /has_function_privilege\(login_oid[\s\S]*'EXECUTE'/);
@@ -90,7 +90,7 @@ test('runtime login provisioning uses an interactive password prompt and grants 
   assert.match(provision, /GRANT vow_app_runtime TO vow_app_runtime_login WITH ADMIN FALSE, INHERIT TRUE, SET FALSE/);
   assert.match(provision, /NOT EXISTS/);
   assert.match(provision, /FROM pg_class/);
-  assert.match(provision, /FROM pg_largeobject_metadata[\\s\\S]*lom\\.lomowner/);
+  assert.match(provision, /FROM pg_largeobject_metadata[\s\S]*lom\.lomowner/);
   assert.match(provision, /FROM pg_namespace[\\s\\S]*n\\.nspowner/);
   assert.match(provision, /FROM pg_proc[\\s\\S]*p\\.proowner/);
   assert.match(provision, /FROM pg_type[\\s\\S]*t\\.typowner/);
