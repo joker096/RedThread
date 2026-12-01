@@ -77,16 +77,23 @@ export async function processPrivatePhotoPurgeBatch(pool, {
   for (const candidate of candidates.rows) {
     let client;
     let releaseError;
+    let transactionOpen = false;
+    let commitAttempted = false;
     try {
       client = await pool.connect();
-      await client.query('BEGIN');
+      transactionOpen = true; // BEGIN may have reached PostgreSQL before its acknowledgement was lost.
+      try { await client.query('BEGIN'); }
+      catch (error) { releaseError = error; throw error; }
       const locked = await client.query(
         'SELECT id, storage_path, attempts FROM private_photo_purge_queue WHERE id = $1 AND next_attempt_at <= statement_timestamp() FOR UPDATE SKIP LOCKED',
         [candidate.id]
       );
       const task = locked.rows[0];
       if (!task) {
+        commitAttempted = true;
         await client.query('COMMIT');
+        transactionOpen = false;
+        commitAttempted = false;
         continue;
       }
 
@@ -108,9 +115,15 @@ export async function processPrivatePhotoPurgeBatch(pool, {
           [storagePathDigest]
         );
         await client.query('DELETE FROM private_photo_purge_queue WHERE id = $1', [task.id]);
+        commitAttempted = true;
         await client.query('COMMIT');
+        transactionOpen = false;
+        commitAttempted = false;
         summary.deleted += 1;
       } catch (error) {
+        // An ambiguous COMMIT must not be mistaken for an unlink failure:
+        // never write a retry state or issue another COMMIT on this session.
+        if (commitAttempted) throw error;
         const attempts = Number(task.attempts || 0) + 1;
         const delayMs = privatePhotoPurgeRetryDelayMs(attempts);
         const safeCode = /^[A-Z0-9_]{1,64}$/.test(String(error?.code || ''))
@@ -123,19 +136,22 @@ export async function processPrivatePhotoPurgeBatch(pool, {
            WHERE id = $1`,
           [task.id, attempts, delayMs, safeCode]
         );
+        commitAttempted = true;
         await client.query('COMMIT');
+        transactionOpen = false;
+        commitAttempted = false;
         summary.retried += 1;
         summary.failures += 1;
       }
     } catch (error) {
       if (client) {
-        try { await client.query('ROLLBACK'); } catch (rollbackError) { releaseError = rollbackError; }
+        if (commitAttempted || releaseError) releaseError ||= error;
+        else if (transactionOpen) {
+          try { await client.query('ROLLBACK'); transactionOpen = false; }
+          catch (rollbackError) { releaseError = rollbackError; }
+        }
       }
-      if (releaseError) client?.release(releaseError);
-      else client?.release();
-      client = null;
       summary.failures += 1;
-      continue;
     } finally {
       client?.release(releaseError);
     }
