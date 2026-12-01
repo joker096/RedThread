@@ -581,3 +581,50 @@ test('L3 purge worker destroys its connection when BEGIN acknowledgement is lost
     'do not unlock through a connection whose transaction state is uncertain');
   assert.equal(releasedWith?.message, 'purge_commit_begin_ack_lost');
 });
+
+
+test('L3 submission claim destroys its connection after an ambiguous COMMIT', async () => {
+  const client = fakeClient();
+  const commitFailure = new Error('l3_claim_commit_ack_lost');
+  const originalQuery = client.query.bind(client);
+  let releasedWith = null;
+  client.query = async (sql, params) => {
+    if (sql === 'COMMIT') throw commitFailure;
+    return originalQuery(sql, params);
+  };
+  client.release = error => { client.released = true; releasedWith = error || null; };
+  const pool = {
+    async query() {
+      return { rows: [{ id: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb', user_id: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa' }], rowCount: 1 };
+    },
+    async connect() { return client; }
+  };
+  await assert.rejects(claimIdentityL3Submission(pool), error =>
+    error.message === 'l3_claim_commit_ack_lost' && error.discardClient === true
+  );
+  assert.equal(client.calls.some(call => call.sql === 'ROLLBACK'), false);
+  assert.equal(releasedWith, commitFailure);
+});
+
+test('L3 purge destroys its connection after completion COMMIT acknowledgement is lost', async () => {
+  const { pool, client } = fakePurgePool();
+  const commitFailure = new Error('l3_purge_commit_ack_lost');
+  const originalQuery = client.query.bind(client);
+  let commitCount = 0;
+  let releasedWith = null;
+  const deleted = [];
+  client.query = async (sql, params) => {
+    if (sql === 'COMMIT' && ++commitCount === 2) throw commitFailure;
+    return originalQuery(sql, params);
+  };
+  client.release = error => { releasedWith = error || null; };
+  await assert.rejects(
+    runIdentityL3PurgeOnce(pool, {
+      storageRoot: '/private/l3',
+      deleteObject: async input => { deleted.push(input); return true; }
+    }),
+    error => error.message === 'l3_purge_commit_ack_lost' && error.discardClient === true
+  );
+  assert.equal(deleted.length, 1);
+  assert.equal(releasedWith, commitFailure);
+});
