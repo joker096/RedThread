@@ -93,14 +93,14 @@ test('runtime login provisioning uses an interactive password prompt and grants 
 
 test('privacy recovery operator login provisioning is atomic and database-local', async () => {
   const provision = await readFile(new URL('scripts/provision-privacy-recovery-operator.sql', root), 'utf8');
-  assert.match(provision, /BEGIN;[\\s\\S]*CREATE ROLE[\\s\\S]*COMMIT;/,
+  assert.match(provision, /BEGIN;[\s\S]*CREATE ROLE[\s\S]*COMMIT;/,
     'operator login creation and grants must commit atomically');
   assert.ok(provision.includes("SELECT format('GRANT CONNECT ON DATABASE %I TO %I', current_database(), :'operator_login')"),
     'CONNECT must target the database selected by the authenticated psql session');
-  assert.ok(provision.includes('\\\\gexec'), 'the generated database-specific GRANT must be executed by psql');
+  assert.ok(provision.includes('\\gexec'), 'the generated database-specific GRANT must be executed by psql');
   assert.ok(!provision.includes(':"DBNAME"'), 'operator provisioning must not depend on an unset DBNAME variable');
-  assert.match(provision, /GRANT vow_privacy_recovery_operator TO :"operator_login"[\\s\\S]*WITH ADMIN FALSE, INHERIT FALSE, SET TRUE/);
-  assert.match(provision, /NOT EXISTS[\\s\\S]*operator_login_boundary_valid/,
+  assert.match(provision, /GRANT vow_privacy_recovery_operator TO :"operator_login"[\s\S]*WITH ADMIN FALSE, INHERIT FALSE, SET TRUE/);
+  assert.match(provision, /NOT EXISTS[\s\S]*operator_login_boundary_valid/,
     'the script must verify the isolated operator membership before commit');
 });
 
