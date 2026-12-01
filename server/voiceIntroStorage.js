@@ -249,7 +249,8 @@ export async function persistVoiceIntroReview(client, {
 export async function processPrivateVoiceIntroPurgeBatch(pool, {
   storageRoot,
   batchSize = DEFAULT_PRIVATE_VOICE_INTRO_PURGE_BATCH_SIZE,
-  unlinkFile
+  unlinkFile,
+  statFile = lstat
 } = {}) {
   const limit = normalizePrivateVoiceIntroPurgeBatchSize(batchSize);
   if (typeof unlinkFile !== 'function') throw new TypeError('unlinkFile is required');
@@ -287,7 +288,15 @@ export async function processPrivateVoiceIntroPurgeBatch(pool, {
       }
       try {
         const target = resolvePrivateVoiceIntroPath(task.storage_path, storageRoot);
-        try { await unlinkFile(target); } catch (error) { if (error?.code !== 'ENOENT') throw error; }
+        try {
+          const stat = await statFile(target);
+          if (!stat.isFile() || stat.isSymbolicLink() || stat.nlink !== 1) {
+            const error = new Error('private_voice_intro_purge_object_not_single_link');
+            error.code = 'PRIVATE_MEDIA_OBJECT_HARDLINKED_OR_UNSAFE';
+            throw error;
+          }
+          await unlinkFile(target);
+        } catch (error) { if (error?.code !== 'ENOENT') throw error; }
         const storagePathDigest = createHash('sha256').update(task.storage_path, 'utf8').digest('hex');
         await client.query(
           `INSERT INTO privacy_recovery_replay_purge_completions
