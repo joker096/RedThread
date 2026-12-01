@@ -1,10 +1,11 @@
 import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
 import { createReadStream } from 'node:fs';
-import { lstat, readFile, readdir, rm } from 'node:fs/promises';
+import { lstat, open, readFile, readdir, rm } from 'node:fs/promises';
 import path from 'node:path';
 const ID=/^[A-Za-z0-9_-]{1,64}$/, HASH=/^[a-f0-9]{64}$/i;
 const ARTIFACTS=[['postgres_archive','postgres_sha256'],['private_photo_archive','private_photo_sha256'],['private_voice_intro_archive','private_voice_intro_sha256'],['identity_l3_archive','identity_l3_sha256'],['privacy_ledger_archive','privacy_ledger_sha256']];
 const digest=b=>createHash('sha256').update(b).digest('hex');
+async function syncBackupRoot(root){const handle=await open(root,'r');try{await handle.sync();}finally{await handle.close();}}
 async function readRegular(file,maxBytes=1048576){const s=await lstat(file);if(!s.isFile()||s.isSymbolicLink()||s.nlink!==1||s.size>maxBytes)throw Error('backup_bundle_file_not_regular_or_too_large');return readFile(file);}
 async function hashRegular(file){const s=await lstat(file);if(!s.isFile()||s.isSymbolicLink()||s.nlink!==1)throw Error('backup_bundle_file_not_regular');const h=createHash('sha256');for await(const chunk of createReadStream(file))h.update(chunk);return h.digest('hex');}
 async function assertNoHardlinkedFiles(dir){
@@ -32,11 +33,12 @@ async function verifyBundle(dir,name,secret){
   const side=(await readRegular(file+'.sha256',4096)).toString().trim().match(/^([a-f0-9]{64})  ([^/\\]+)$/i);if(!side||side[1].toLowerCase()!==actualHash||side[2]!==path.basename(file))throw Error('artifact_sidecar_invalid');
  }
 }
-export async function expireCompletedBackupBundles({backupRoot,retentionDays=30,manifestSecret,currentSnapshotId=null,now=Date.now()}){
+export async function expireCompletedBackupBundles({backupRoot,retentionDays=30,manifestSecret,currentSnapshotId=null,now=Date.now(),syncDirectory=syncBackupRoot}){
  if(typeof backupRoot!=='string'||!backupRoot||!Number.isSafeInteger(retentionDays)||retentionDays<1||typeof manifestSecret!=='string'||manifestSecret.length<32||!Number.isFinite(now)||(currentSnapshotId!==null&&!ID.test(currentSnapshotId)))throw TypeError('backup_bundle_retention_input_invalid');
  const root=path.resolve(backupRoot),ri=await lstat(root);if(!ri.isDirectory()||ri.isSymbolicLink())throw Error('backup_bundle_retention_root_invalid');
  const cutoff=now-retentionDays*86400000,result={examined:0,deleted:0,preservedRecent:0,preservedCurrent:0,preservedInvalid:0,invalidReasons:{}};
  for(const name of await readdir(root)){if(name===currentSnapshotId){result.preservedCurrent++;continue;}if(!ID.test(name))continue;const dir=path.join(root,name),info=await lstat(dir);if(!info.isDirectory()||info.isSymbolicLink())continue;result.examined++;if(info.mtimeMs>=cutoff){result.preservedRecent++;continue;}try{await verifyBundle(dir,name,manifestSecret);}catch(error){result.preservedInvalid++;const reason=String(error?.message||'backup_bundle_verification_failed');result.invalidReasons[reason]=(result.invalidReasons[reason]||0)+1;continue;}await rm(dir,{recursive:true,force:false});result.deleted++;}
+ if(result.deleted)await syncDirectory(root);
  return result;
 }
 async function main(){const r=await expireCompletedBackupBundles({backupRoot:process.argv[2],currentSnapshotId:process.argv[3]||null,retentionDays:Number(process.env.BACKUP_BUNDLE_RETENTION_DAYS||'30'),manifestSecret:process.env.BACKUP_MANIFEST_HMAC_SECRET});process.stdout.write(JSON.stringify(r)+'\n');if(r.preservedInvalid)process.exitCode=2;}
