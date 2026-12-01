@@ -54,8 +54,11 @@ export async function processPrivacyRecoveryOutboxBatch({
   const client = await pool.connect();
   let claimed;
   let releaseError;
+  let transactionOpen = true; // BEGIN may have reached PostgreSQL even if its acknowledgement is lost.
+  let commitAttempted = false;
   try {
-    await client.query('BEGIN');
+    try { await client.query('BEGIN'); }
+    catch (error) { releaseError = error; throw error; }
     const result = await client.query(
       `WITH candidates AS (
          SELECT event_id
@@ -78,10 +81,16 @@ export async function processPrivacyRecoveryOutboxBatch({
       [limit, LEASE_SECONDS]
     );
     claimed = result.rows;
+    commitAttempted = true;
     await client.query('COMMIT');
+    transactionOpen = false;
   } catch (error) {
-    try { await client.query('ROLLBACK'); }
-    catch (rollbackError) { releaseError = rollbackError; }
+    if (commitAttempted || releaseError) {
+      releaseError ||= error;
+    } else if (transactionOpen) {
+      try { await client.query('ROLLBACK'); }
+      catch (rollbackError) { releaseError = rollbackError; }
+    }
     throw error;
   } finally {
     client.release(releaseError);
