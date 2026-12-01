@@ -349,3 +349,15 @@ test('private media restore rejects invalid encrypted archive size limits', asyn
     await rm(f.root, { recursive: true, force: true });
   }
 });
+
+test('private media restore rejects invalid per-file expansion limits', async () => {
+  const f = await fixture();
+  try {
+    const result = run(f, { RESTORE_MAX_MEDIA_FILE_BYTES: '0' });
+    assert.notEqual(result.status, 0);
+    assert.match(result.stderr, /RESTORE_MAX_MEDIA_FILE_BYTES/);
+    await assert.rejects(lstat(f.destination), { code: 'ENOENT' });
+  } finally {
+    await rm(f.root, { recursive: true, force: true });
+  }
+});
