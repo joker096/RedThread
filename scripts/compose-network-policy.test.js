@@ -50,6 +50,8 @@ test('Docker database network is isolated from the public web proxy container', 
   assert.match(privacyRecoveryWorker, /PRIVACY_RECOVERY_LEDGER_HMAC_SECRET/);
   assert.match(privacyRecoveryWorker, /PRIVACY_RECOVERY_LEDGER_PSEUDONYM_KEY/);
   assert.match(privacyRecoveryWorker, /PRIVACY_RECOVERY_LEDGER_REQUIRED/);
+  assert.doesNotMatch(privacyRecoveryWorker, /PRIVACY_RECOVERY_ACK_RESUMER_ENABLED/,
+    'the API-owned ACK resumer must not run in the outbox worker');
   assert.match(privacyRecoveryWorker, /process-privacy-recovery-outbox.js/);
   assert.match(privacyRecoveryWorker, /sleep 15/);
   assert.match(privacyRecoveryWorker, /migrate:\n        condition: service_completed_successfully/);
@@ -166,6 +168,10 @@ test('Docker database network is isolated from the public web proxy container', 
   assert.equal((compose.match(/^      - private_voice_intros:\/app\/uploads\/private-voice-intros$/gm) || []).length, 4,
     'API, purge worker, orphan reconciler, and opt-in migration runner must share exactly the same named private volume');
   assert.ok(api.includes('ACCOUNT_REUSE_HMAC_KEY: ${ACCOUNT_REUSE_HMAC_KEY:-}'));
+  assert.ok(api.includes('PRIVACY_RECOVERY_LEDGER_REQUIRED: ${PRIVACY_RECOVERY_LEDGER_REQUIRED:-true}'),
+    'the API must receive the fail-closed Ledger requirement flag');
+  assert.ok(api.includes('PRIVACY_RECOVERY_ACK_RESUMER_ENABLED: ${PRIVACY_RECOVERY_ACK_RESUMER_ENABLED:-true}'),
+    'the API must receive the ACK resumer enablement flag');
   assert.ok(api.includes('IDENTITY_L3_ENCRYPTION_KEY: ${IDENTITY_L3_ENCRYPTION_KEY:-}'));
   assert.match(api, /cap_drop: \[ALL\]/);
   assert.match(api, /no-new-privileges:true/);
