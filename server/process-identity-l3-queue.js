@@ -160,7 +160,9 @@ export async function claimIdentityL3Submission(pool, {
       [selected.user_id]
     );
     if (!active.rowCount) {
-      await client.query('ROLLBACK');
+      const rollbackError = new Error('identity_l3_worker_rollback_failed');
+      await rollbackWorkerTransaction(client, rollbackError);
+      if (rollbackError.discardClient) throw rollbackError;
       transactionOpen = false;
       await releaseAccountLock(client, selected.user_id);
       lockAcquired = false;
@@ -187,7 +189,9 @@ export async function claimIdentityL3Submission(pool, {
     );
     const row = locked.rows[0];
     if (!row || !row.storage_object_key || !row.media_mime_type) {
-      await client.query('ROLLBACK');
+      const rollbackError = new Error('identity_l3_worker_rollback_failed');
+      await rollbackWorkerTransaction(client, rollbackError);
+      if (rollbackError.discardClient) throw rollbackError;
       transactionOpen = false;
       await releaseAccountLock(client, selected.user_id);
       lockAcquired = false;
@@ -513,7 +517,9 @@ export async function runIdentityL3PurgeOnce(pool, {
     );
     const job = locked.rows[0];
     if (!job) {
-      await client.query('ROLLBACK');
+      const rollbackError = new Error('identity_l3_worker_rollback_failed');
+      await rollbackWorkerTransaction(client, rollbackError);
+      if (rollbackError.discardClient) throw rollbackError;
       transactionOpen = false;
       await releaseAccountLock(client, selected.user_id);
       lockAcquired = false;
