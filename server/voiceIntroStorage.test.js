@@ -60,6 +60,7 @@ test('rejecting a voice intro queues encrypted media for purge and writes an aud
   const client = {
     query: async (sql, params) => {
       statements.push({ sql: sql.replace(/\s+/g, ' ').trim(), params });
+      operationOrder.push('sql:' + sql.replace(/\s+/g, ' ').trim().split(' ')[0]);
       if (sql.includes('UPDATE profile_voice_intros')) {
         return { rows: [{ id: 'voice-1', userId: 'user-1', storagePath }], rowCount: 1 };
       }
@@ -197,6 +198,7 @@ test('voice intro purge records immutable recovery completion before deleting it
   const storageRoot = await mkdtemp(path.join(os.tmpdir(), 'vow-voice-purge-'));
   const storagePath = path.join(storageRoot, randomUUID() + '.enc');
   const statements = [];
+  const operationOrder = [];
   const task = { id: 'voice-purge-task', storage_path: storagePath, attempts: 0 };
   const client = {
     async query(sql, params) {
@@ -215,11 +217,14 @@ test('voice intro purge records immutable recovery completion before deleting it
     const { processPrivateVoiceIntroPurgeBatch } = await import('./voiceIntroStorage.js');
     const summary = await processPrivateVoiceIntroPurgeBatch(pool, {
       statFile: regularFileStat,
+      syncDirectory: async () => { operationOrder.push('fsync'); },
       storageRoot,
-      unlinkFile: async file => { removed.push(file); }
+      unlinkFile: async file => { operationOrder.push('unlink'); removed.push(file); }
     });
     assert.deepEqual(summary, { scanned: 1, deleted: 1, retried: 0, failures: 0 });
     assert.deepEqual(removed, [storagePath]);
+    assert.ok(operationOrder.indexOf('fsync') > operationOrder.indexOf('unlink'));
+    assert.ok(operationOrder.indexOf('fsync') < operationOrder.indexOf('sql:INSERT'));
     const completion = statements.findIndex(item => item.sql.startsWith('INSERT INTO privacy_recovery_replay_purge_completions'));
     const deletion = statements.findIndex(item => item.sql.startsWith('DELETE FROM private_voice_intro_purge_queue'));
     assert.ok(completion >= 0);
