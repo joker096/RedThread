@@ -45,13 +45,21 @@ export async function ensurePrivateMediaStorageRoot(storageRoot, {
   return root;
 }
 
+async function syncPrivateMediaDirectory(root) {
+  const directory = await open(root, constants.O_RDONLY);
+  try { await directory.sync(); } finally { await directory.close(); }
+}
+
 /**
  * Publish a generated private-media object durably before its database reference
  * can be committed. Both file contents and the containing directory entry are
  * fsynced; partial files are removed if any step fails.
  */
 export async function writePrivateMediaFileDurably({
-  filePath, storageRoot, mediaKind, bytes
+  filePath, storageRoot, mediaKind, bytes,
+  statFile = lstat,
+  unlinkFile = unlink,
+  syncDirectory = syncPrivateMediaDirectory
 } = {}) {
   if (!Buffer.isBuffer(bytes) || bytes.length < 1 ||
       !Object.hasOwn(FILE_NAMES, mediaKind) ||
@@ -76,18 +84,26 @@ export async function writePrivateMediaFileDurably({
     await handle.close();
     handle = null;
 
-    const directory = await open(root, constants.O_RDONLY);
-    try { await directory.sync(); } finally { await directory.close(); }
+    await syncDirectory(root);
     return target;
   } catch (error) {
     await handle?.close().catch(() => {});
     if (created) {
-      await unlink(target).catch(() => {});
-      const directory = await open(root, constants.O_RDONLY).catch(() => null);
-      if (directory) {
-        try { await directory.sync(); } catch { /* preserve the write failure */ }
-        finally { await directory.close().catch(() => {}); }
+      let removed = false;
+      try {
+        const stat = await statFile(target);
+        if (!stat.isFile() || stat.isSymbolicLink() || stat.nlink !== 1) {
+          const cleanupError = new Error('private_media_partial_write_not_single_link');
+          cleanupError.code = 'PRIVATE_MEDIA_PARTIAL_WRITE_UNSAFE';
+          error.cleanupError = cleanupError;
+        } else {
+          await unlinkFile(target);
+          removed = true;
+        }
+      } catch (cleanupError) {
+        if (cleanupError?.code !== 'ENOENT') error.cleanupError = cleanupError;
       }
+      if (removed) await syncDirectory(root).catch(() => {});
     }
     throw error;
   }
