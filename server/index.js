@@ -1992,8 +1992,8 @@ app.delete('/api/account', validateRequestOrigin, requireSession, async (req, re
     // the remote privacy Ledger ACK.
     checkoutLockAcquired = true;
     await client.query('SELECT pg_advisory_lock(hashtext($1))', [checkoutLockKey]);
+    safetyLockAcquired = true; // the lock may be granted even if its acknowledgement is lost.
     await client.query('SELECT pg_advisory_lock(hashtext($1))', [safetyLockKey]);
-    safetyLockAcquired = true;
 
     const account = await client.query(
       `SELECT u.password_hash, u.email, u.created_at::text AS account_created_at
