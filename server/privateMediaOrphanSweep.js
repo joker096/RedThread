@@ -65,6 +65,13 @@ async function sweepKind(pool, {
       summary.skipped += 1;
       continue;
     }
+    // Unlinking one directory entry does not erase an inode that has another
+    // hardlink outside the private root. Treat aliases as an unresolved purge,
+    // not as a successfully removed orphan.
+    if (initial.nlink !== 1) {
+      summary.failures += 1;
+      continue;
+    }
 
     const objectId = match[1].toLowerCase();
     const client = await pool.connect();
@@ -112,7 +119,7 @@ async function sweepKind(pool, {
         if (error?.code === 'ENOENT') continue;
         throw error;
       }
-      if (!current.isFile() || current.isSymbolicLink()) {
+      if (!current.isFile() || current.isSymbolicLink() || current.nlink !== 1) {
         throw new Error('private_media_orphan_object_unsafe');
       }
       if (now - current.mtimeMs < olderThanMs) {

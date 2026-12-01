@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, mkdir, rm, writeFile, utimes, access, symlink } from 'node:fs/promises';
+import { mkdtemp, mkdir, rm, writeFile, utimes, access, symlink, link } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { sweepPrivateMediaOrphans, PRIVATE_MEDIA_ORPHAN_MAX_AGE_MS } from './privateMediaOrphanSweep.js';
@@ -171,6 +171,26 @@ test('orphan sweep ignores recent files until the upload grace period has elapse
     assert.deepEqual(result, { scanned: 1, deleted: 0, skipped: 1, failures: 0 });
     assert.equal(pool.calls.some(call => call.sql?.includes('pg_advisory_lock')), false);
     await access(photoPath);
+  } finally {
+    await rm(f.base, { recursive: true, force: true });
+  }
+});
+
+test('orphan sweep refuses hardlinked objects because unlinking one name cannot prove physical absence', async () => {
+  const f = await fixture();
+  try {
+    const photoPath = path.join(f.photoRoot, photoId + '.jpg');
+    const externalAlias = path.join(f.base, 'external-photo-copy.jpg');
+    await writeFile(photoPath, 'orphan photo with external alias');
+    await ageFile(photoPath);
+    await link(photoPath, externalAlias);
+    const result = await sweepPrivateMediaOrphans(makePool(), {
+      photoStorageRoot: f.photoRoot,
+      voiceIntroStorageRoot: f.voiceRoot
+    });
+    assert.deepEqual(result, { scanned: 1, deleted: 0, skipped: 0, failures: 1 });
+    await access(photoPath);
+    await access(externalAlias);
   } finally {
     await rm(f.base, { recursive: true, force: true });
   }
