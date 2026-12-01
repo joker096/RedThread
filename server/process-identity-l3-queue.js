@@ -96,7 +96,7 @@ async function beginWorkerTransaction(client) {
 
 async function commitWorkerTransaction(client) {
   try {
-    await commitWorkerTransaction(client);
+    await client.query('COMMIT');
   } catch (error) {
     // COMMIT may have succeeded even when its acknowledgement was lost.
     // A later ROLLBACK cannot prove otherwise.
