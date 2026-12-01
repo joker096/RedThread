@@ -610,3 +610,59 @@ test('L3 purge destroys its connection after completion COMMIT acknowledgement i
   assert.equal(deleted.length, 1);
   assert.equal(releasedWith, commitFailure);
 });
+
+
+test('L3 claim destroys its session after ROLLBACK fails on an inactive account path', async () => {
+  const client = fakeClient({ active: false });
+  const originalQuery = client.query.bind(client);
+  const calls = [];
+  let releasedWith = null;
+  client.query = async (sql, params) => {
+    calls.push(String(sql));
+    if (String(sql) === 'ROLLBACK') throw new Error('claim_rollback_connection_lost');
+    return originalQuery(sql, params);
+  };
+  client.release = error => { client.released = true; releasedWith = error || null; };
+  const pool = {
+    async query() {
+      return { rows: [{ id: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb', user_id: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa' }], rowCount: 1 };
+    },
+    async connect() { return client; }
+  };
+
+  await assert.rejects(claimIdentityL3Submission(pool), error =>
+    error.message === 'identity_l3_worker_rollback_failed' &&
+    error.discardClient === true &&
+    error.rollbackError?.message === 'claim_rollback_connection_lost'
+  );
+  assert.equal(calls.filter(sql => sql === 'ROLLBACK').length, 1,
+    'a failed ROLLBACK must not be retried on the same uncertain session');
+  assert.equal(calls.some(sql => sql.includes('pg_advisory_unlock')), false);
+  assert.equal(releasedWith?.discardClient, true);
+});
+
+test('L3 purge destroys its session after ROLLBACK fails while releasing an empty claim', async () => {
+  const { pool, client } = fakePurgePool();
+  const originalQuery = client.query.bind(client);
+  const calls = [];
+  let releasedWith = null;
+  client.query = async (sql, params) => {
+    calls.push(String(sql));
+    if (String(sql).includes('SELECT j.id, j.submission_id, j.user_id, j.attempts, j.status')) {
+      return { rows: [], rowCount: 0 };
+    }
+    if (String(sql) === 'ROLLBACK') throw new Error('purge_rollback_connection_lost');
+    return originalQuery(sql, params);
+  };
+  client.release = error => { releasedWith = error || null; };
+
+  await assert.rejects(runIdentityL3PurgeOnce(pool), error =>
+    error.message === 'identity_l3_worker_rollback_failed' &&
+    error.discardClient === true &&
+    error.rollbackError?.message === 'purge_rollback_connection_lost'
+  );
+  assert.equal(calls.filter(sql => sql === 'ROLLBACK').length, 1,
+    'a failed ROLLBACK must not be retried on the same uncertain session');
+  assert.equal(calls.some(sql => sql.includes('pg_advisory_unlock')), false);
+  assert.equal(releasedWith?.discardClient, true);
+});
