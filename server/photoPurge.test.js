@@ -60,6 +60,7 @@ test('purge worker deletes a file and its queue row transactionally', async () =
   const client = {
     query: async (sql, params) => {
       statements.push({ sql: sql.replace(/\s+/g, ' ').trim(), params });
+      operationOrder.push('sql:' + sql.replace(/\s+/g, ' ').trim().split(' ')[0]);
       if (sql.includes('SELECT id, storage_path, attempts')) return { rows: [task], rowCount: 1 };
       return { rows: [], rowCount: 1 };
     },
