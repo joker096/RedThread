@@ -191,8 +191,12 @@ jobs:
         run: |
           npm run cap:ensure:ios
           npx cap sync ios
-      - name: Clear stale SwiftPM binary artifact cache
-        run: rm -rf "$HOME/Library/Caches/org.swift.swiftpm/artifacts"
+      - name: Clear stale SwiftPM binary artifact caches
+        run: |
+          rm -rf \
+            "$HOME/Library/Caches/org.swift.swiftpm/artifacts" \
+            "$HOME/Library/Developer/Xcode/DerivedData/SourcePackages/artifacts" \
+            "$RUNNER_TEMP/vow-swiftpm-artifacts"
       - name: Build iOS Simulator app
         run: |
           xcodebuild \
