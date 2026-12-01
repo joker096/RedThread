@@ -249,6 +249,7 @@ app.post('/api/paddle/checkout', validateRequestOrigin, requireSession, async (r
   let attemptStarted = false;
   let checkoutAttemptId = null;
   let providerTransactionId = null;
+  let providerRequestStarted = false;
   try {
     const {
       isPremiumCheckoutBlocked,
@@ -372,6 +373,9 @@ app.post('/api/paddle/checkout', validateRequestOrigin, requireSession, async (r
     client.release();
     client = null;
 
+    // Paddle may have created a transaction once the request is sent, even if
+    // its response is lost or malformed; retain the attempt for reconciliation.
+    providerRequestStarted = true;
     const response = await fetch('https://sandbox-api.paddle.com/transactions', {
       method: 'POST',
       headers: {
@@ -536,9 +540,10 @@ app.post('/api/paddle/checkout', validateRequestOrigin, requireSession, async (r
         await reconciliationClient.query(
           `UPDATE paddle_checkout_attempts
            SET transaction_id = COALESCE(transaction_id, $3),
-               status = 'reconciliation_required', updated_at = NOW()
-           WHERE user_id = $1 AND attempt_id = $2 AND status = 'creating'`,
-          [req.authUser.id, checkoutAttemptId, providerTransactionId]
+               status = CASE WHEN $4::boolean THEN 'reconciliation_required' ELSE 'canceled' END,
+           updated_at = NOW()
+           WHERE user_id =             AND attempt_id =            AND status = 'creating'`,
+          [req.authUser.id, checkoutAttemptId, providerTransactionId, providerRequestStarted]
         );
       } catch {
         // Preserve the original checkout error; the attempt remains fail-closed.
