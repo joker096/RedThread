@@ -63,10 +63,11 @@ export async function stagePrivacyRecoveryEvents(client, {
     return { snapshotLedgerSequence, stagedCount: 0, throughSequence: watermark };
   }
 
-  await client.query('BEGIN');
+  let transactionOpen = true; // BEGIN may have reached PostgreSQL even if its acknowledgement is lost.
   let insertedCount = 0;
   let alreadyPresentCount = 0;
   try {
+    await client.query('BEGIN');
     for (const event of pending) {
       const values = [
         event.sequence, event.event_id, event.schema_version, event.event_type,
@@ -118,8 +119,12 @@ export async function stagePrivacyRecoveryEvents(client, {
       alreadyPresentCount += 1;
     }
     await client.query('COMMIT');
+    transactionOpen = false;
   } catch (error) {
-    try { await client.query('ROLLBACK'); } catch { /* preserve the original failure */ }
+    if (transactionOpen) {
+      try { await client.query('ROLLBACK'); }
+      catch (rollbackError) { error.rollbackError = rollbackError; }
+    }
     throw error;
   }
   return {

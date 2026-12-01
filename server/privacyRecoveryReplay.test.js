@@ -77,6 +77,30 @@ test('stages only events newer than the restored snapshot watermark', async () =
   assert.equal(client.calls.some(call => call.sql.includes('FOR SHARE')), false);
 });
 
+test('staging attempts rollback when BEGIN acknowledgement is lost and exposes rollback failure', async () => {
+  const client = fakeClient();
+  const beginFailure = new Error('begin acknowledgement lost');
+  const rollbackFailure = new Error('rollback connection lost');
+  const originalQuery = client.query.bind(client);
+  client.query = async (sql, values = []) => {
+    if (sql === 'BEGIN') {
+      client.calls.push({ sql, values });
+      throw beginFailure;
+    }
+    if (sql === 'ROLLBACK') {
+      client.calls.push({ sql, values });
+      throw rollbackFailure;
+    }
+    return originalQuery(sql, values);
+  };
+  await assert.rejects(
+    stage(client, { snapshotLedgerSequence: 0, events: [event(1)] }),
+    error => error === beginFailure && error.rollbackError === rollbackFailure
+  );
+  assert.equal(client.calls.some(call => call.sql === 'ROLLBACK'), true);
+  assert.equal(client.calls.some(call => call.sql === 'COMMIT'), false);
+});
+
 test('repeated staging is idempotent when existing rows match exactly', async () => {
   const existing = [{
     ledger_sequence: 2, event_id: event(2).event_id, schema_version: 1,
