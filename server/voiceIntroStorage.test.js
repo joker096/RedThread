@@ -225,3 +225,38 @@ test('voice intro purge records immutable recovery completion before deleting it
     await rm(storageRoot, { recursive: true, force: true });
   }
 });
+
+
+test('voice intro purge destroys its client after an ambiguous COMMIT', async () => {
+  const storageRoot = await mkdtemp(path.join(os.tmpdir(), 'vow-voice-purge-commit-'));
+  const storagePath = path.join(storageRoot, randomUUID() + '.enc');
+  const task = { id: 'voice-purge-commit-task', storage_path: storagePath, attempts: 0 };
+  const commitFailure = new Error('voice_purge_commit_ack_lost');
+  const calls = [];
+  let releasedWith;
+  const client = {
+    async query(sql) {
+      calls.push(sql);
+      if (sql === 'COMMIT') throw commitFailure;
+      if (sql.includes('SELECT id, storage_path, attempts')) return { rows: [task], rowCount: 1 };
+      return { rows: [], rowCount: 1 };
+    },
+    release(error) { releasedWith = error; }
+  };
+  const pool = {
+    async query() { return { rows: [{ id: task.id }] }; },
+    async connect() { return client; }
+  };
+  try {
+    const { processPrivateVoiceIntroPurgeBatch } = await import('./voiceIntroStorage.js');
+    const summary = await processPrivateVoiceIntroPurgeBatch(pool, {
+      storageRoot, unlinkFile: async () => {}
+    });
+    assert.deepEqual(summary, { scanned: 1, deleted: 0, retried: 0, failures: 1 });
+    assert.equal(calls.includes('ROLLBACK'), false,
+      'a successful ROLLBACK could be a no-op after COMMIT actually succeeded');
+    assert.equal(releasedWith, commitFailure);
+  } finally {
+    await rm(storageRoot, { recursive: true, force: true });
+  }
+});
