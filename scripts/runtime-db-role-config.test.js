@@ -54,6 +54,7 @@ test('runtime database role migration grants DML but not ownership, DDL or trunc
   const loginBoundary = await readFile(new URL('server/migrations/273_validate_runtime_login_effective_boundary.sql', root), 'utf8');
   const sequenceBoundary = await readFile(new URL('server/migrations/276_validate_runtime_sequence_login_boundary.sql', root), 'utf8');
   const auditBoundary = await readFile(new URL('server/migrations/275_restrict_operator_requeue_audit_runtime_access.sql', root), 'utf8');
+  const l3RuntimeFunctions = await readFile(new URL('server/migrations/279_grant_runtime_identity_l3_read_functions.sql', root), 'utf8');
   assert.match(migration, /CREATE ROLE vow_app_runtime NOLOGIN NOINHERIT/);
   assert.match(migration, /GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES/);
   assert.match(migration, /GRANT USAGE, SELECT ON ALL SEQUENCES/);
@@ -91,6 +92,10 @@ test('runtime database role migration grants DML but not ownership, DDL or trunc
   assert.doesNotMatch(sequenceBoundary, /has_sequence_privilege/);
   assert.match(loginBoundary, /to_regprocedure\('public\.identity_l3_current_decision\(uuid\)'\)[\s\S]*to_regprocedure\('public\.identity_l3_has_active_approval\(uuid\)'\)/);
   assert.match(loginBoundary, /has_function_privilege\(login_oid[\s\S]*'EXECUTE'/);
+  assert.match(l3RuntimeFunctions, /GRANT EXECUTE ON FUNCTION public\.identity_l3_current_decision\(UUID\) TO vow_app_runtime/);
+  assert.match(l3RuntimeFunctions, /GRANT EXECUTE ON FUNCTION public\.identity_l3_has_active_approval\(UUID\) TO vow_app_runtime/);
+  assert.match(l3RuntimeFunctions, /runtime_identity_l3_read_function_must_not_be_security_definer/);
+  assert.match(l3RuntimeFunctions, /runtime_has_unreviewed_application_function_execute/);
 });
 
 test('runtime login provisioning uses an interactive password prompt and grants CONNECT to its own database', async () => {
