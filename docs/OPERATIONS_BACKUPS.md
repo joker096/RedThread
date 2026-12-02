@@ -327,21 +327,21 @@ The in-database purge queues and tombstones are part of the database snapshot. T
 
 **Hard gate:** keep every restored environment isolated and unavailable to users until all deletion, media-removal and consent-withdrawal events newer than the restored database recovery point have been replayed and verified. Do not mount restored private media into an application-serving volume, enable discovery/playback, or permit account access before this gate is satisfied.
 
-The repository currently has no independent, off-host, append-only erasure/consent event ledger and no configured PostgreSQL WAL/PITR recovery pipeline that proves those later events are replayed. The purge queues, account tombstones, consent history and this runbook warning are not substitutes for that independent recovery source. Therefore a restore from an older snapshot cannot currently prove that post-snapshot deletions or consent withdrawals will remain effective.
+The repository now contains the signed append client, Cloudflare Worker + D1 ledger source, authenticated export/verification tooling, v4 bundle integration, and an isolated replay coordinator for the currently supported event types. However, the Worker/D1 resource and secrets are not provisioned, and the independent off-host export destination and provider-level PostgreSQL/media snapshot identities are not operationally verified. `account_erasure_requested` also remains unsupported by replay. Consequently, a restore from an older snapshot still cannot be released until the external ledger is provisioned, every event in the selected range is resolved, provider/host isolation evidence is accepted, and the complete isolated restore drill succeeds.
 
-Before Production, implement and test one authoritative recovery mechanism:
-- Preserve an independently durable, access-restricted, append-only sequence of account-erasure, private-media deletion and consent-withdrawal events outside the PostgreSQL backup failure domain, or configure PostgreSQL PITR/WAL archiving with a verified recovery point that includes those transactions.
-- Bind each backup set to a recorded database recovery timestamp/LSN and the corresponding media snapshot/version identifiers.
+Before Production, provision and operationally verify the implemented recovery mechanism, then complete its remaining acceptance work:
+- Provision the independently durable, access-restricted, append-only privacy ledger outside the PostgreSQL backup failure domain, or configure PostgreSQL PITR/WAL archiving with a verified recovery point that includes those transactions.
+- Bind each backup set to independently obtained PostgreSQL recovery timestamp/LSN and provider media snapshot/version identifiers; do not use estimated or operator-invented values.
 - On restore, determine the event/WAL range after that recovery point, replay the privacy actions idempotently against the isolated staging database and restored media, and verify that deleted accounts remain non-discoverable, withdrawn-consent media remains unavailable, and all required physical purges are completed or durably queued.
 - Fail closed if the event source, recovery watermark, media snapshot identity, or replay verification is unavailable or incomplete. Keep the restored environment isolated; do not silently treat missing evidence as an empty deletion backlog.
 - Add integration tests that restore a pre-deletion snapshot, replay a later synthetic deletion and consent withdrawal, and prove that the account/media cannot become visible or playable. Also test interrupted replay and safe idempotent retry.
 
-Until this mechanism exists and passes its isolated restore drill, encrypted backup integrity and archive round-trip tests are necessary but not sufficient for a Production recovery claim. No live account data should be used in these tests.
+Until external ledger provisioning, provider snapshot identity, host-wide writer isolation, complete event resolution, and the isolated restore drill are independently evidenced, encrypted backup integrity and archive round-trip tests are necessary but not sufficient for a Production recovery claim. No live account data should be used in these tests.
 
 
 ## Off-host privacy recovery ledger design
 
-The selected implementation design and event contract are documented in [PRIVACY_RECOVERY_LEDGER.md](./PRIVACY_RECOVERY_LEDGER.md). The proposed Cloudflare Worker + D1 ledger is not provisioned or active. It must be deployed and integrated before Production; this remains a hard recovery gate. The design explicitly treats remote ledger acknowledgement as a prerequisite to committing privacy erasure/withdrawal state and requires an independently exported copy before claiming provider-independent disaster recovery.
+The Worker + D1 implementation, API append integration, encrypted export tooling, and event contract are documented in [PRIVACY_RECOVERY_LEDGER.md](./PRIVACY_RECOVERY_LEDGER.md) and `privacy-ledger/`. The external Worker/D1 resource, credentials, and separately controlled off-site export destination are not provisioned or active. Provision and verify them before Production; this remains a hard recovery gate. Remote ledger acknowledgement is a prerequisite to committing the covered privacy mutations. An independently retained export is still required before claiming provider-independent disaster recovery.
 
 
 ## Private-media restore archive member safety
