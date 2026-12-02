@@ -219,7 +219,7 @@ test('backup artifact pair restores PostgreSQL and private media into isolated s
     await chmod(drainFile, 0o700);
     await writeFile(resumeFile, '#!/usr/bin/env bash\nset -eu\nexit 0\n');
     await chmod(resumeFile, 0o700);
-    await mkdir(fakeBin, { mode: 0o700 });
+    await mkdir(fakeBin, { mode: 0o755 });
     await writeFile(path.join(fakeBin, 'mountpoint'), '#!/usr/bin/env bash\nset -eu\n[[ "${1:-}" == "-q" ]] && shift\n[[ "${1:-}" == "--" ]] && shift\n[[ -d "${1:-}" ]]\n');
     await chmod(path.join(fakeBin, 'mountpoint'), 0o755);
     await mkdir(backupRoot, { mode: 0o700 });
