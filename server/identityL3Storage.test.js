@@ -1,4 +1,5 @@
 import test from 'node:test';
+import { setTimeout as delay } from 'node:timers/promises';
 import assert from 'node:assert/strict';
 import { chmod, chown, link, mkdir, mkdtemp, readFile, readdir, rename, rm, symlink, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -239,8 +240,16 @@ test('L3 storage encrypts streams and decrypts only authenticated content', asyn
     const encrypted = await readFile(path.join(root, stored.objectKey));
     assert.deepEqual(encrypted.subarray(0, 8), Buffer.from([0x56, 0x4f, 0x57, 0x4c, 0x33, 0x56, 0x32, 0x00]));
     assert.equal(encrypted.includes(original), false);
-    assert.deepEqual(await collect(await openIdentityL3Stream({ objectKey: stored.objectKey, root, key })), original);
-    assert.deepEqual((await readdir(root)).sort(), [stored.objectKey]);
+    const decrypted = await openIdentityL3Stream({ objectKey: stored.objectKey, root, key });
+    assert.deepEqual(await collect(decrypted), original);
+    // Cleanup is intentionally attached to the stream's close event; allow the
+    // asynchronous unlink to finish before asserting the scratch directory inventory.
+    let entries = await readdir(root);
+    for (let attempt = 0; attempt < 50 && entries.some(name => name.startsWith('.decrypt-')); attempt += 1) {
+      await delay(10);
+      entries = await readdir(root);
+    }
+    assert.deepEqual(entries.sort(), [stored.objectKey]);
   });
 });
 
