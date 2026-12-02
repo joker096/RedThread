@@ -100,6 +100,29 @@ test('provider verification document pointers survive direct and parent-account 
       await client.query('ROLLBACK TO SAVEPOINT before_rejected_provider_document_delete');
       await client.query('RELEASE SAVEPOINT before_rejected_provider_document_delete');
     }
+    // TRUNCATE bypasses row-level DELETE triggers. Both the child table and
+    // the provider parent (including CASCADE) must retain their pointers.
+    const truncateAttempts = [
+      ['document TRUNCATE', 'TRUNCATE provider_verification_documents'],
+      ['provider TRUNCATE CASCADE', 'TRUNCATE partner_providers CASCADE']
+    ];
+    for (const [label, sql] of truncateAttempts) {
+      await client.query('SAVEPOINT before_rejected_provider_document_truncate');
+      await assert.rejects(
+        client.query(sql),
+        error => error.code === '55000' &&
+          error.constraint === 'provider_verification_document_purge_required',
+        label + ' must preserve private-object locator rows'
+      );
+      await client.query('ROLLBACK TO SAVEPOINT before_rejected_provider_document_truncate');
+      await client.query('RELEASE SAVEPOINT before_rejected_provider_document_truncate');
+    }
+    const stillPresent = await client.query(
+      'SELECT id FROM provider_verification_documents WHERE id = $1',
+      [documentId]
+    );
+    assert.equal(stillPresent.rowCount, 1, 'TRUNCATE attempts must not remove the document pointer');
+
     await client.query('ROLLBACK');
   } catch (error) {
     await client.query('ROLLBACK').catch(() => {});
