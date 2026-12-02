@@ -9,6 +9,12 @@ import { spawn, spawnSync } from 'node:child_process';
 import { Client } from 'pg';
 import { fileURLToPath } from 'node:url';
 import { verifyEncryptedBackupBundleDirectory } from './verify-encrypted-backups.js';
+import { Readable } from 'node:stream';
+import {
+  openIdentityL3Stream,
+  parseIdentityL3EncryptionKeyring,
+  storeIdentityL3Stream
+} from '../server/identityL3Storage.js';
 
 const scriptsDir = path.dirname(fileURLToPath(import.meta.url));
 const backupBundleScript = path.join(scriptsDir, 'backup-bundle.sh');
@@ -245,9 +251,33 @@ test('backup artifact pair restores PostgreSQL and private media into isolated s
     }
     const photoFixture = Buffer.from('synthetic-private-photo-fixture');
     const voiceFixture = Buffer.from([0, 1, 2, 3, 127, 128, 254, 255]);
+    const legacyL3Fixture = Buffer.from('synthetic legacy VOWL3V2 encrypted identity fixture');
+    const oldVersionedL3Fixture = Buffer.from('synthetic retained VOWL3V3 old-key identity fixture');
+    const activeVersionedL3Fixture = Buffer.from('synthetic VOWL3V3 active-key identity fixture');
+    const l3LegacyKey = '8f'.repeat(32);
+    const l3OldVersionedKey = 'a1'.repeat(32);
+    const l3ActiveVersionedKey = 'b2'.repeat(32);
+    const l3OldKeyring = parseIdentityL3EncryptionKeyring({
+      keyringValue: JSON.stringify({ l3_2026_01: l3OldVersionedKey, l3_2026_12: l3ActiveVersionedKey }),
+      activeKeyId: 'l3_2026_01',
+      legacyKeyValue: l3LegacyKey
+    });
+    const l3ActiveKeyring = parseIdentityL3EncryptionKeyring({
+      keyringValue: JSON.stringify({ l3_2026_01: l3OldVersionedKey, l3_2026_12: l3ActiveVersionedKey }),
+      activeKeyId: 'l3_2026_12',
+      legacyKeyValue: l3LegacyKey
+    });
     await writeFile(path.join(photoRoot, 'photo-fixture.bin'), photoFixture, { mode: 0o600 });
     await writeFile(path.join(voiceRoot, 'voice-fixture.bin'), voiceFixture, { mode: 0o600 });
-    await writeFile(path.join(l3Root, 'l3-fixture.enc'), Buffer.from('synthetic encrypted L3 fixture'), { mode: 0o600 });
+    const legacyL3Object = await storeIdentityL3Stream({
+      source: Readable.from([legacyL3Fixture]), root: l3Root, key: l3LegacyKey
+    });
+    const oldVersionedL3Object = await storeIdentityL3Stream({
+      source: Readable.from([oldVersionedL3Fixture]), root: l3Root, key: l3OldKeyring
+    });
+    const activeVersionedL3Object = await storeIdentityL3Stream({
+      source: Readable.from([activeVersionedL3Fixture]), root: l3Root, key: l3ActiveKeyring
+    });
     for (const target of [backupRoot, restoredMediaParent]) {
       const owner = rootRun(['chown', `${writerUid}:${sharedGid}`, target]);
       assert.equal(owner.status, 0, owner.stderr);
@@ -382,8 +412,30 @@ test('backup artifact pair restores PostgreSQL and private media into isolated s
 
     assert.deepEqual(await readFile(path.join(restoredMedia, 'private-photo', 'photo-fixture.bin')), photoFixture);
     assert.deepEqual(await readFile(path.join(restoredMedia, 'private-voice-intro', 'voice-fixture.bin')), voiceFixture);
-    assert.equal(await readFile(path.join(restoredMedia, 'identity-l3', 'l3-fixture.enc'), 'utf8'),
-      'synthetic encrypted L3 fixture');
+    const restoredL3Root = path.join(restoredMedia, 'identity-l3');
+    const restoredL3Scratch = path.join(temporaryRoot, 'restored-l3-scratch');
+    await mkdir(restoredL3Scratch, { mode: 0o700 });
+    const restoredL3Cases = [
+      [legacyL3Object.objectKey, l3ActiveKeyring, legacyL3Fixture, 'legacy VOWL3V2 key'],
+      [oldVersionedL3Object.objectKey, l3ActiveKeyring, oldVersionedL3Fixture, 'retained VOWL3V3 key ID'],
+      [activeVersionedL3Object.objectKey, l3ActiveKeyring, activeVersionedL3Fixture, 'active VOWL3V3 key ID']
+    ];
+    for (const [objectKey, key, expectedPlaintext, description] of restoredL3Cases) {
+      const decrypted = await openIdentityL3Stream({
+        objectKey, root: restoredL3Root, tempRoot: restoredL3Scratch, key
+      });
+      const chunks = [];
+      for await (const chunk of decrypted) chunks.push(chunk);
+      assert.deepEqual(Buffer.concat(chunks), expectedPlaintext,
+        'restored L3 object must authenticate and decrypt using its retained ' + description);
+    }
+    assert.deepEqual(
+      (await import('node:fs/promises')).readdir
+        ? (await import('node:fs/promises')).readdir(restoredL3Root)
+        : [],
+      [legacyL3Object.objectKey, oldVersionedL3Object.objectKey, activeVersionedL3Object.objectKey].sort(),
+      'restored L3 archive must contain the exact three authenticated synthetic objects'
+    );
     assert.equal(await readFile(path.join(restoredMedia, '.vow-restore-pending'), 'utf8'), '',
       'the multi-volume restore root must remain blocked pending privacy reconciliation');
   } finally {
