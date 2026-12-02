@@ -56,3 +56,54 @@ test('backup retention takes an exclusive lease and restore holds a shared lease
  assert.match(backup,/RETENTION_LOCK="\$BACKUP_ROOT\/\.bundle-retention\.lock"/);
  assert.match(restore,/RETENTION_LOCK="\$\(dirname -- "\$BUNDLE_DIR"\)\/\.bundle-retention\.lock"/);
 });
+
+test('real flock processes mutually exclude retention and restore on the shared lock inode',async()=>{
+ const {spawn,spawnSync}=await import('node:child_process');
+ const {stat}=await import('node:fs/promises');
+ const {setTimeout:delay}=await import('node:timers/promises');
+ const root=await mkdtemp(path.join(os.tmpdir(),'vow-retention-flock-'));
+ let holder;
+ try{
+  const bundle=path.join(root,'snapshot-1');
+  await mkdir(bundle);
+  const backupLock=path.join(root,'.bundle-retention.lock');
+  const restoreLock=path.join(path.dirname(bundle),'.bundle-retention.lock');
+  await writeFile(backupLock,'');
+  const [backupStat,restoreStat]=await Promise.all([stat(backupLock),stat(restoreLock)]);
+  assert.equal(backupLock,restoreLock);
+  assert.equal(backupStat.dev,restoreStat.dev);
+  assert.equal(backupStat.ino,restoreStat.ino);
+
+  async function hold(mode){
+   const marker=path.join(root,`ready-${mode}`);
+   holder=spawn('flock',[mode,backupLock,'-c',`touch '${marker}'; sleep 0.5`],{stdio:'ignore'});
+   let ready=false;
+   for(let attempt=0;attempt<100;attempt++){
+    try{await readFile(marker);ready=true;break;}catch{}
+    if(holder.exitCode!==null)break;
+    await delay(10);
+   }
+   assert.equal(ready,true,`flock ${mode} holder did not acquire its lock`);
+   return marker;
+  }
+  const sharedMarker=await hold('-s');
+  const exclusiveWhileShared=spawnSync('flock',['-n','-x',restoreLock,'-c','true'],{encoding:'utf8'});
+  assert.equal(exclusiveWhileShared.status,1,exclusiveWhileShared.stderr);
+  await new Promise((resolve,reject)=>holder.once('exit',code=>code===0?resolve():reject(new Error(`shared flock exited ${code}`))));
+  holder=null;
+  const exclusiveMarker=await hold('-x');
+  const sharedWhileExclusive=spawnSync('flock',['-n','-s',backupLock,'-c','true'],{encoding:'utf8'});
+  assert.equal(sharedWhileExclusive.status,1,sharedWhileExclusive.stderr);
+  await new Promise((resolve,reject)=>holder.once('exit',code=>code===0?resolve():reject(new Error(`exclusive flock exited ${code}`))));
+  holder=null;
+  assert.ok(sharedMarker.endsWith('ready--s'));
+  assert.ok(exclusiveMarker.endsWith('ready--x'));
+  const sharedAfterRelease=spawnSync('flock',['-n','-s',backupLock,'-c','true'],{encoding:'utf8'});
+  const exclusiveAfterRelease=spawnSync('flock',['-n','-x',restoreLock,'-c','true'],{encoding:'utf8'});
+  assert.equal(sharedAfterRelease.status,0,sharedAfterRelease.stderr);
+  assert.equal(exclusiveAfterRelease.status,0,exclusiveAfterRelease.stderr);
+ }finally{
+  if(holder&&holder.exitCode===null){holder.kill('SIGTERM');await new Promise(resolve=>holder.once('exit',resolve));}
+  await rm(root,{recursive:true,force:true});
+ }
+});
