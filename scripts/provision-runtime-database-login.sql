@@ -98,6 +98,10 @@ SELECT CASE
           )
           AND NOT EXISTS (SELECT 1 FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
                            WHERE n.nspname <> 'information_schema' AND n.nspname NOT LIKE 'pg_%'
+                             AND p.oid NOT IN (
+                               to_regprocedure('public.identity_l3_current_decision(uuid)'),
+                               to_regprocedure('public.identity_l3_has_active_approval(uuid)')
+                             )
                              AND has_function_privilege('vow_app_runtime_login', p.oid, 'EXECUTE'))
           AND NOT EXISTS (SELECT 1 FROM pg_default_acl d
                            CROSS JOIN LATERAL aclexplode(d.defaclacl) acl
