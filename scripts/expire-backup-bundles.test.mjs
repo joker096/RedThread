@@ -41,3 +41,18 @@ test('preserves an authenticated old bundle containing unmanifested files',async
   assert.equal(await readFile(extra,'utf8'),'must not be recursively deleted');
  }finally{await rm(root,{recursive:true,force:true});}
 });
+
+test('backup retention takes an exclusive lease and restore holds a shared lease before validation',async()=>{
+ const [backup,restore]=await Promise.all([
+  readFile(new URL('./backup-bundle.sh',import.meta.url),'utf8'),
+  readFile(new URL('./restore-bundle.sh',import.meta.url),'utf8')
+ ]);
+ const backupLock=backup.indexOf('flock -x 8 env');
+ const restoreLock=restore.indexOf('flock -s 8');
+ const restoreManifest=restore.indexOf('sha256sum --check --status manifest.sha256');
+ assert.ok(backupLock>backup.indexOf('complete=1'));
+ assert.ok(restoreLock>restore.indexOf('BUNDLE_DIR="$(cd -- "$BACKUP_BUNDLE_DIR" && pwd -P)"'));
+ assert.ok(restoreLock<restoreManifest);
+ assert.match(backup,/RETENTION_LOCK="\$BACKUP_ROOT\/\.bundle-retention\.lock"/);
+ assert.match(restore,/RETENTION_LOCK="\$\(dirname -- "\$BUNDLE_DIR"\)\/\.bundle-retention\.lock"/);
+});
