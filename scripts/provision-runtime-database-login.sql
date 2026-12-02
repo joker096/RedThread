@@ -72,9 +72,30 @@ SELECT CASE
                              AND (has_table_privilege('vow_app_runtime_login', c.oid, 'TRUNCATE')
                                OR has_table_privilege('vow_app_runtime_login', c.oid, 'REFERENCES')
                                OR has_table_privilege('vow_app_runtime_login', c.oid, 'TRIGGER')))
-          AND NOT EXISTS (SELECT 1 FROM pg_class c
-                           WHERE c.relkind = 'S'
-                             AND has_sequence_privilege('vow_app_runtime_login', c.oid, 'UPDATE'))
+          AND NOT EXISTS (
+            SELECT 1
+              FROM pg_class c
+              CROSS JOIN LATERAL aclexplode(COALESCE(c.relacl, acldefault('S', c.relowner))) acl
+             WHERE c.relkind = 'S'
+               AND acl.grantee IN (
+                 (SELECT oid FROM pg_roles WHERE rolname = 'vow_app_runtime_login'),
+                 (SELECT oid FROM pg_roles WHERE rolname = 'vow_app_runtime'),
+                 0::oid
+               )
+               AND acl.privilege_type = 'UPDATE'
+          )
+          AND NOT EXISTS (
+            SELECT 1
+              FROM pg_default_acl d
+              CROSS JOIN LATERAL aclexplode(d.defaclacl) acl
+             WHERE d.defaclobjtype = 'S'
+               AND acl.grantee IN (
+                 (SELECT oid FROM pg_roles WHERE rolname = 'vow_app_runtime_login'),
+                 (SELECT oid FROM pg_roles WHERE rolname = 'vow_app_runtime'),
+                 0::oid
+               )
+               AND acl.privilege_type = 'UPDATE'
+          )
           AND NOT EXISTS (SELECT 1 FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
                            WHERE n.nspname <> 'information_schema' AND n.nspname NOT LIKE 'pg_%'
                              AND has_function_privilege('vow_app_runtime_login', p.oid, 'EXECUTE'))
