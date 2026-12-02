@@ -6,10 +6,17 @@ import path from 'node:path';
 import { runPrivateVoiceIntroPurge } from './process-private-voice-intro-purge.js';
 
 test('voice intro purge refuses to run when the persistent storage mount is missing', async () => {
-  await assert.rejects(
-    () => runPrivateVoiceIntroPurge({ storageRoot: path.join(os.tmpdir(), 'vow-missing-voice-volume-' + process.pid), pool: {} }),
-    /not a directory|ENOENT/
-  );
+  const previousNodeEnv = process.env.NODE_ENV;
+  process.env.NODE_ENV = 'production';
+  try {
+    await assert.rejects(
+      () => runPrivateVoiceIntroPurge({ storageRoot: path.join(os.tmpdir(), 'vow-missing-voice-volume-' + process.pid), pool: {} }),
+      /private_media_storage_mount_missing/
+    );
+  } finally {
+    if (previousNodeEnv === undefined) delete process.env.NODE_ENV;
+    else process.env.NODE_ENV = previousNodeEnv;
+  }
 });
 
 test('voice intro purge refuses a symlink as the private storage root', async () => {
