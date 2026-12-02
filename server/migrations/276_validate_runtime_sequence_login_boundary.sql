@@ -1,5 +1,5 @@
 -- Recheck sequence UPDATE privileges for the actual runtime LOGIN without
--- calling has_sequence_privilege() over a catalog scan. PostgreSQL may evaluate
+-- calling a scalar sequence-privilege function over a catalog scan. PostgreSQL may evaluate
 -- scalar privilege functions before a relkind filter, passing non-sequence OIDs.
 -- Include PUBLIC, the login and its only permitted inherited group, and future
 -- sequence default ACLs so a later migration cannot silently widen the boundary.
