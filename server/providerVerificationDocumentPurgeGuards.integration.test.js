@@ -63,6 +63,16 @@ test('provider verification document pointers survive direct and cascading delet
       await client.query('ROLLBACK TO SAVEPOINT before_rejected_provider_document_locator_update');
       await client.query('RELEASE SAVEPOINT before_rejected_provider_document_locator_update');
     }
+    await client.query('SAVEPOINT before_rejected_provider_owner_transfer');
+    await assert.rejects(
+      client.query('UPDATE partner_providers SET user_id = $2 WHERE id = $1', [providerId, randomUUID()]),
+      error => error.code === '55000' &&
+        error.constraint === 'provider_verification_document_purge_required',
+      'provider ownership must not transfer while identity documents remain attached'
+    );
+    await client.query('ROLLBACK TO SAVEPOINT before_rejected_provider_owner_transfer');
+    await client.query('RELEASE SAVEPOINT before_rejected_provider_owner_transfer');
+
     const preservedLocator = await client.query(
       'SELECT provider_id, private_storage_key, review_status FROM provider_verification_documents WHERE id = $1',
       [documentId]
