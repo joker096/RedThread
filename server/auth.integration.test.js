@@ -4770,8 +4770,8 @@ test('auth API supports registration, session lookup, logout and login', {
         'billing status must not disclose deleted account entitlements to a stale session');
       assert.ok([401, 402, 403].includes(staleProfileSearch.status),
         'profile search must not disclose discovery results to a deleted or feature-gated account');
-      assert.ok([401, 409].includes(staleUnblock.status),
-        'a stale session must be rejected after account deletion or while deletion is pending');
+      assert.equal(staleUnblock.status, 409,
+        'a stale session must be rejected with account_deletion_pending while deletion is pending');
       assert.ok([401, 402].includes(staleUnlike.status),
         'a stale session must not mutate likes after account deletion');
       const staleLoginSessions = await deletionSafetyDb.query(
