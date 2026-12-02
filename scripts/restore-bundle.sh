@@ -9,6 +9,7 @@ SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
 : "${RESTORE_OWNER_ROLE:?Set RESTORE_OWNER_ROLE to the dedicated NOLOGIN owner role}"
 : "${RESTORE_DESTINATION:?Set RESTORE_DESTINATION to a new isolated media directory}"
 command -v sha256sum >/dev/null 2>&1 || { echo "sha256sum is required" >&2; exit 1; }
+command -v flock >/dev/null 2>&1 || { echo "flock is required to coordinate backup restore and retention" >&2; exit 1; }
 if [[ ! -d "$BACKUP_BUNDLE_DIR" || -L "$BACKUP_BUNDLE_DIR" ]]; then
   echo "backup bundle must be a real directory, not a symlink" >&2
   exit 1
