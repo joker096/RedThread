@@ -111,13 +111,27 @@ BEGIN
     RAISE EXCEPTION 'vow_app_runtime_login has non-DML table privileges';
   END IF;
 
+  -- Inspect ACL entries only on sequence catalog rows. Do not call
+  -- has_sequence_privilege() in a planner-filtered catalog scan: PostgreSQL
+  -- may evaluate it for a non-sequence OID before applying relkind = 'S'.
   IF EXISTS (
     SELECT 1
       FROM pg_class c
+      CROSS JOIN LATERAL aclexplode(
+        COALESCE(c.relacl, acldefault('S', c.relowner))
+      ) acl
      WHERE c.relkind = 'S'
-       AND has_sequence_privilege(login_oid, c.oid, 'UPDATE')
+       AND acl.grantee IN (login_oid, runtime_oid, 0::oid)
+       AND acl.privilege_type = 'UPDATE'
+  ) OR EXISTS (
+    SELECT 1
+      FROM pg_default_acl d
+      CROSS JOIN LATERAL aclexplode(d.defaclacl) acl
+     WHERE d.defaclobjtype = 'S'
+       AND acl.grantee IN (login_oid, runtime_oid, 0::oid)
+       AND acl.privilege_type = 'UPDATE'
   ) THEN
-    RAISE EXCEPTION 'vow_app_runtime_login has sequence UPDATE privilege';
+    RAISE EXCEPTION 'vow_app_runtime_login has effective sequence UPDATE privilege';
   END IF;
 
   IF EXISTS (
