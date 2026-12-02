@@ -22,7 +22,11 @@ test('privacy recovery evidence and delivery queues reject TRUNCATE CASCADE', {
     'private_photo_purge_queue',
     'private_voice_intro_purge_queue',
     'gift_address_drafts',
-    'gift_address_vault_entries'
+    'gift_address_vault_entries',
+    // Provider-document keys are the only durable locators for external
+    // private objects; protect both the child table and its CASCADE parent.
+    'provider_verification_documents',
+    'partner_providers'
   ];
   try {
     await client.query('BEGIN');
