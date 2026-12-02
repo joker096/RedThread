@@ -47,7 +47,8 @@ BEGIN
          to_regprocedure('public.identity_l3_current_decision(uuid)'),
          to_regprocedure('public.identity_l3_has_active_approval(uuid)')
        )
-       AND has_function_privilege(runtime_oid, p.oid, 'EXECUTE')
+       AND (has_function_privilege(runtime_oid, p.oid, 'EXECUTE')
+            OR (login_oid IS NOT NULL AND has_function_privilege(login_oid, p.oid, 'EXECUTE')))
   ) THEN
     RAISE EXCEPTION 'runtime_has_unreviewed_application_function_execute';
   END IF;
