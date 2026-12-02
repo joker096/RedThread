@@ -131,7 +131,7 @@ test('photo purge runner rejects a symlinked storage root and accepts a real dir
     await symlink(realRoot, linkedRoot, 'dir');
     await assert.rejects(
       runPrivatePhotoPurge({ storageRoot: linkedRoot, pool }),
-      /not a real directory/
+      /private_media_storage_root_unsafe/
     );
     const summary = await runPrivatePhotoPurge({ storageRoot: realRoot, pool });
     assert.deepEqual(summary, { scanned: 0, deleted: 0, retried: 0, failures: 0 });
