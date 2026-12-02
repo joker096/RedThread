@@ -112,7 +112,7 @@ BEGIN
   END IF;
 
   -- Inspect ACL entries only on sequence catalog rows. Do not call
-  -- has_sequence_privilege() in a planner-filtered catalog scan: PostgreSQL
+  -- a scalar sequence-privilege function in a planner-filtered catalog scan: PostgreSQL
   -- may evaluate it for a non-sequence OID before applying relkind = 'S'.
   IF EXISTS (
     SELECT 1
