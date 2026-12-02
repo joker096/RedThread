@@ -108,7 +108,9 @@ test('runtime login provisioning uses an interactive password prompt and grants 
   assert.match(provision, /has_database_privilege[\s\S]*'TEMP'/);
   assert.match(provision, /has_schema_privilege[\s\S]*'CREATE'/);
   assert.match(provision, /has_table_privilege[\s\S]*'TRUNCATE'/);
-  assert.match(provision, /has_sequence_privilege[\s\S]*'UPDATE'/);
+  assert.match(provision, /aclexplode\(COALESCE\(c\.relacl, acldefault\('S', c\.relowner\)\)\)[\s\S]*acl\.privilege_type = 'UPDATE'/);
+  assert.match(provision, /pg_default_acl[\s\S]*defaclobjtype = 'S'[\s\S]*acl\.privilege_type = 'UPDATE'/);
+  assert.doesNotMatch(provision, /has_sequence_privilege/);
   assert.match(provision, /n\.nspname <> 'information_schema'[\s\S]*n\.nspname NOT LIKE 'pg_%'[\s\S]*has_function_privilege\('vow_app_runtime_login'[\s\S]*'EXECUTE'/);
   assert.match(provision, /pg_default_acl[\s\S]*acl\.grantee = 0::oid[\s\S]*'EXECUTE'/);
   assert.doesNotMatch(provision, /POSTGRES_PASSWORD|VOW_RUNTIME_DATABASE_URL/);
