@@ -8,17 +8,22 @@ const digest=b=>createHash('sha256').update(b).digest('hex');
 async function syncBackupRoot(root){const handle=await open(root,'r');try{await handle.sync();}finally{await handle.close();}}
 async function readRegular(file,maxBytes=1048576){const s=await lstat(file);if(!s.isFile()||s.isSymbolicLink()||s.nlink!==1||s.size>maxBytes)throw Error('backup_bundle_file_not_regular_or_too_large');return readFile(file);}
 async function hashRegular(file){const s=await lstat(file);if(!s.isFile()||s.isSymbolicLink()||s.nlink!==1)throw Error('backup_bundle_file_not_regular');const h=createHash('sha256');for await(const chunk of createReadStream(file))h.update(chunk);return h.digest('hex');}
-async function assertNoHardlinkedFiles(dir){
+async function collectBundleEntries(dir,root=dir,entries=new Set()){
  for(const name of await readdir(dir)){
   const file=path.join(dir,name),info=await lstat(file);
+  const relative=path.relative(root,file).split(path.sep).join('/');
   if(info.isSymbolicLink())throw Error('backup_bundle_symlink_entry');
-  if(info.isDirectory())await assertNoHardlinkedFiles(file);
-  else if(!info.isFile())throw Error('backup_bundle_entry_not_regular');
+  if(info.isDirectory()){
+   entries.add(relative+'/');
+   await collectBundleEntries(file,root,entries);
+  }else if(!info.isFile())throw Error('backup_bundle_entry_not_regular');
   else if(info.nlink!==1)throw Error('backup_bundle_hardlinked_file');
+  else entries.add(relative);
  }
+ return entries;
 }
 async function verifyBundle(dir,name,secret){
- await assertNoHardlinkedFiles(dir);
+ const actualEntries=await collectBundleEntries(dir);
  const manifest=await readRegular(path.join(dir,'manifest.txt'),1048576), sig=await readRegular(path.join(dir,'manifest.hmac'),128), sums=await readRegular(path.join(dir,'manifest.sha256'),4096);
  const map=new Map();for(const line of sums.toString().trimEnd().split('\n')){const m=line.match(/^([a-f0-9]{64})  (manifest\.txt|manifest\.hmac)$/i);if(!m||map.has(m[2]))throw Error('manifest_checksum_invalid');map.set(m[2],m[1].toLowerCase());}
  if(map.size!==2||map.get('manifest.txt')!==digest(manifest)||map.get('manifest.hmac')!==digest(sig))throw Error('manifest_checksum_mismatch');
@@ -27,11 +32,19 @@ async function verifyBundle(dir,name,secret){
  const text=manifest.toString();if(!text.endsWith('\n'))throw Error('manifest_malformed');
  const fields=new Map();for(const line of text.trimEnd().split('\n')){const i=line.indexOf('=');if(i<1||fields.has(line.slice(0,i)))throw Error('manifest_malformed');fields.set(line.slice(0,i),line.slice(i+1));}
  if(fields.get('format')!=='vow-backup-bundle-v4'||fields.get('snapshot_id')!==name||fields.get('snapshot_consistency')!=='writer_quiesced')throw Error('manifest_identity_invalid');
- for(const [fk,hk] of ARTIFACTS){const rel=fields.get(fk),want=fields.get(hk);if(!rel||path.isAbsolute(rel)||rel.split(/[\\/]/).some(x=>!x||x==='.'||x==='..')||!HASH.test(want||''))throw Error('artifact_manifest_invalid');
+ const expectedEntries=new Set(['manifest.txt','manifest.hmac','manifest.sha256']),artifactPaths=new Set();
+ for(const [fk,hk] of ARTIFACTS){const rel=fields.get(fk),want=fields.get(hk);if(!rel||rel.includes('\\\\')||path.isAbsolute(rel)||rel.split('/').some(x=>!x||x==='.'||x==='..')||!HASH.test(want||''))throw Error('artifact_manifest_invalid');
+  if(artifactPaths.has(rel))throw Error('artifact_manifest_duplicate_path');
+  artifactPaths.add(rel);
+  const segments=rel.split('/');
+  for(let i=1;i<segments.length;i++)expectedEntries.add(segments.slice(0,i).join('/')+'/');
+  expectedEntries.add(rel);
+  expectedEntries.add(rel+'.sha256');
   const file=path.resolve(dir,rel);if(!file.startsWith(dir+path.sep))throw Error('artifact_path_invalid');const parent=await lstat(path.dirname(file));if(!parent.isDirectory()||parent.isSymbolicLink())throw Error('artifact_parent_invalid');
   const actualHash=await hashRegular(file);if(actualHash!==want.toLowerCase())throw Error('artifact_digest_mismatch');
   const side=(await readRegular(file+'.sha256',4096)).toString().trim().match(/^([a-f0-9]{64})  ([^/\\]+)$/i);if(!side||side[1].toLowerCase()!==actualHash||side[2]!==path.basename(file))throw Error('artifact_sidecar_invalid');
  }
+ if(actualEntries.size!==expectedEntries.size||[...actualEntries].some(entry=>!expectedEntries.has(entry)))throw Error('backup_bundle_unexpected_entry');
 }
 export async function expireCompletedBackupBundles({backupRoot,retentionDays=30,manifestSecret,currentSnapshotId=null,now=Date.now(),syncDirectory=syncBackupRoot}){
  if(typeof backupRoot!=='string'||!backupRoot||!Number.isSafeInteger(retentionDays)||retentionDays<1||typeof manifestSecret!=='string'||manifestSecret.length<32||!Number.isFinite(now)||(currentSnapshotId!==null&&!ID.test(currentSnapshotId)))throw TypeError('backup_bundle_retention_input_invalid');
