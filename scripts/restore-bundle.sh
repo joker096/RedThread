@@ -14,6 +14,15 @@ if [[ ! -d "$BACKUP_BUNDLE_DIR" || -L "$BACKUP_BUNDLE_DIR" ]]; then
   exit 1
 fi
 BUNDLE_DIR="$(cd -- "$BACKUP_BUNDLE_DIR" && pwd -P)"
+# Hold a shared lease from before manifest validation until all restore inputs
+# have been copied into private staging. Retention takes the same lock exclusively.
+RETENTION_LOCK="$(dirname -- "$BUNDLE_DIR")/.bundle-retention.lock"
+if [[ ! -f "$RETENTION_LOCK" || -L "$RETENTION_LOCK" || "$(stat -c '%h' -- "$RETENTION_LOCK")" != "1" ]]; then
+  echo "backup bundle retention lock is missing or unsafe; refusing concurrent restore/retention" >&2
+  exit 1
+fi
+exec 8<> "$RETENTION_LOCK"
+flock -s 8
 for file in "$BUNDLE_DIR/manifest.txt" "$BUNDLE_DIR/manifest.sha256" "$AGE_IDENTITY_FILE"; do
   if [[ ! -f "$file" || -L "$file" ]]; then
     echo "bundle manifest and age identity must be regular non-symlink files" >&2
