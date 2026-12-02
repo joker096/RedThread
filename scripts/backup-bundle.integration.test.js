@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { createHash, createHmac, randomUUID } from 'node:crypto';
 import { createServer } from 'node:http';
 import os from 'node:os';
@@ -430,9 +430,7 @@ test('backup artifact pair restores PostgreSQL and private media into isolated s
         'restored L3 object must authenticate and decrypt using its retained ' + description);
     }
     assert.deepEqual(
-      (await import('node:fs/promises')).readdir
-        ? (await import('node:fs/promises')).readdir(restoredL3Root)
-        : [],
+      (await readdir(restoredL3Root)).sort(),
       [legacyL3Object.objectKey, oldVersionedL3Object.objectKey, activeVersionedL3Object.objectKey].sort(),
       'restored L3 archive must contain the exact three authenticated synthetic objects'
     );
