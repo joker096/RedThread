@@ -52,6 +52,7 @@ test('runtime database role migration grants DML but not ownership, DDL or trunc
   const migration = await readFile(new URL('server/migrations/271_create_runtime_database_role.sql', root), 'utf8');
   const boundary = await readFile(new URL('server/migrations/272_validate_runtime_database_role_boundary.sql', root), 'utf8');
   const loginBoundary = await readFile(new URL('server/migrations/273_validate_runtime_login_effective_boundary.sql', root), 'utf8');
+  const auditBoundary = await readFile(new URL('server/migrations/275_restrict_operator_requeue_audit_runtime_access.sql', root), 'utf8');
   assert.match(migration, /CREATE ROLE vow_app_runtime NOLOGIN NOINHERIT/);
   assert.match(migration, /GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES/);
   assert.match(migration, /GRANT USAGE, SELECT ON ALL SEQUENCES/);
@@ -71,6 +72,9 @@ test('runtime database role migration grants DML but not ownership, DDL or trunc
   assert.match(boundary, /REVOKE EXECUTE ON FUNCTIONS FROM PUBLIC/);
   assert.match(boundary, /effective function EXECUTE privilege/);
   assert.match(boundary, /has_function_privilege[\s\S]*can execute SECURITY DEFINER functions/);
+  assert.match(auditBoundary, /REVOKE ALL PRIVILEGES ON TABLE public\\.privacy_recovery_operator_requeue_audit[\\s\\S]*FROM PUBLIC, vow_app_runtime/);
+  assert.match(auditBoundary, /vow_app_runtime_login/);
+  assert.match(auditBoundary, /has_any_column_privilege/);
   assert.match(loginBoundary, /vow_app_runtime_login/);
   assert.match(loginBoundary, /unexpected role membership/);
   assert.match(loginBoundary, /is granted to another role/);
@@ -210,6 +214,19 @@ test('migrated runtime role is DML-only and receives default privileges', {
     );
     assert.equal(Number(tablePrivileges.rows[0].missing_dml), 0);
     assert.equal(Number(tablePrivileges.rows[0].truncate_grants), 0);
+    const auditAccess = await client.query(
+      `SELECT
+         has_table_privilege('vow_app_runtime', 'public.privacy_recovery_operator_requeue_audit', 'SELECT') AS group_select,
+         has_table_privilege('vow_app_runtime', 'public.privacy_recovery_operator_requeue_audit', 'INSERT') AS group_insert,
+         has_table_privilege('vow_app_runtime', 'public.privacy_recovery_operator_requeue_audit', 'UPDATE') AS group_update,
+         has_table_privilege('vow_app_runtime', 'public.privacy_recovery_operator_requeue_audit', 'DELETE') AS group_delete,
+         has_table_privilege('vow_app_runtime_login', 'public.privacy_recovery_operator_requeue_audit', 'SELECT') AS login_select,
+         has_table_privilege('vow_app_runtime_login', 'public.privacy_recovery_operator_requeue_audit', 'INSERT') AS login_insert,
+         has_table_privilege('vow_app_runtime_login', 'public.privacy_recovery_operator_requeue_audit', 'UPDATE') AS login_update,
+         has_table_privilege('vow_app_runtime_login', 'public.privacy_recovery_operator_requeue_audit', 'DELETE') AS login_delete`
+    );
+    assert.deepEqual(Object.values(auditAccess.rows[0]), Array(8).fill(false),
+      'runtime group and login must not read or forge operator requeue audit rows');
     const sequencePrivileges = await client.query(
       `SELECT
          (SELECT count(*) * 2 FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
