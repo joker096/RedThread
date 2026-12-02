@@ -59,3 +59,37 @@ CREATE TRIGGER partner_provider_owner_document_guard
 
 COMMENT ON FUNCTION prevent_provider_owner_change_with_documents() IS
   'Prevents transferring a provider identity to another account while private verification documents remain attached.';
+
+-- PostgreSQL's FK cascade path must not be the only line of defence for the
+-- external object pointer. Reject deletion of the provider row itself while
+-- documents remain, including when that provider row is deleted by a user
+-- account's ON DELETE CASCADE. This makes the invariant explicit at the
+-- parent boundary rather than relying on child-trigger behavior in a cascade.
+CREATE OR REPLACE FUNCTION prevent_provider_delete_with_documents()
+RETURNS trigger
+LANGUAGE plpgsql
+AS $provider_delete_guard$
+BEGIN
+  IF EXISTS (
+    SELECT 1
+      FROM provider_verification_documents
+     WHERE provider_id = OLD.id
+  ) THEN
+    RAISE EXCEPTION
+      'provider deletion requires purging attached verification documents'
+      USING ERRCODE = '55000',
+            CONSTRAINT = 'provider_verification_document_purge_required';
+  END IF;
+  RETURN OLD;
+END;
+$provider_delete_guard$;
+
+DROP TRIGGER IF EXISTS partner_provider_document_delete_guard
+  ON partner_providers;
+CREATE TRIGGER partner_provider_document_delete_guard
+  BEFORE DELETE ON partner_providers
+  FOR EACH ROW
+  EXECUTE FUNCTION prevent_provider_delete_with_documents();
+
+COMMENT ON FUNCTION prevent_provider_delete_with_documents() IS
+  'Prevents direct or cascaded provider deletion while private verification document pointers remain.';
