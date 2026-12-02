@@ -24,6 +24,7 @@ if [[ ! -d "$PRIVACY_RECOVERY_WRITER_LOCK_FILE.maintenance" ||
   exit 75
 fi
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
+command -v flock >/dev/null 2>&1 || { echo "flock is required for safe backup retention" >&2; exit 1; }
 : "${DATABASE_URL:?Set DATABASE_URL through your deployment secret manager}"
 : "${PHOTO_STORAGE_DIR:?Set PHOTO_STORAGE_DIR to the mounted private photo volume}"
 : "${VOICE_INTRO_STORAGE_DIR:?Set VOICE_INTRO_STORAGE_DIR to the mounted private voice volume}"
