@@ -28,3 +28,34 @@ CREATE TRIGGER provider_verification_document_locator_guard
 
 COMMENT ON FUNCTION prevent_provider_verification_document_locator_mutation() IS
   'Fail-closed guard: provider document storage keys and owner links cannot change until the previous external object can be durably queued and physically purged.';
+
+-- Reassigning a provider account while identity documents remain attached
+-- would silently transfer the verification evidence to another user.
+CREATE OR REPLACE FUNCTION prevent_provider_owner_change_with_documents()
+RETURNS trigger
+LANGUAGE plpgsql
+AS $provider_owner_guard$
+BEGIN
+  IF NEW.user_id IS DISTINCT FROM OLD.user_id AND EXISTS (
+    SELECT 1
+      FROM provider_verification_documents
+     WHERE provider_id = OLD.id
+  ) THEN
+    RAISE EXCEPTION
+      'provider ownership changes require purging attached verification documents'
+      USING ERRCODE = '55000',
+            CONSTRAINT = 'provider_verification_document_purge_required';
+  END IF;
+  RETURN NEW;
+END;
+$provider_owner_guard$;
+
+DROP TRIGGER IF EXISTS partner_provider_owner_document_guard
+  ON partner_providers;
+CREATE TRIGGER partner_provider_owner_document_guard
+  BEFORE UPDATE OF user_id ON partner_providers
+  FOR EACH ROW
+  EXECUTE FUNCTION prevent_provider_owner_change_with_documents();
+
+COMMENT ON FUNCTION prevent_provider_owner_change_with_documents() IS
+  'Prevents transferring a provider identity to another account while private verification documents remain attached.';
