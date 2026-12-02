@@ -1,6 +1,6 @@
 # Privacy recovery ledger
 
-Status: architecture selected for implementation; not provisioned or production-ready.
+Status: Worker/D1 source, API append integration, and encrypted export tooling are implemented in the repository; the external Worker/D1 resource, secrets, and off-site export destination are not provisioned or production-ready.
 
 ## Decision
 
@@ -67,14 +67,14 @@ A restored database and all restored private media remain isolated. Fetch every 
 
 Fail closed if the manifest, ledger, keys, media snapshot IDs, event pagination, or replay verification is missing or inconsistent. Record the final ledger sequence and a signed restore attestation. Only then may an operator explicitly release the restored environment.
 
-## Required implementation and acceptance tests
+## Provisioning and remaining acceptance tests
 
-- Deployable Worker source, D1 schema/migrations, local deterministic tests and a documented deployment command.
-- HMAC authentication, timestamp skew rejection, request-size/schema allowlists, idempotency, immutable rows, authenticated paginated export and watermark.
-- API integration for account erasure, voice-intro consent withdrawal and clip erasure, private-photo erasure, L3 withdrawal, ad-consent revocation, gift-order consent withdrawal, and explicit gift-address-draft consent withdrawal. Each explicit ACK-gated operation must receive the remote acknowledgement before its PostgreSQL mutation and must require the Ledger in Production. Database-enforced automatic gift-address-draft withdrawals are committed with a local restricted intent and delivered through the transactional outbox; they must never block an urgent safety transition on remote availability.
+- Provision the external Worker and D1 database, apply the schema/migrations in order, deploy the repository Worker, and run the local deterministic Worker tests.
+- Verify the deployed HMAC authentication, timestamp skew rejection, request-size/schema allowlists, idempotency, immutable rows, authenticated paginated export and watermark with synthetic events.
+- Verify the existing API integration for the supported explicit privacy mutations using synthetic accounts and failure injection. Each ACK-gated operation must receive remote acknowledgement before its PostgreSQL mutation and require the Ledger in Production. Database-enforced automatic gift-address-draft withdrawals use a local restricted intent and transactional outbox; they must never block an urgent safety transition on remote availability.
 - Failure tests: remote unavailable, quota exceeded, invalid HMAC, stale timestamp, duplicate event, conflicting duplicate, DB rollback after remote acknowledgement, partial replay, replay retry, missing page, invalid sequence, wrong pseudonym key, and restore with post-snapshot erasure/withdrawal.
 - End-to-end restore drill: create snapshot, perform erasure and each consent withdrawal, restore the older snapshot in an isolated disposable database, replay ledger events, and prove deleted accounts remain inaccessible, consent remains withdrawn, media remains unavailable, and replay can be repeated safely.
-- Export the ledger to a separately controlled offsite destination and prove a restore from that export. Cloudflare D1 alone is not sufficient evidence of provider-independent disaster recovery.
+- Configure an independently controlled off-site export destination and prove a restore from that export. Cloudflare D1 alone is not sufficient evidence of provider-independent disaster recovery.
 
 ## Operational boundary
 
