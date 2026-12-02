@@ -26,7 +26,7 @@ This document records the domain-level constraints and current disposition of th
 
 ## Replay release gates
 
-A future executor must refuse the entire batch unless all of the following are true:
+The isolated coordinator must refuse the selected range unless all of the following are true:
 
 1. The source export signature/checksum, sequence range, event IDs, schema versions, timestamps, and snapshot watermark have been verified.
 2. The target database is a newly restored, isolated, non-production environment, with no public ingress, background workers, payment webhooks, or outbound notifications enabled.
@@ -87,7 +87,7 @@ Enforce uniqueness on both event ID and ledger sequence. Prevent UPDATE/DELETE w
 - A failed purge worker leaves its queue row retryable; replay never attempts direct file deletion.
 - The test suite uses disposable PostgreSQL and temporary private-media roots only. No VPS, external ledger, Paddle, webhook, or production resource is involved.
 
-The executor remains restricted to isolated, non-production restores. `account_erasure_requested` is the remaining explicitly unsupported event: it returns `manual_reconciliation_required` and blocks the whole selected range before any write. Advertising consent is replayed as a conservative master opt-out. Gift-order withdrawal is replayed only when the restored order is still recipient-accepted/address-verified, not dispatched, not previously withdrawn, and its payment state is `not_started`, `failed`, or `voided`; the executor never calls Paddle or invents a refund/void result. Host-wide writer isolation, an approved gift-audit identifier/retention design, provider-document physical purge, and exact-HEAD CI/browser/mobile/virtual-device checks remain release blockers.
+The executor remains restricted to isolated, non-production restores. `account_erasure_requested` is the remaining explicitly unsupported event: it returns `manual_reconciliation_required` and blocks the whole selected range before any write. Advertising consent is replayed as a conservative master opt-out. Gift-order withdrawal is replayed only when the restored order is still recipient-accepted/address-verified, not dispatched, not previously withdrawn, and its payment state is `not_started`, `failed`, or `voided`; the executor never calls Paddle or invents a refund/void result. Host-wide writer isolation, an approved gift-audit identifier/retention design, provider-document physical purge, and a successful exact-HEAD CI/browser/mobile/virtual-device verification remain release gates.
 
 
 ## Implemented first media-replay executor slice
@@ -105,7 +105,7 @@ The current coordinator and executor support photo erasure, voice-intro erasure,
 - inserts the matching digest receipt before commit;
 - rolls back all database changes on any validation or domain conflict.
 
-The executor never deletes a file, starts a worker, calls an external service, or activates itself on server startup. It requires an explicit isolated recovery caller to provide a database pool, mapping, pseudonym key and the corresponding mounted private-media root. A coordinator, archive-watermark validation, post-replay inventory comparison, and real PostgreSQL concurrency/rollback integration tests are still required before the recovery workflow can be considered ready.
+The executor never deletes a file, starts a worker, calls an external service, or activates itself on server startup. It requires an explicit isolated recovery caller to provide a database pool, mapping, pseudonym key and the corresponding mounted private-media root. Historical implementation checkpoint: when this executor slice was first introduced, the coordinator, archive-watermark validation, post-replay inventory comparison, and PostgreSQL concurrency/rollback tests were still outstanding. The current branch now contains the ordered isolated coordinator, target guard, read-only inventory verifier, immutable receipts, and PostgreSQL integration coverage. These repository components do not replace external host isolation, provider snapshot identity, unsupported-event reconciliation, or a complete end-to-end restore drill.
 
 
 ## Ordered isolated media coordinator
