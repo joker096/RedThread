@@ -72,7 +72,7 @@ test('runtime database role migration grants DML but not ownership, DDL or trunc
   assert.match(boundary, /REVOKE EXECUTE ON FUNCTIONS FROM PUBLIC/);
   assert.match(boundary, /effective function EXECUTE privilege/);
   assert.match(boundary, /has_function_privilege[\s\S]*can execute SECURITY DEFINER functions/);
-  assert.match(auditBoundary, /REVOKE ALL PRIVILEGES ON TABLE public\\.privacy_recovery_operator_requeue_audit[\\s\\S]*FROM PUBLIC, vow_app_runtime/);
+  assert.match(auditBoundary, /REVOKE ALL PRIVILEGES ON TABLE public\.privacy_recovery_operator_requeue_audit[\s\S]*FROM PUBLIC, vow_app_runtime/);
   assert.match(auditBoundary, /vow_app_runtime_login/);
   assert.match(auditBoundary, /has_any_column_privilege/);
   assert.match(loginBoundary, /vow_app_runtime_login/);
