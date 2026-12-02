@@ -82,7 +82,7 @@ test('runtime database role migration grants DML but not ownership, DDL or trunc
   assert.match(loginBoundary, /pg_has_role\(login_oid, c\.relowner, 'MEMBER'\)/);
   assert.match(loginBoundary, /pg_largeobject_metadata[\s\S]*lom\.lomowner/);
   assert.match(loginBoundary, /has_database_privilege\(login_oid[\s\S]*'TEMP'/);
-  assert.match(loginBoundary, /has_sequence_privilege\(login_oid[\s\S]*'UPDATE'/);
+  assert.match(loginBoundary, /aclexplode\([\s\S]*acldefault\('S', c\.relowner\)[\s\S]*sequence UPDATE privilege/);\n  assert.match(loginBoundary, /pg_default_acl[\s\S]*defaclobjtype = 'S'[\s\S]*sequence UPDATE privilege/);\n  assert.doesNotMatch(loginBoundary, /has_sequence_privilege/);
   assert.match(sequenceBoundary, /aclexplode\([\s\S]*acldefault\('S', c\.relowner\)[\s\S]*sequence UPDATE privilege/);
   assert.match(sequenceBoundary, /pg_default_acl[\s\S]*defaclobjtype = 'S'[\s\S]*future sequence UPDATE default privilege/);
   assert.doesNotMatch(sequenceBoundary, /has_sequence_privilege/);
