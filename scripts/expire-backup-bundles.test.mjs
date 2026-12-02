@@ -27,3 +27,17 @@ test('preserves an otherwise valid old backup bundle when any artifact is hardli
   await readFile(alias);
  }finally{await rm(root,{recursive:true,force:true});}
 });
+
+test('preserves an authenticated old bundle containing unmanifested files',async()=>{
+ const root=await mkdtemp(path.join(os.tmpdir(),'vow-retention-extra-entry-'));
+ try{
+  await fixture(root,'old_with_extra',{old:true});
+  const extra=path.join(root,'old_with_extra','private-photo','unmanifested-sensitive-data.bin');
+  await writeFile(extra,'must not be recursively deleted');
+  const result=await expireCompletedBackupBundles({backupRoot:root,retentionDays:30,manifestSecret:secret});
+  assert.equal(result.deleted,0);
+  assert.equal(result.preservedInvalid,1);
+  assert.equal(result.invalidReasons.backup_bundle_unexpected_entry,1);
+  assert.equal(await readFile(extra,'utf8'),'must not be recursively deleted');
+ }finally{await rm(root,{recursive:true,force:true});}
+});
