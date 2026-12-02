@@ -31,8 +31,8 @@ BEGIN
     RAISE EXCEPTION 'vow_app_runtime must not access the operator requeue audit directly';
   END IF;
 
-  IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'vow_app_runtime_login') AND (
-       has_table_privilege('vow_app_runtime_login', audit_table, 'SELECT')
+  IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'vow_app_runtime_login') THEN
+    IF has_table_privilege('vow_app_runtime_login', audit_table, 'SELECT')
        OR has_table_privilege('vow_app_runtime_login', audit_table, 'INSERT')
        OR has_table_privilege('vow_app_runtime_login', audit_table, 'UPDATE')
        OR has_table_privilege('vow_app_runtime_login', audit_table, 'DELETE')
@@ -41,9 +41,9 @@ BEGIN
        OR has_table_privilege('vow_app_runtime_login', audit_table, 'TRIGGER')
        OR has_any_column_privilege('vow_app_runtime_login', audit_table, 'SELECT')
        OR has_any_column_privilege('vow_app_runtime_login', audit_table, 'INSERT')
-       OR has_any_column_privilege('vow_app_runtime_login', audit_table, 'UPDATE')
-     ) THEN
-    RAISE EXCEPTION 'vow_app_runtime_login must not access the operator requeue audit directly';
+       OR has_any_column_privilege('vow_app_runtime_login', audit_table, 'UPDATE') THEN
+      RAISE EXCEPTION 'vow_app_runtime_login must not access the operator requeue audit directly';
+    END IF;
   END IF;
 END;
 $verify$;
