@@ -221,10 +221,18 @@ test('migrated runtime role is DML-only and receives default privileges', {
          has_table_privilege('vow_app_runtime', 'public.privacy_recovery_operator_requeue_audit', 'INSERT') AS group_insert,
          has_table_privilege('vow_app_runtime', 'public.privacy_recovery_operator_requeue_audit', 'UPDATE') AS group_update,
          has_table_privilege('vow_app_runtime', 'public.privacy_recovery_operator_requeue_audit', 'DELETE') AS group_delete,
-         has_table_privilege('vow_app_runtime_login', 'public.privacy_recovery_operator_requeue_audit', 'SELECT') AS login_select,
-         has_table_privilege('vow_app_runtime_login', 'public.privacy_recovery_operator_requeue_audit', 'INSERT') AS login_insert,
-         has_table_privilege('vow_app_runtime_login', 'public.privacy_recovery_operator_requeue_audit', 'UPDATE') AS login_update,
-         has_table_privilege('vow_app_runtime_login', 'public.privacy_recovery_operator_requeue_audit', 'DELETE') AS login_delete`
+         CASE WHEN EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'vow_app_runtime_login')
+            THEN has_table_privilege('vow_app_runtime_login', 'public.privacy_recovery_operator_requeue_audit', 'SELECT')
+            ELSE false END AS login_select,
+         CASE WHEN EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'vow_app_runtime_login')
+            THEN has_table_privilege('vow_app_runtime_login', 'public.privacy_recovery_operator_requeue_audit', 'INSERT')
+            ELSE false END AS login_insert,
+         CASE WHEN EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'vow_app_runtime_login')
+            THEN has_table_privilege('vow_app_runtime_login', 'public.privacy_recovery_operator_requeue_audit', 'UPDATE')
+            ELSE false END AS login_update,
+         CASE WHEN EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'vow_app_runtime_login')
+            THEN has_table_privilege('vow_app_runtime_login', 'public.privacy_recovery_operator_requeue_audit', 'DELETE')
+            ELSE false END AS login_delete`
     );
     assert.deepEqual(Object.values(auditAccess.rows[0]), Array(8).fill(false),
       'runtime group and login must not read or forge operator requeue audit rows');
