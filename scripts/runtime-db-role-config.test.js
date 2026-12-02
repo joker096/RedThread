@@ -52,6 +52,7 @@ test('runtime database role migration grants DML but not ownership, DDL or trunc
   const migration = await readFile(new URL('server/migrations/271_create_runtime_database_role.sql', root), 'utf8');
   const boundary = await readFile(new URL('server/migrations/272_validate_runtime_database_role_boundary.sql', root), 'utf8');
   const loginBoundary = await readFile(new URL('server/migrations/273_validate_runtime_login_effective_boundary.sql', root), 'utf8');
+  const sequenceBoundary = await readFile(new URL('server/migrations/276_validate_runtime_sequence_login_boundary.sql', root), 'utf8');
   const auditBoundary = await readFile(new URL('server/migrations/275_restrict_operator_requeue_audit_runtime_access.sql', root), 'utf8');
   assert.match(migration, /CREATE ROLE vow_app_runtime NOLOGIN NOINHERIT/);
   assert.match(migration, /GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES/);
@@ -82,6 +83,9 @@ test('runtime database role migration grants DML but not ownership, DDL or trunc
   assert.match(loginBoundary, /pg_largeobject_metadata[\s\S]*lom\.lomowner/);
   assert.match(loginBoundary, /has_database_privilege\(login_oid[\s\S]*'TEMP'/);
   assert.match(loginBoundary, /has_sequence_privilege\(login_oid[\s\S]*'UPDATE'/);
+  assert.match(sequenceBoundary, /aclexplode\([\s\S]*acldefault\('S', c\.relowner\)[\s\S]*sequence UPDATE privilege/);
+  assert.match(sequenceBoundary, /pg_default_acl[\s\S]*defaclobjtype = 'S'[\s\S]*future sequence UPDATE default privilege/);
+  assert.doesNotMatch(sequenceBoundary, /has_sequence_privilege/);
   assert.match(loginBoundary, /n\.nspname <> 'information_schema'[\s\S]*n\.nspname NOT LIKE 'pg_%'[\s\S]*has_function_privilege\(login_oid[\s\S]*'EXECUTE'/);
 });
 
