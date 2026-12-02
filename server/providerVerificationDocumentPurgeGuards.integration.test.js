@@ -35,6 +35,44 @@ test('provider verification document pointers survive direct and cascading delet
       [documentId, providerId, `fixture/private/provider-documents/${documentId}`]
     );
 
+    // Metadata review may proceed, but the only locator and its owner
+    // cannot be rewritten before a durable physical-purge workflow exists.
+    await client.query(
+      "UPDATE provider_verification_documents SET review_status = 'in_review' WHERE id = $1",
+      [documentId]
+    );
+    for (const [label, sql, values] of [
+      [
+        'storage-key UPDATE',
+        'UPDATE provider_verification_documents SET private_storage_key = $2 WHERE id = $1',
+        [documentId, `fixture/private/provider-documents/replaced-${documentId}`]
+      ],
+      [
+        'provider-owner UPDATE',
+        'UPDATE provider_verification_documents SET provider_id = $2 WHERE id = $1',
+        [documentId, randomUUID()]
+      ]
+    ]) {
+      await client.query('SAVEPOINT before_rejected_provider_document_locator_update');
+      await assert.rejects(
+        client.query(sql, values),
+        error => error.code === '55000' &&
+          error.constraint === 'provider_verification_document_purge_required',
+        label + ' must preserve the only external-object locator'
+      );
+      await client.query('ROLLBACK TO SAVEPOINT before_rejected_provider_document_locator_update');
+      await client.query('RELEASE SAVEPOINT before_rejected_provider_document_locator_update');
+    }
+    const preservedLocator = await client.query(
+      'SELECT provider_id, private_storage_key, review_status FROM provider_verification_documents WHERE id = $1',
+      [documentId]
+    );
+    assert.deepEqual(preservedLocator.rows[0], {
+      provider_id: providerId,
+      private_storage_key: `fixture/private/provider-documents/${documentId}`,
+      review_status: 'in_review'
+    });
+
     const attempts = [
       ['direct document DELETE', `DELETE FROM provider_verification_documents WHERE id = $1`, [documentId]],
       ['provider DELETE CASCADE', `DELETE FROM partner_providers WHERE id = $1`, [providerId]],
