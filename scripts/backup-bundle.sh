@@ -77,6 +77,21 @@ fi
 mkdir -p -- "$BACKUP_ROOT"
 chmod 700 -- "$BACKUP_ROOT"
 BACKUP_ROOT="$(cd -- "$BACKUP_ROOT" && pwd -P)"
+# Retention and restore share this lock: a bundle cannot be removed while a
+# restore is validating or snapshotting any of its artifacts.
+RETENTION_LOCK="$BACKUP_ROOT/.bundle-retention.lock"
+if [[ -L "$RETENTION_LOCK" || ( -e "$RETENTION_LOCK" && ! -f "$RETENTION_LOCK" ) ]]; then
+  echo "backup bundle retention lock must be a regular non-symlink file" >&2
+  exit 1
+fi
+if [[ ! -e "$RETENTION_LOCK" ]]; then
+  ( set -o noclobber; : > "$RETENTION_LOCK" ) 2>/dev/null || true
+fi
+if [[ -L "$RETENTION_LOCK" || ! -f "$RETENTION_LOCK" || "$(stat -c '%h' -- "$RETENTION_LOCK")" != "1" ]]; then
+  echo "backup bundle retention lock is unsafe" >&2
+  exit 1
+fi
+chmod 600 -- "$RETENTION_LOCK"
 BUNDLE_DIR="$BACKUP_ROOT/$SNAPSHOT_ID"
 if [[ -e "$BUNDLE_DIR" || -L "$BUNDLE_DIR" ]]; then
   echo "backup bundle snapshot already exists; refusing to overwrite it" >&2
@@ -210,6 +225,8 @@ printf 'Privacy Ledger watermark: %s (events: %s)\n' "$LEDGER_WATERMARK" "$LEDGE
 printf 'All cooperative writers were drained and blocked while PostgreSQL, photo, voice, L3 and Ledger artifacts were captured; host-level writers that bypass admission remain outside this guarantee. Restore only into isolated staging and reconcile the privacy Ledger before any release.\n'
 
 # Expire only old complete bundles with authenticated manifests and verified artifacts.
-BACKUP_BUNDLE_RETENTION_DAYS="${BACKUP_BUNDLE_RETENTION_DAYS:-30}" \
+exec 8<> "$RETENTION_LOCK"
+flock -x 8 env \
+  BACKUP_BUNDLE_RETENTION_DAYS="${BACKUP_BUNDLE_RETENTION_DAYS:-30}" \
   BACKUP_MANIFEST_HMAC_SECRET="$BACKUP_MANIFEST_HMAC_SECRET" \
   node "$SCRIPT_DIR/expire-backup-bundles.mjs" "$BACKUP_ROOT" "$SNAPSHOT_ID"
