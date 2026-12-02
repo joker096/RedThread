@@ -66,6 +66,7 @@ test('runtime database role migration grants DML but not ownership, DDL or trunc
   assert.match(boundary, /has_table_privilege[\s\S]*non-DML table privileges/);
   assert.match(boundary, /aclexplode\(COALESCE\(c\.relacl, acldefault\('S', c\.relowner\)\)\)[\s\S]*sequence UPDATE privilege/);
   assert.match(boundary, /unexpected direct function EXECUTE grants/);
+  assert.match(boundary, /to_regprocedure\('public\.identity_l3_current_decision\(uuid\)'\)[\s\S]*to_regprocedure\('public\.identity_l3_has_active_approval\(uuid\)'\)/);
   assert.match(boundary, /REVOKE EXECUTE ON ALL FUNCTIONS IN SCHEMA %I FROM PUBLIC/);
   assert.match(boundary, /n\.nspname <> 'information_schema'[\s\S]*n\.nspname NOT LIKE 'pg_%'[\s\S]*has_function_privilege\(runtime_oid/);
   assert.match(boundary, /pg_default_acl[\s\S]*acl\.grantee = 0::oid[\s\S]*schema-specific default function EXECUTE grants/);
@@ -88,7 +89,8 @@ test('runtime database role migration grants DML but not ownership, DDL or trunc
   assert.match(sequenceBoundary, /aclexplode\([\s\S]*acldefault\('S', c\.relowner\)[\s\S]*sequence UPDATE privilege/);
   assert.match(sequenceBoundary, /pg_default_acl[\s\S]*defaclobjtype = 'S'[\s\S]*future sequence UPDATE default privilege/);
   assert.doesNotMatch(sequenceBoundary, /has_sequence_privilege/);
-  assert.match(loginBoundary, /n\.nspname <> 'information_schema'[\s\S]*n\.nspname NOT LIKE 'pg_%'[\s\S]*has_function_privilege\(login_oid[\s\S]*'EXECUTE'/);
+  assert.match(loginBoundary, /to_regprocedure\('public\.identity_l3_current_decision\(uuid\)'\)[\s\S]*to_regprocedure\('public\.identity_l3_has_active_approval\(uuid\)'\)/);
+  assert.match(loginBoundary, /has_function_privilege\(login_oid[\s\S]*'EXECUTE'/);
 });
 
 test('runtime login provisioning uses an interactive password prompt and grants CONNECT to its own database', async () => {
@@ -113,7 +115,8 @@ test('runtime login provisioning uses an interactive password prompt and grants 
   assert.match(provision, /aclexplode\(COALESCE\(c\.relacl, acldefault\('S', c\.relowner\)\)\)[\s\S]*acl\.privilege_type = 'UPDATE'/);
   assert.match(provision, /pg_default_acl[\s\S]*defaclobjtype = 'S'[\s\S]*acl\.privilege_type = 'UPDATE'/);
   assert.doesNotMatch(provision, /has_sequence_privilege/);
-  assert.match(provision, /n\.nspname <> 'information_schema'[\s\S]*n\.nspname NOT LIKE 'pg_%'[\s\S]*has_function_privilege\('vow_app_runtime_login'[\s\S]*'EXECUTE'/);
+  assert.match(provision, /to_regprocedure\('public\.identity_l3_current_decision\(uuid\)'\)[\s\S]*to_regprocedure\('public\.identity_l3_has_active_approval\(uuid\)'\)/);
+  assert.match(provision, /has_function_privilege\('vow_app_runtime_login'[\s\S]*'EXECUTE'/);
   assert.match(provision, /pg_default_acl[\s\S]*acl\.grantee = 0::oid[\s\S]*'EXECUTE'/);
   assert.doesNotMatch(provision, /POSTGRES_PASSWORD|VOW_RUNTIME_DATABASE_URL/);
 
@@ -188,10 +191,26 @@ test('migrated runtime role is DML-only and receives default privileges', {
       `SELECT count(*) AS count
          FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
         WHERE n.nspname <> 'information_schema' AND n.nspname NOT LIKE 'pg_%'
+          AND p.oid NOT IN (
+            to_regprocedure('public.identity_l3_current_decision(uuid)'),
+            to_regprocedure('public.identity_l3_has_active_approval(uuid)')
+          )
           AND has_function_privilege('vow_app_runtime', p.oid, 'EXECUTE')`
     );
     assert.equal(Number(executableApplicationFunctions.rows[0].count), 0,
-      'runtime must not inherit EXECUTE on any application-schema function');
+      'runtime must not execute unreviewed application-schema functions');
+    const allowedL3ReadFunctions = await client.query(
+      `SELECT count(*) AS count
+         FROM pg_proc p
+        WHERE p.oid IN (
+          to_regprocedure('public.identity_l3_current_decision(uuid)'),
+          to_regprocedure('public.identity_l3_has_active_approval(uuid)')
+        )
+          AND NOT p.prosecdef
+          AND has_function_privilege('vow_app_runtime', p.oid, 'EXECUTE')`
+    );
+    assert.equal(Number(allowedL3ReadFunctions.rows[0].count), 2,
+      'runtime must execute only the two reviewed SECURITY INVOKER L3 read functions');
     const executableDefinerFunctions = await client.query(
       `SELECT count(*) AS count
          FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
