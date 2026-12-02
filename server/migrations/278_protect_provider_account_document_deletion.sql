@@ -1,7 +1,8 @@
--- A provider account can own provider rows, but the current FK from
--- partner_providers.user_id to users.id is restrictive rather than cascading.
--- Give account deletion the same explicit privacy error as direct provider
--- deletion instead of leaking an incidental FK violation to callers/tests.
+-- partner_providers.user_id references users.id with ON DELETE CASCADE, and
+-- provider_verification_documents.provider_id also cascades from its provider.
+-- Intercept the user DELETE before either cascade can erase the private
+-- document locator, and return the same explicit privacy error as direct
+-- provider deletion instead of relying on incidental FK/child-trigger errors.
 CREATE OR REPLACE FUNCTION prevent_user_delete_with_provider_documents()
 RETURNS trigger
 LANGUAGE plpgsql
