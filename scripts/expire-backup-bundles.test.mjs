@@ -47,7 +47,7 @@ test('backup retention takes an exclusive lease and restore holds a shared lease
   readFile(new URL('./backup-bundle.sh',import.meta.url),'utf8'),
   readFile(new URL('./restore-bundle.sh',import.meta.url),'utf8')
  ]);
- const backupLock=backup.indexOf('flock -x 8 env');
+ const backupLock=backup.indexOf('flock -x "$RETENTION_LOCK" env');
  const restoreLock=restore.indexOf('flock -s 8');
  const restoreManifest=restore.indexOf('sha256sum --check --status manifest.sha256');
  assert.ok(backupLock>backup.indexOf('complete=1'));
