@@ -167,6 +167,35 @@ services:
         condition: service_completed_successfully
     networks: [backend, egress]
 
+  gift-address-draft-purge:
+    build:
+      context: .
+      target: api
+    restart: unless-stopped
+    group_add:
+      - "${PRIVACY_RECOVERY_WRITER_GID:?Set the numeric writer group ID}"
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    environment:
+      <<: *privacy-admission-env
+      DATABASE_URL: ${VOW_RUNTIME_DATABASE_URL:-}
+      PGSSL: "${PGSSL:-false}"
+      GIFT_ADDRESS_DRAFT_PURGE_BATCH_SIZE: ${GIFT_ADDRESS_DRAFT_PURGE_BATCH_SIZE:-100}
+    command:
+      - sh
+      - -c
+      - |
+        while :; do
+          node server/process-gift-address-draft-purge.js || echo "Gift address draft purge failed; retrying on the next minute."
+          sleep 60
+        done
+    volumes:
+      - *privacy-admission-volume
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    networks: [backend]
+
   gift-request-expiry:
     build:
       context: .
