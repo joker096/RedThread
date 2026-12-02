@@ -2030,8 +2030,10 @@ test('Paddle webhook destroys a pooled client when transaction rollback fails', 
     error => error === originalError
   );
   assert.equal(releaseCount, 1);
-  assert.equal(releasedWith, rollbackError);
-  assert.deepEqual(queries.slice(-2), ['SAVEPOINT paddle_event_effects', 'ROLLBACK']);
+  assert.ok(releasedWith instanceof Error);
+  assert.equal(releasedWith.message, 'discard pooled client after transaction failure');
+  assert.deepEqual(queries.slice(-1), ['SAVEPOINT paddle_event_effects'],
+    'an unsynchronized client is destroyed rather than sent another rollback command');
 });
 
 test('Paddle webhook rolls back the outer transaction if identity-conflict reconciliation fails', async () => {
@@ -2041,6 +2043,7 @@ test('Paddle webhook rolls back the outer transaction if identity-conflict recon
   const reconciliationError = new Error('reconciliation write failed');
   const queries = [];
   let releaseCount = 0;
+  let releasedWith;
   const client = {
     async query(sql) {
       const statement = String(sql);
@@ -2058,7 +2061,7 @@ test('Paddle webhook rolls back the outer transaction if identity-conflict recon
       }
       return { rowCount: 1, rows: [] };
     },
-    release() { releaseCount += 1; }
+    release(error) { releaseCount += 1; releasedWith = error; }
   };
 
   try {
@@ -2086,8 +2089,11 @@ test('Paddle webhook rolls back the outer transaction if identity-conflict recon
   }
 
   assert.ok(queries.includes('ROLLBACK TO SAVEPOINT paddle_event_effects'));
-  assert.ok(queries.includes('ROLLBACK'), 'the outer transaction must be rolled back after reconciliation failure');
+  assert.equal(queries.includes('ROLLBACK'), false,
+    'the outer transaction is aborted by destroying the client after reconciliation failure');
   assert.equal(releaseCount, 1);
+  assert.ok(releasedWith instanceof Error);
+  assert.equal(releasedWith.message, 'discard pooled client after transaction failure');
 });
 
 
