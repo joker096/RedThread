@@ -71,6 +71,15 @@ test('Docker database network is isolated from the public web proxy container', 
   assert.match(exposureRetentionWorker, /migrate:\n        condition: service_completed_successfully/);
   assert.doesNotMatch(exposureRetentionWorker, /profiles:/,
     'daily exposure privacy cleanup must remain enabled in the default deployment');
+  assert.deepEqual(networksFor('gift-address-draft-purge'), ['backend']);
+  const giftDraftPurgeWorker = serviceBlock('gift-address-draft-purge');
+  assert.match(giftDraftPurgeWorker, /cap_drop: \[ALL\]/);
+  assert.match(giftDraftPurgeWorker, /no-new-privileges:true/);
+  assert.match(giftDraftPurgeWorker, /GIFT_ADDRESS_DRAFT_PURGE_BATCH_SIZE/);
+  assert.match(giftDraftPurgeWorker, /process-gift-address-draft-purge.js/);
+  assert.match(giftDraftPurgeWorker, /sleep 60/);
+  assert.match(giftDraftPurgeWorker, /migrate:\\n        condition: service_completed_successfully/);
+  assert.doesNotMatch(giftDraftPurgeWorker, /ports:/);
   assert.deepEqual(networksFor('gift-request-expiry'), ['backend']);
   assert.deepEqual(networksFor('identity-l3-expiry'), ['backend']);
   assert.deepEqual(networksFor('clamav'), ['backend']);
@@ -120,7 +129,8 @@ test('Docker database network is isolated from the public web proxy container', 
 
   const admissionServices = [
     'migrate', 'ad-event-retention', 'female-profile-exposure-retention',
-    'account-reuse-retention', 'privacy-recovery-outbox', 'private-media-orphan-sweep', 'gift-request-expiry', 'identity-l3-worker',
+    'account-reuse-retention', 'privacy-recovery-outbox', 'private-media-orphan-sweep',
+    'gift-address-draft-purge', 'gift-request-expiry', 'identity-l3-worker',
     'identity-l3-purge-worker', 'identity-l3-expiry', 'private-photo-purge',
     'private-voice-intro-purge', 'voice-intro-migration', 'api'
   ];
