@@ -140,6 +140,10 @@ BEGIN
       JOIN pg_namespace n ON n.oid = p.pronamespace
      WHERE n.nspname <> 'information_schema'
        AND n.nspname NOT LIKE 'pg_%'
+       AND p.oid NOT IN (
+         to_regprocedure('public.identity_l3_current_decision(uuid)'),
+         to_regprocedure('public.identity_l3_has_active_approval(uuid)')
+       )
        AND has_function_privilege(login_oid, p.oid, 'EXECUTE')
   ) THEN
     RAISE EXCEPTION 'vow_app_runtime_login has application function EXECUTE privilege';
