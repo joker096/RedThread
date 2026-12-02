@@ -38,7 +38,7 @@ test('provider verification document pointers survive direct and cascading delet
     // Metadata review may proceed, but the only locator and its owner
     // cannot be rewritten before a durable physical-purge workflow exists.
     await client.query(
-      "UPDATE provider_verification_documents SET review_status = 'in_review', expires_at = DATE '2030-01-01' WHERE id = $1",
+      "UPDATE provider_verification_documents SET review_status = 'approved', expires_at = DATE '2030-01-01' WHERE id = $1",
       [documentId]
     );
     for (const [label, sql, values] of [
@@ -80,7 +80,7 @@ test('provider verification document pointers survive direct and cascading delet
     assert.deepEqual(preservedLocator.rows[0], {
       provider_id: providerId,
       private_storage_key: `fixture/private/provider-documents/${documentId}`,
-      review_status: 'in_review',
+      review_status: 'approved',
       expires_at: new Date('2030-01-01T00:00:00.000Z')
     });
 
