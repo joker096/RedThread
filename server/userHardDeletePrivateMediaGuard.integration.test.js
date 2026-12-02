@@ -91,7 +91,8 @@ test('physical user/provider deletion cannot cascade private object metadata bef
     await client.query('SAVEPOINT before_rejected_provider_delete');
     await assert.rejects(
       client.query('DELETE FROM partner_providers WHERE id = $1', [providerId]),
-      error => error.code === '23503',
+      error => error.code === '55000' &&
+        error.constraint === 'provider_verification_document_purge_required',
       'provider deletion must not cascade private verification document metadata'
     );
     await client.query('ROLLBACK TO SAVEPOINT before_rejected_provider_delete');
