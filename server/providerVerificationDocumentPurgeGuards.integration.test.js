@@ -5,7 +5,7 @@ import pg from 'pg';
 
 const { Pool } = pg;
 
-test('provider verification document pointers survive direct and cascading deletes', {
+test('provider verification document pointers survive direct and parent-account deletes', {
   skip: !process.env.DATABASE_URL,
   timeout: 15_000
 }, async () => {
@@ -87,7 +87,7 @@ test('provider verification document pointers survive direct and cascading delet
     const attempts = [
       ['direct document DELETE', `DELETE FROM provider_verification_documents WHERE id = $1`, [documentId]],
       ['provider DELETE CASCADE', `DELETE FROM partner_providers WHERE id = $1`, [providerId]],
-      ['owner DELETE CASCADE', `DELETE FROM users WHERE id = $1`, [userId]]
+      ['provider owner DELETE', `DELETE FROM users WHERE id = $1`, [userId]]
     ];
     for (const [label, sql, values] of attempts) {
       await client.query('SAVEPOINT before_rejected_provider_document_delete');
