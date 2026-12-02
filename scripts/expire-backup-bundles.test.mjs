@@ -89,12 +89,12 @@ test('real flock processes mutually exclude retention and restore on the shared 
   const sharedMarker=await hold('-s');
   const exclusiveWhileShared=spawnSync('flock',['-n','-x',restoreLock,'-c','true'],{encoding:'utf8'});
   assert.equal(exclusiveWhileShared.status,1,exclusiveWhileShared.stderr);
-  await new Promise((resolve,reject)=>holder.once('exit',code=>code===0?resolve():reject(new Error(`shared flock exited ${code}`))));
+  await new Promise((resolve,reject)=>{const finish=code=>code===0?resolve():reject(new Error(`shared flock exited ${code}`));if(holder.exitCode!==null)finish(holder.exitCode);else holder.once('exit',finish);});
   holder=null;
   const exclusiveMarker=await hold('-x');
   const sharedWhileExclusive=spawnSync('flock',['-n','-s',backupLock,'-c','true'],{encoding:'utf8'});
   assert.equal(sharedWhileExclusive.status,1,sharedWhileExclusive.stderr);
-  await new Promise((resolve,reject)=>holder.once('exit',code=>code===0?resolve():reject(new Error(`exclusive flock exited ${code}`))));
+  await new Promise((resolve,reject)=>{const finish=code=>code===0?resolve():reject(new Error(`exclusive flock exited ${code}`));if(holder.exitCode!==null)finish(holder.exitCode);else holder.once('exit',finish);});
   holder=null;
   assert.ok(sharedMarker.endsWith('ready--s'));
   assert.ok(exclusiveMarker.endsWith('ready--x'));
