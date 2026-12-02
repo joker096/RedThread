@@ -72,11 +72,16 @@ test('physical user/provider deletion cannot cascade private object metadata bef
       [documentId, providerId, providerStorageKey]
     );
 
-    for (const userId of [photoUserId, voiceUserId, providerUserId]) {
+    for (const [userId, expectedCode, expectedConstraint] of [
+      [photoUserId, '23503', null],
+      [voiceUserId, '23503', null],
+      [providerUserId, '55000', 'provider_verification_document_purge_required']
+    ]) {
       await client.query('SAVEPOINT before_rejected_hard_delete');
       await assert.rejects(
         client.query('DELETE FROM users WHERE id = $1', [userId]),
-        error => error.code === '23503',
+        error => error.code === expectedCode &&
+          (expectedConstraint === null || error.constraint === expectedConstraint),
         'physical user deletion must not cascade private object metadata'
       );
       await client.query('ROLLBACK TO SAVEPOINT before_rejected_hard_delete');
