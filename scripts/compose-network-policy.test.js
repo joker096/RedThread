@@ -78,7 +78,7 @@ test('Docker database network is isolated from the public web proxy container', 
   assert.match(giftDraftPurgeWorker, /GIFT_ADDRESS_DRAFT_PURGE_BATCH_SIZE/);
   assert.match(giftDraftPurgeWorker, /process-gift-address-draft-purge.js/);
   assert.match(giftDraftPurgeWorker, /sleep 60/);
-  assert.match(giftDraftPurgeWorker, /migrate:\\n        condition: service_completed_successfully/);
+  assert.match(giftDraftPurgeWorker, /migrate:\n        condition: service_completed_successfully/);
   assert.doesNotMatch(giftDraftPurgeWorker, /ports:/);
   assert.deepEqual(networksFor('gift-request-expiry'), ['backend']);
   assert.deepEqual(networksFor('identity-l3-expiry'), ['backend']);
