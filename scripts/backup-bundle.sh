@@ -227,7 +227,7 @@ printf 'All cooperative writers were drained and blocked while PostgreSQL, photo
 
 # Expire only old complete bundles with authenticated manifests and verified artifacts.
 exec 8<> "$RETENTION_LOCK"
-flock -x 8 env \
+flock -x "$RETENTION_LOCK" env \
   BACKUP_BUNDLE_RETENTION_DAYS="${BACKUP_BUNDLE_RETENTION_DAYS:-30}" \
   BACKUP_MANIFEST_HMAC_SECRET="$BACKUP_MANIFEST_HMAC_SECRET" \
   node "$SCRIPT_DIR/expire-backup-bundles.mjs" "$BACKUP_ROOT" "$SNAPSHOT_ID"
