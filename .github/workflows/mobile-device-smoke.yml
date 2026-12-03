@@ -84,7 +84,7 @@ jobs:
         run: |
           cd android
           chmod +x gradlew
-          ./gradlew assembleDebug
+          bash ../scripts/gradle-build-with-retry.sh assembleDebug
       - name: Validate Android emulator smoke script
         run: bash -n scripts/android-emulator-smoke.sh
       - name: Install Android 15 emulator image
