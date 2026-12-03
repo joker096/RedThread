@@ -215,6 +215,7 @@ test('provider creation and document attachment serialize with account erasure',
     await deletionClient.query('SELECT pg_advisory_unlock(hashtext($1))', [safetyLockKey]).catch(() => {});
     deletionClient.release();
     uploadClient.release();
+    await pool.query('DELETE FROM partner_providers WHERE id = $1', [providerId]).catch(() => {});
     await pool.query('DELETE FROM users WHERE id = $1', [userId]).catch(() => {});
     await pool.end();
   }
