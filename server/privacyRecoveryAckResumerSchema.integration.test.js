@@ -7,6 +7,14 @@ import { startTestPrivacyRecoveryLedger } from './testPrivacyRecoveryLedger.js';
 
 const { Pool } = pg;
 
+function assertAckSummary(actual, expected, minimumAwaiting = 0) {
+  const { acknowledgedAwaitingApply, ...workerSummary } = actual;
+  assert.deepEqual(workerSummary, expected);
+  assert.ok(Number.isSafeInteger(acknowledgedAwaitingApply) &&
+    acknowledgedAwaitingApply >= minimumAwaiting,
+  'database-wide acknowledged backlog count must include the test operation when it remains acknowledged');
+}
+
 test('PostgreSQL ACK resumer claims due operations, delivers outside transaction and persists ACK lease release', {
   skip: !process.env.DATABASE_URL,
   timeout: 30_000
@@ -39,7 +47,7 @@ test('PostgreSQL ACK resumer claims due operations, delivers outside transaction
     const result = await resumePendingPrivacyRecoveryLedgerAcks({
       pool: db, env, operationIds: [operationId], now: () => Date.parse('2026-11-18T08:00:00.000Z')
     });
-    assert.deepEqual(result, { claimed: 1, acknowledged: 1, deferred: 0, leaseLost: 0, acknowledgedAwaitingApply: 1 });
+    assertAckSummary(result, { claimed: 1, acknowledged: 1, deferred: 0, leaseLost: 0 }, 1);
 
     const stored = await db.query(
       `SELECT status, ledger_sequence, ack_attempts, ack_lease_token,
@@ -58,7 +66,7 @@ test('PostgreSQL ACK resumer claims due operations, delivers outside transaction
     assert.equal(ledger.events.length, 1);
 
     const second = await resumePendingPrivacyRecoveryLedgerAcks({ pool: db, env, operationIds: [operationId] });
-    assert.deepEqual(second, { claimed: 0, acknowledged: 0, deferred: 0, leaseLost: 0, acknowledgedAwaitingApply: 1 });
+    assertAckSummary(second, { claimed: 0, acknowledged: 0, deferred: 0, leaseLost: 0 }, 1);
     assert.equal(ledger.events.length, 1, 'acknowledged operations must not be redelivered by the ACK repair worker');
   } finally {
     await db.query('DELETE FROM privacy_recovery_operations WHERE operation_id = $1', [operationId]).catch(() => {});
@@ -104,7 +112,7 @@ test('PostgreSQL ACK resumer leaves live leases alone and recovers expired worke
     );
 
     const liveLease = await resumePendingPrivacyRecoveryLedgerAcks({ pool: db, env, operationIds: [operationId], fetchImpl });
-    assert.deepEqual(liveLease, { claimed: 0, acknowledged: 0, deferred: 0, leaseLost: 0, acknowledgedAwaitingApply: 0 },
+    assertAckSummary(liveLease, { claimed: 0, acknowledged: 0, deferred: 0, leaseLost: 0 }),
       'a live lease owned by another worker must not be stolen');
 
     await db.query(
@@ -114,7 +122,7 @@ test('PostgreSQL ACK resumer leaves live leases alone and recovers expired worke
       [operationId]
     );
     const recovered = await resumePendingPrivacyRecoveryLedgerAcks({ pool: db, env, operationIds: [operationId], fetchImpl });
-    assert.deepEqual(recovered, { claimed: 1, acknowledged: 1, deferred: 0, leaseLost: 0, acknowledgedAwaitingApply: 1 },
+    assertAckSummary(recovered, { claimed: 1, acknowledged: 1, deferred: 0, leaseLost: 0 }, 1); //
       'a worker restart must recover an expired lease using the same immutable event');
     const stored = await db.query(
       `SELECT status, ledger_sequence, ack_lease_token, ack_lease_expires_at
@@ -179,12 +187,12 @@ test('concurrent PostgreSQL ACK workers cannot claim the same live operation lea
       pool: db, env, operationIds: [operationId],
       fetchImpl: async () => { throw new Error('second worker must not contact Ledger'); }
     });
-    assert.deepEqual(secondWorker, { claimed: 0, acknowledged: 0, deferred: 0, leaseLost: 0, acknowledgedAwaitingApply: 0 },
+    assertAckSummary(secondWorker, { claimed: 0, acknowledged: 0, deferred: 0, leaseLost: 0 }),
       'a concurrent worker must observe and respect the first worker lease');
 
     releaseFetch();
     const firstResult = await firstWorker;
-    assert.deepEqual(firstResult, { claimed: 1, acknowledged: 1, deferred: 0, leaseLost: 0, acknowledgedAwaitingApply: 1 });
+    assertAckSummary(firstResult, { claimed: 1, acknowledged: 1, deferred: 0, leaseLost: 0 }, 1);
     const attempts = await db.query(
       'SELECT ack_attempts, status FROM privacy_recovery_operations WHERE operation_id = $1',
       [operationId]
