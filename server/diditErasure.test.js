@@ -150,6 +150,20 @@ test('Didit session deletion rejects any retained biometric outcome', async () =
   );
 });
 
+test('Didit regulatory-report conflict is a non-retryable manual-review hold', async () => {
+  await assert.rejects(
+    deleteDiditSessionForErasure({
+      sessionId: sessionA, instructionId: 'ticket-409', idempotencyKey: 'key-409', env,
+      fetchImpl: async () => ({ ok: false, status: 409 })
+    }),
+    error => error instanceof DiditErasureError &&
+      error.code === 'didit_erasure_regulatory_hold' &&
+      error.status === 409 &&
+      error.requiresReview === true &&
+      error.retryable === false
+  );
+});
+
 test('Didit session 404 remains a reconciliation result, not an assumed receipt', async () => {
   const result = await deleteDiditSessionForErasure({
     sessionId: sessionA, instructionId: 'ticket-1', idempotencyKey: 'key-1', env,
