@@ -423,11 +423,12 @@ test('expired ACK lease takeover is safe when the stale worker returns after the
     const replacement = await resumePendingPrivacyRecoveryLedgerAcks({
       pool: db, env, operationIds: [operationId], fetchImpl: fetch
     });
-    assert.deepEqual(replacement, { claimed: 1, acknowledged: 1, deferred: 0, leaseLost: 0 });
+    assertAckSummary(replacement, { claimed: 1, acknowledged: 1, deferred: 0, leaseLost: 0 }, 1);
 
     releaseFirstFetch();
     const staleResult = await staleWorker;
-    assert.deepEqual(staleResult, { claimed: 1, acknowledged: 0, deferred: 0, leaseLost: 1 },
+    assertAckSummary(staleResult, { claimed: 1, acknowledged: 0, deferred: 0, leaseLost: 1 }, 1);
+    assert.equal(staleResult.acknowledgedAwaitingApply, replacement.acknowledgedAwaitingApply,
       'the expired worker must not overwrite the replacement worker ACK');
 
     const stored = await db.query(
