@@ -361,3 +361,22 @@ test('private media restore rejects invalid per-file expansion limits', async ()
     await rm(f.root, { recursive: true, force: true });
   }
 });
+
+
+test('private media restore rejects an archive that collides with the reserved restore-pending marker', async () => {
+  const f = await fixture();
+  try {
+    await writeFile(path.join(path.dirname(f.backup), 'source', '.vow-restore-pending'), 'archive-owned-content');
+    const packed = spawnSync('tar', ['--create', '--file', f.backup, '--directory', path.join(path.dirname(f.backup), 'source'), '.']);
+    assert.equal(packed.status, 0, packed.stderr?.toString());
+    const { createHash } = await import('node:crypto');
+    const digest = createHash('sha256').update(await readFile(f.backup)).digest('hex');
+    await writeFile(`${f.backup}.sha256`, `${digest}  ${path.basename(f.backup)}\\n`);
+    const result = run(f);
+    assert.notEqual(result.status, 0);
+    assert.match(result.stderr, /reserved restore-pending marker path/);
+    await assert.rejects(lstat(f.destination), { code: 'ENOENT' });
+  } finally {
+    await rm(f.root, { recursive: true, force: true });
+  }
+});
