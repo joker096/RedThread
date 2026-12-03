@@ -115,6 +115,19 @@ function runAsSnapshotAsync(command, args, env = {}, timeout = 150_000) {
   });
 }
 
+async function waitForDirectoryEntriesToDisappear(directory, prefix, timeoutMs = 5_000) {
+  const deadline = Date.now() + timeoutMs;
+  while (true) {
+    const remaining = (await readdir(directory)).filter(name => name.startsWith(prefix));
+    if (remaining.length === 0) return;
+    if (Date.now() >= deadline) {
+      assert.deepEqual(remaining, [],
+        'temporary plaintext staging files must be removed after the read stream closes');
+    }
+    await new Promise(resolve => setTimeout(resolve, 10));
+  }
+}
+
 function databaseUrl(databaseName, roleName, password) {
   const url = new URL(process.env.DATABASE_URL);
   url.pathname = '/' + databaseName;
@@ -446,6 +459,9 @@ test('backup artifact pair restores PostgreSQL and private media into isolated s
       if (!decrypted.closed) {
         await new Promise(resolve => decrypted.once('close', resolve));
       }
+      // The close listener starts an asynchronous unlink; close itself does not
+      // mean the directory entry has already disappeared.
+      await waitForDirectoryEntriesToDisappear(restoredL3Scratch, '.decrypt-');
       assert.deepEqual(Buffer.concat(chunks), expectedPlaintext,
         'restored L3 object must authenticate and decrypt using its retained ' + description);
     }
