@@ -66,6 +66,7 @@ export async function runPrivateMediaPrivacyRecovery({
   let releaseError;
   let events;
   let mappings;
+  let replayReceipts = [];
   try {
     transactionOpen = true; // BEGIN may have reached PostgreSQL even if its acknowledgement is lost.
     try { await client.query('BEGIN TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY'); }
@@ -101,6 +102,21 @@ export async function runPrivateMediaPrivacyRecovery({
       photos: photos.rows || [],
       giftOrders: giftOrders.rows || []
     });
+    const unresolvedMappings = mappings.filter(mapping => mapping.status !== 'matched');
+    if (unresolvedMappings.length) {
+      const receipts = await client.query(
+        `SELECT ledger_sequence, event_id, event_digest, event_type
+           FROM privacy_recovery_replay_receipts
+          WHERE ledger_sequence = ANY($1::bigint[])
+             OR event_id = ANY($2::uuid[])
+          ORDER BY ledger_sequence`,
+        [
+          unresolvedMappings.map(mapping => Number(mapping.sequence)),
+          unresolvedMappings.map(mapping => mapping.eventId)
+        ]
+      );
+      replayReceipts = receipts.rows || [];
+    }
     commitAttempted = true;
     await client.query('COMMIT');
     transactionOpen = false;
@@ -139,19 +155,8 @@ export async function runPrivateMediaPrivacyRecovery({
   // proves this exact event was already committed and its resource removed.
   const unresolvedMappings = mappings.filter(mapping => mapping.status !== 'matched');
   if (unresolvedMappings.length) {
-    const receipts = await pool.query(
-      `SELECT ledger_sequence, event_id, event_digest, event_type
-         FROM privacy_recovery_replay_receipts
-        WHERE ledger_sequence = ANY($1::bigint[])
-           OR event_id = ANY($2::uuid[])
-        ORDER BY ledger_sequence`,
-      [
-        unresolvedMappings.map(mapping => Number(mapping.sequence)),
-        unresolvedMappings.map(mapping => mapping.eventId)
-      ]
-    );
     const receiptBySequence = new Map();
-    for (const receipt of receipts.rows || []) {
+    for (const receipt of replayReceipts) {
       const key = String(receipt.ledger_sequence);
       if (receiptBySequence.has(key)) {
         throw new Error('privacy_recovery_replay_receipt_conflict');
@@ -175,7 +180,6 @@ export async function runPrivateMediaPrivacyRecovery({
         };
       }
     }
-  }
 
   let processedCount = 0;
   let alreadyAppliedCount = 0;
