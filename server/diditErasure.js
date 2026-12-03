@@ -5,12 +5,13 @@ const MAX_SESSION_PAGES = 100;
 const MAX_SESSIONS = 10_000;
 
 export class DiditErasureError extends Error {
-  constructor(code, { status = null, retryable = false } = {}) {
+  constructor(code, { status = null, retryable = false, requiresReview = false } = {}) {
     super(code);
     this.name = 'DiditErasureError';
     this.code = code;
     this.status = status;
     this.retryable = retryable;
+    this.requiresReview = requiresReview;
   }
 }
 
@@ -153,6 +154,12 @@ export async function deleteDiditSessionForErasure({
     }, 'delete_session');
   if (response.status === 404) return { alreadyAbsent: true, sessionId };
   if (!response.ok) {
+    if (response.status === 409) {
+      throw new DiditErasureError('didit_erasure_regulatory_hold', {
+        status: response.status,
+        requiresReview: true
+      });
+    }
     throw new DiditErasureError('didit_erasure_delete_session_failed', {
       status: response.status,
       retryable: response.status === 408 || response.status === 429 || response.status >= 500
