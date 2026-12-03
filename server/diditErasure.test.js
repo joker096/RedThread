@@ -63,6 +63,29 @@ test('Didit erasure listing rejects provider-controlled off-host pagination', as
   );
 });
 
+test('Didit erasure pagination rejects duplicate vendor_data parameters', async () => {
+  await assert.rejects(
+    listDiditSessionsForErasure({
+      vendorData: userId, env,
+      fetchImpl: async () => ({
+        ok: true,
+        json: async () => ({
+          results: [],
+          next: `https://verification.didit.me/v3/sessions/?vendor_data=${userId}&vendor_data=123e4567-e89b-42d3-a456-426614174099`
+        })
+      })
+    }),
+    error => error instanceof DiditErasureError && error.code === 'didit_erasure_pagination_untrusted'
+  );
+});
+
+test('Didit erasure treats explicit null configuration as a closed configuration error', async () => {
+  await assert.rejects(
+    listDiditSessionsForErasure({ vendorData: userId, env: null }),
+    error => error instanceof DiditErasureError && error.code === 'didit_erasure_not_configured'
+  );
+});
+
 test('Didit erasure listing rejects rows for another vendor_data', async () => {
   await assert.rejects(
     listDiditSessionsForErasure({
