@@ -75,7 +75,8 @@ test('restore target verifies database identity and effective read-only role pri
   assert.match(client.calls[0], /current_database\(\).*current_user/);
   assert.match(client.calls[1], /has_table_privilege/);
   assert.match(client.calls[1], /has_any_column_privilege/);
-  assert.match(client.calls[1], /has_sequence_privilege/);
+  assert.match(client.calls[1], /aclexplode/);
+  assert.doesNotMatch(client.calls[1], /has_sequence_privilege/);
   assert.match(client.calls[1], /has_function_privilege/);
   assert.match(client.calls[1], /p.prosecdef/);
   assert.match(client.calls[1], /has_database_privilege\(current_user, current_database\(\), 'TEMP'\)/);
