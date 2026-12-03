@@ -73,7 +73,8 @@ export async function runPrivateMediaPrivacyRecovery({
     catch (error) { releaseError = error; throw error; }
     await assertPrivacyRecoveryReplayTarget(client, env);
     const staged = await client.query(
-      `SELECT ledger_sequence AS sequence, event_id, event_type, subject_ref, resource_ref
+      `SELECT ledger_sequence AS sequence, event_id, schema_version, event_type, subject_ref, resource_ref,
+                occurred_at, received_at
          FROM privacy_recovery_events
         WHERE ledger_sequence > $1 AND ledger_sequence <= $2
         ORDER BY ledger_sequence ASC`,
@@ -180,6 +181,7 @@ export async function runPrivateMediaPrivacyRecovery({
         };
       }
     }
+  }
 
   let processedCount = 0;
   let alreadyAppliedCount = 0;
