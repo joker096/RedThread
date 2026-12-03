@@ -573,3 +573,34 @@ test('coordinator reports the earliest blocker when an unresolved mapping preced
     throughSequence: 2
   });
 });
+
+
+test('coordinator rejects a replay receipt whose sequence does not match its event identity', async () => {
+  const missingPhotoId = '123e4567-e89b-42d3-a456-426614174006';
+  const missingPhotoRef = createHmac('sha256', key).update(missingPhotoId, 'utf8').digest('hex');
+  const event = {
+    sequence: '1',
+    event_id: '123e4567-e89b-42d3-a456-426614174030',
+    schema_version: 1,
+    event_type: 'private_photo_erasure_requested',
+    subject_ref: subjectRef,
+    resource_ref: missingPhotoRef,
+    occurred_at: '2026-01-01T00:00:00.000Z',
+    received_at: '2026-01-01T00:00:01.000Z'
+  };
+  const { pool } = poolFor({
+    events: [event],
+    receipts: [{
+      ledger_sequence: '99',
+      event_id: event.event_id,
+      event_type: event.event_type,
+      event_digest: eventDigest(event)
+    }]
+  });
+  await assert.rejects(
+    runPrivateMediaPrivacyRecovery({
+      pool, env: isolatedEnv, snapshotLedgerSequence: 0, throughSequence: 1
+    }),
+    /privacy_recovery_replay_receipt_conflict/
+  );
+});
