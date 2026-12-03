@@ -9,14 +9,14 @@ export async function findProviderVerificationDocumentForUser(client, userId, { 
   const result = await client.query(
     `SELECT document.id
        FROM partner_providers AS provider
-       JOIN provider_verification_documents AS document
+       LEFT JOIN provider_verification_documents AS document
          ON document.provider_id = provider.id
       WHERE provider.user_id = $1
-      ORDER BY document.id
-      LIMIT 1${lock ? ' FOR UPDATE OF provider, document' : ''}`,
+      ORDER BY document.id NULLS LAST
+      LIMIT 1${lock ? ' FOR UPDATE OF provider' : ''}`,
     [userId]
   );
-  return result.rows[0] ?? null;
+  return result.rows[0]?.id ? result.rows[0] : null;
 }
 
 export async function hasProviderVerificationDocumentsForUser(client, userId, options) {
