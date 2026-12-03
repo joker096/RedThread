@@ -385,13 +385,17 @@ test('backup artifact pair restores PostgreSQL and private media into isolated s
       RESTORE_DESTINATION: restoredMedia,
       BACKUP_MANIFEST_HMAC_SECRET: manifestSecret
     });
-    await readFile(path.join(restoredMedia, '.vow-restore-pending'));
+    const restoreMarker = path.join(restoredMedia, '.vow-restore-pending');
+    const markerCheck = rootRun(['test', '-f', restoreMarker]);
+    assert.equal(markerCheck.status, 0, markerCheck.stderr,
+      'the root-owned staging marker must remain present until privacy reconciliation');
+    const markerMode = rootRun(['stat', '-c', '%a', restoreMarker]);
+    assert.equal(markerMode.status, 0, markerMode.stderr);
+    assert.equal(markerMode.stdout.trim(), '600', 'the staging marker must remain private');
     for (const volume of ['private-photo', 'private-voice-intro', 'identity-l3']) {
-      await assert.rejects(
-        readFile(path.join(restoredMedia, volume, '.vow-restore-pending')),
-        { code: 'ENOENT' },
-        'only the bundle root may retain the activation marker; media inventories must contain only actual objects'
-      );
+      const volumeMarker = rootRun(['test', '!', '-e', path.join(restoredMedia, volume, '.vow-restore-pending')]);
+      assert.equal(volumeMarker.status, 0, volumeMarker.stderr,
+        'only the bundle root may retain the activation marker; media inventories must contain only actual objects');
     }
 
     target = new Client({ connectionString: targetAdminUrl });
@@ -412,11 +416,19 @@ test('backup artifact pair restores PostgreSQL and private media into isolated s
     await target.end();
     target = undefined;
 
-    assert.deepEqual(await readFile(path.join(restoredMedia, 'private-photo', 'photo-fixture.bin')), photoFixture);
-    assert.deepEqual(await readFile(path.join(restoredMedia, 'private-voice-intro', 'voice-fixture.bin')), voiceFixture);
+    const restoredPhoto = rootRun(['cmp', '--', path.join(photoRoot, 'photo-fixture.bin'), path.join(restoredMedia, 'private-photo', 'photo-fixture.bin')]);
+    assert.equal(restoredPhoto.status, 0, restoredPhoto.stderr,
+      'restored photo bytes must match the private source fixture');
+    const restoredVoice = rootRun(['cmp', '--', path.join(voiceRoot, 'voice-fixture.bin'), path.join(restoredMedia, 'private-voice-intro', 'voice-fixture.bin')]);
+    assert.equal(restoredVoice.status, 0, restoredVoice.stderr,
+      'restored voice bytes must match the private source fixture');
     const restoredL3Root = path.join(restoredMedia, 'identity-l3');
     const restoredL3Scratch = path.join(temporaryRoot, 'restored-l3-scratch');
     await mkdir(restoredL3Scratch, { mode: 0o700 });
+    const copyRestoredL3 = rootRun(['cp', '-a', '--', restoredL3Root + '/.', restoredL3Scratch + '/']);
+    assert.equal(copyRestoredL3.status, 0, copyRestoredL3.stderr);
+    const ownRestoredL3 = rootRun(['chown', '-R', `${writerUid}:${writerPrimaryGid}`, restoredL3Scratch]);
+    assert.equal(ownRestoredL3.status, 0, ownRestoredL3.stderr);
     const restoredL3Cases = [
       [legacyL3Object.objectKey, l3ActiveKeyring, legacyL3Fixture, 'legacy VOWL3V2 key'],
       [oldVersionedL3Object.objectKey, l3ActiveKeyring, oldVersionedL3Fixture, 'retained VOWL3V3 key ID'],
@@ -424,7 +436,7 @@ test('backup artifact pair restores PostgreSQL and private media into isolated s
     ];
     for (const [objectKey, key, expectedPlaintext, description] of restoredL3Cases) {
       const decrypted = await openIdentityL3Stream({
-        objectKey, root: restoredL3Root, tempRoot: restoredL3Scratch, key
+        objectKey, root: restoredL3Scratch, tempRoot: restoredL3Scratch, key
       });
       const chunks = [];
       for await (const chunk of decrypted) chunks.push(chunk);
@@ -432,11 +444,14 @@ test('backup artifact pair restores PostgreSQL and private media into isolated s
         'restored L3 object must authenticate and decrypt using its retained ' + description);
     }
     assert.deepEqual(
-      (await readdir(restoredL3Root)).sort(),
+      (await readdir(restoredL3Scratch)).sort(),
+
       [legacyL3Object.objectKey, oldVersionedL3Object.objectKey, activeVersionedL3Object.objectKey].sort(),
       'restored L3 archive must contain the exact three authenticated synthetic objects'
     );
-    assert.equal(await readFile(path.join(restoredMedia, '.vow-restore-pending'), 'utf8'), '',
+    const finalMarker = rootRun(['cat', path.join(restoredMedia, '.vow-restore-pending')]);
+    assert.equal(finalMarker.status, 0, finalMarker.stderr);
+    assert.equal(finalMarker.stdout, '',
       'the multi-volume restore root must remain blocked pending privacy reconciliation');
   } finally {
     if (source) await source.end().catch(() => {});
