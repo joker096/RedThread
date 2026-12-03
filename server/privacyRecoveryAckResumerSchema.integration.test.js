@@ -112,8 +112,7 @@ test('PostgreSQL ACK resumer leaves live leases alone and recovers expired worke
     );
 
     const liveLease = await resumePendingPrivacyRecoveryLedgerAcks({ pool: db, env, operationIds: [operationId], fetchImpl });
-    assertAckSummary(liveLease, { claimed: 0, acknowledged: 0, deferred: 0, leaseLost: 0 }),
-      'a live lease owned by another worker must not be stolen');
+    assertAckSummary(liveLease, { claimed: 0, acknowledged: 0, deferred: 0, leaseLost: 0 });
 
     await db.query(
       `UPDATE privacy_recovery_operations
@@ -122,8 +121,7 @@ test('PostgreSQL ACK resumer leaves live leases alone and recovers expired worke
       [operationId]
     );
     const recovered = await resumePendingPrivacyRecoveryLedgerAcks({ pool: db, env, operationIds: [operationId], fetchImpl });
-    assertAckSummary(recovered, { claimed: 1, acknowledged: 1, deferred: 0, leaseLost: 0 }, 1); //
-      'a worker restart must recover an expired lease using the same immutable event');
+    assertAckSummary(recovered, { claimed: 1, acknowledged: 1, deferred: 0, leaseLost: 0 }, 1);
     const stored = await db.query(
       `SELECT status, ledger_sequence, ack_lease_token, ack_lease_expires_at
          FROM privacy_recovery_operations WHERE operation_id = $1`,
@@ -187,8 +185,7 @@ test('concurrent PostgreSQL ACK workers cannot claim the same live operation lea
       pool: db, env, operationIds: [operationId],
       fetchImpl: async () => { throw new Error('second worker must not contact Ledger'); }
     });
-    assertAckSummary(secondWorker, { claimed: 0, acknowledged: 0, deferred: 0, leaseLost: 0 }),
-      'a concurrent worker must observe and respect the first worker lease');
+    assertAckSummary(secondWorker, { claimed: 0, acknowledged: 0, deferred: 0, leaseLost: 0 });
 
     releaseFetch();
     const firstResult = await firstWorker;
