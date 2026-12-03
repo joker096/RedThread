@@ -1,4 +1,5 @@
 import { assertPrivacyRecoveryAdmission } from './privacyRecoveryAdmissionGuard.js';
+import { hasProviderVerificationDocumentsForUser } from './providerVerificationDocumentPurge.js';
 assertPrivacyRecoveryAdmission();
 import 'dotenv/config';
 import { lstat, readFile, unlink } from 'node:fs/promises';
@@ -2039,6 +2040,11 @@ app.delete('/api/account', validateRequestOrigin, requireSession, async (req, re
     if (l3MediaPreflight.rowCount) {
       return res.status(409).json({ error: 'identity_l3_media_purge_unavailable' });
     }
+    // Do not cancel Paddle or tombstone the account while a provider document
+    // still has an external-object locator but no durable physical-purge path.
+    if (await hasProviderVerificationDocumentsForUser(client, req.authUser.id)) {
+      return res.status(409).json({ error: 'provider_verification_document_purge_unavailable' });
+    }
 
     const billingStateResult = await client.query(
       `SELECT paddle_customer_id, paddle_subscription_id, paddle_subscription_status,
@@ -2274,6 +2280,11 @@ app.delete('/api/account', validateRequestOrigin, requireSession, async (req, re
           throw new Error('account_deletion_billing_state_changed_retry');
         }
 
+        // Recheck after locking the account row: provider/document inserts
+        // must not race the destructive ACK-gated transaction.
+        if (await hasProviderVerificationDocumentsForUser(transactionClient, req.authUser.id, { lock: true })) {
+          throw new Error('provider_verification_document_purge_unavailable');
+        }
         const l3Media = await transactionClient.query(
           'SELECT id FROM identity_l3_submissions WHERE user_id = $1 AND storage_object_key IS NOT NULL FOR UPDATE',
           [req.authUser.id]
@@ -2371,7 +2382,8 @@ app.delete('/api/account', validateRequestOrigin, requireSession, async (req, re
     if ([
       'account_deletion_identity_changed_retry',
       'account_deletion_billing_state_changed_retry',
-      'identity_l3_media_purge_unavailable'
+      'identity_l3_media_purge_unavailable',
+      'provider_verification_document_purge_unavailable'
     ].includes(error?.message)) {
       return res.status(409).json({ error: error.message });
     }
