@@ -153,6 +153,8 @@ try:
                 if member.isdir():
                     continue
                 raise ValueError("invalid archive root member")
+            if normalized == ".vow-restore-pending":
+                raise ValueError("archive uses the reserved restore-pending marker path")
             if normalized.startswith("../") or normalized == ".." or normalized.startswith("/"):
                 raise ValueError("archive member escapes staging directory")
             sparse_pax = any(key.startswith("GNU.sparse.") or key == "SCHILY.realsize"
