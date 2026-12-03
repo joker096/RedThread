@@ -161,6 +161,9 @@ test('backup artifact pair restores PostgreSQL and private media into isolated s
   const targetAdminUrl = databaseUrl(targetDatabase);
   const temporaryRoot = await mkdtemp(path.join(os.tmpdir(), 'vow-coordinated-backup-'));
   const backupRoot = path.join(temporaryRoot, 'bundles');
+  await mkdir(backupRoot, { mode: 0o700 });
+  // Keep the shared lock owned by the restore-test runner; backup runs with elevated privileges.
+  await writeFile(path.join(backupRoot, '.bundle-retention.lock'), '', { mode: 0o600 });
   const fakeBin = path.join(temporaryRoot, 'fake-bin');
   const photoRoot = path.join(temporaryRoot, 'private-photos');
   const voiceRoot = path.join(temporaryRoot, 'private-voice-intros');
@@ -456,6 +459,7 @@ test('backup artifact pair restores PostgreSQL and private media into isolated s
 test('coordinated restore rejects a tampered encrypted artifact before opening staging targets', async () => {
   const temporaryRoot = await mkdtemp(path.join(os.tmpdir(), 'vow-backup-tamper-'));
   const bundleDir = path.join(temporaryRoot, 'bundle');
+  await writeFile(path.join(temporaryRoot, '.bundle-retention.lock'), '', { mode: 0o600 });
   const identityFile = path.join(temporaryRoot, 'age-identity.txt');
   const postgresDir = path.join(bundleDir, 'postgres');
   const mediaDir = path.join(bundleDir, 'private-media');
@@ -515,6 +519,7 @@ test('coordinated restore rejects a tampered encrypted artifact before opening s
 test('v4 restore rejects a modified photo voice or L3 artifact before touching staging targets', async () => {
   const temporaryRoot = await mkdtemp(path.join(os.tmpdir(), 'vow-backup-v4-media-tamper-'));
   const bundleDir = path.join(temporaryRoot, 'bundle');
+  await writeFile(path.join(temporaryRoot, '.bundle-retention.lock'), '', { mode: 0o600 });
   const identityFile = path.join(temporaryRoot, 'age-identity.txt');
   const postgresDir = path.join(bundleDir, 'postgres');
   const photoDir = path.join(bundleDir, 'private-photo');
@@ -604,6 +609,7 @@ test('v4 restore rejects a modified photo voice or L3 artifact before touching s
 test('coordinated restore rejects a tampered bundled Privacy Ledger export before staging restore', async () => {
   const temporaryRoot = await mkdtemp(path.join(os.tmpdir(), 'vow-backup-ledger-tamper-'));
   const bundleDir = path.join(temporaryRoot, 'bundle');
+  await writeFile(path.join(temporaryRoot, '.bundle-retention.lock'), '', { mode: 0o600 });
   const identityFile = path.join(temporaryRoot, 'age-identity.txt');
   const postgresDir = path.join(bundleDir, 'postgres');
   const mediaDir = path.join(bundleDir, 'private-media');
@@ -677,6 +683,7 @@ test('coordinated restore rejects a tampered bundled Privacy Ledger export befor
 test('restore rejects a substituted v3 manifest even when its public checksum is recomputed', async () => {
   const temporaryRoot = await mkdtemp(path.join(os.tmpdir(), 'vow-backup-manifest-tamper-'));
   const bundleDir = path.join(temporaryRoot, 'bundle');
+  await writeFile(path.join(temporaryRoot, '.bundle-retention.lock'), '', { mode: 0o600 });
   const identityFile = path.join(temporaryRoot, 'age-identity.txt');
   try {
     await mkdir(bundleDir, { recursive: true, mode: 0o700 });
@@ -731,6 +738,7 @@ test('restore rejects a substituted v3 manifest even when its public checksum is
 test('restore rejects a false atomic-snapshot declaration before touching staging targets', async () => {
   const temporaryRoot = await mkdtemp(path.join(os.tmpdir(), 'vow-backup-consistency-'));
   const bundleDir = path.join(temporaryRoot, 'bundle');
+  await writeFile(path.join(temporaryRoot, '.bundle-retention.lock'), '', { mode: 0o600 });
   const identityFile = path.join(temporaryRoot, 'age-identity.txt');
   const postgresDir = path.join(bundleDir, 'postgres');
   const mediaDir = path.join(bundleDir, 'private-media');
