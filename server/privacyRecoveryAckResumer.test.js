@@ -75,6 +75,10 @@ function fakePool(seed = []) {
             row.retryDelayMs = delay;
             return { rowCount: 1, rows: [] };
           }
+          if (query.includes("COUNT(*)::int AS acknowledged_awaiting_apply")) {
+            const count = [...state.rows.values()].filter(row => row.status === 'acknowledged').length;
+            return { rowCount: 1, rows: [{ acknowledged_awaiting_apply: count }] };
+          }
           throw new Error(`unexpected query in fake resumer pool: ${query.slice(0, 100)}`);
         },
         release() {}
@@ -111,7 +115,7 @@ test('ACK resumer commits lease before network and stores matching Ledger acknow
       return new Response(JSON.stringify({ accepted: true, event_id: payload.event_id, sequence: 501 }), { status: 201 });
     }
   });
-  assert.deepEqual(result, { claimed: 1, acknowledged: 1, deferred: 0, leaseLost: 0 });
+  assert.deepEqual(result, { claimed: 1, acknowledged: 1, deferred: 0, leaseLost: 0, acknowledgedAwaitingApply: 1 });
   assert.equal(calls, 1);
   assert.equal(pool.state.rows.get(id).status, 'acknowledged');
   assert.equal(pool.state.rows.get(id).ledger_sequence, 501);
@@ -129,7 +133,7 @@ test('ACK resumer defers transient Ledger failures with bounded retry metadata',
       throw new Error('socket details must not be persisted');
     }
   });
-  assert.deepEqual(result, { claimed: 1, acknowledged: 0, deferred: 1, leaseLost: 0 });
+  assert.deepEqual(result, { claimed: 1, acknowledged: 0, deferred: 1, leaseLost: 0, acknowledgedAwaitingApply: 0 });
   const row = pool.state.rows.get(id);
   assert.equal(row.status, 'pending');
   assert.equal(row.ack_lease_token, null);
@@ -150,7 +154,7 @@ test('ACK resumer never overwrites a lease or acknowledgement owned by another w
       return new Response(JSON.stringify({ accepted: true, event_id: payload.event_id, sequence: 502 }), { status: 201 });
     }
   });
-  assert.deepEqual(result, { claimed: 1, acknowledged: 0, deferred: 0, leaseLost: 1 });
+  assert.deepEqual(result, { claimed: 1, acknowledged: 0, deferred: 0, leaseLost: 1, acknowledgedAwaitingApply: 0 });
   assert.equal(pool.state.rows.get(id).status, 'pending');
   assert.equal(pool.state.rows.get(id).ack_lease_token, '123e4567-e89b-42d3-a456-426614174099');
 });
