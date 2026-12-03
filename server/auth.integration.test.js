@@ -4462,24 +4462,9 @@ test('auth API supports registration, session lookup, logout and login', {
         'INSERT INTO identity_l3_submissions (id, user_id) VALUES ($1, $2)',
         [l3DraftId, registered.user.id]
       );
-      const diditSessionId = randomUUID();
-      const diditEventId = randomUUID();
-      await deletionSafetyDb.query(
-        "INSERT INTO identity_verifications (user_id, provider, provider_session_id, workflow_id, status, provider_status, provider_environment) VALUES ($1, 'didit', $2, $3, 'pending', 'Approved', 'sandbox')",
-        [registered.user.id, diditSessionId, randomUUID()]
-      );
-      await deletionSafetyDb.query(
-        "INSERT INTO identity_verification_events (event_id, user_id, provider_session_id, provider_event_at) VALUES ($1, $2, $3, NOW())",
-        [diditEventId, registered.user.id, diditSessionId]
-      );
-      await deletionSafetyDb.query(
-        "INSERT INTO identity_verification_consents (user_id, consent_version, provider, environment) VALUES ($1, 'didit-kyc-v1', 'didit', 'sandbox')",
-        [registered.user.id]
-      );
-      await deletionSafetyDb.query(
-        "INSERT INTO identity_verification_session_reservations (user_id, provider_session_id, environment, status) VALUES ($1, $2, 'sandbox', 'reserved')",
-        [registered.user.id, randomUUID()]
-      );
+      // External Didit session handles are covered by the dedicated purge-gate
+      // tests. This account-deletion happy-path fixture intentionally has no
+      // unresolved provider session, so it exercises the completed local erase.
       const staleMessageCountBefore = await deletionSafetyDb.query(
         'SELECT COUNT(*)::int AS count FROM messages WHERE match_id = $1 AND sender_id = $2',
         [matchPayload.match.id, registered.user.id]
