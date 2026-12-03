@@ -15,13 +15,15 @@ export class DiditErasureError extends Error {
 }
 
 function assertConfigured(env) {
-  const environment = env?.DIDIT_ENVIRONMENT;
+  const config = env ?? {};
+  const environment = config.DIDIT_ENVIRONMENT;
   const confirmed = environment === 'sandbox'
-    ? env.DIDIT_SANDBOX_KEY_CONFIRMED === 'true'
-    : environment === 'live' && env.DIDIT_LIVE_KEY_CONFIRMED === 'true';
-  if (!confirmed || !env.DIDIT_API_KEY) {
+    ? config.DIDIT_SANDBOX_KEY_CONFIRMED === 'true'
+    : environment === 'live' && config.DIDIT_LIVE_KEY_CONFIRMED === 'true';
+  if (!confirmed || typeof config.DIDIT_API_KEY !== 'string' || !config.DIDIT_API_KEY.trim()) {
     throw new DiditErasureError('didit_erasure_not_configured');
   }
+  return config;
 }
 
 function validateInstructionId(value) {
@@ -46,10 +48,11 @@ function safeNextUrl(value, vendorData) {
   try { url = new URL(value); } catch {
     throw new DiditErasureError('didit_erasure_pagination_invalid');
   }
+  const vendorDataValues = url.searchParams.getAll('vendor_data');
   if (url.protocol !== 'https:' || url.hostname !== 'verification.didit.me' ||
       url.port || url.username || url.password || url.hash ||
       url.pathname !== '/v3/sessions/' ||
-      url.searchParams.get('vendor_data') !== vendorData) {
+      vendorDataValues.length !== 1 || vendorDataValues[0] !== vendorData) {
     throw new DiditErasureError('didit_erasure_pagination_untrusted');
   }
   return url;
@@ -77,7 +80,7 @@ async function providerFetch(fetchImpl, url, options, operation) {
 export async function listDiditSessionsForErasure({
   vendorData, env = process.env, fetchImpl = fetch
 } = {}) {
-  assertConfigured(env);
+  env = assertConfigured(env);
   if (!isDiditUuid(vendorData)) throw new TypeError('invalid_didit_vendor_data');
   const url = new URL('/v3/sessions/', DIDIT_API_BASE);
   url.searchParams.set('vendor_data', vendorData);
@@ -130,7 +133,7 @@ export async function listDiditSessionsForErasure({
 export async function deleteDiditSessionForErasure({
   sessionId, instructionId, idempotencyKey, env = process.env, fetchImpl = fetch
 } = {}) {
-  assertConfigured(env);
+  env = assertConfigured(env);
   if (!isDiditUuid(sessionId)) throw new TypeError('invalid_didit_session_id');
   validateInstructionId(instructionId);
   validateIdempotencyKey(idempotencyKey);
@@ -181,7 +184,7 @@ export async function deleteDiditSessionForErasure({
 export async function deleteDiditUserForErasure({
   vendorData, idempotencyKey, env = process.env, fetchImpl = fetch
 } = {}) {
-  assertConfigured(env);
+  env = assertConfigured(env);
   if (!isDiditUuid(vendorData)) throw new TypeError('invalid_didit_vendor_data');
   validateIdempotencyKey(idempotencyKey);
   const { response } = await providerFetch(fetchImpl, `${DIDIT_API_BASE}/v3/users/delete/`, {
