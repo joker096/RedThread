@@ -146,10 +146,14 @@ export async function runPrivateMediaPrivacyRecovery({
       throw new Error('privacy_recovery_replay_receipt_conflict');
     }
     const eventBySequence = new Map(events.map(event => [String(event.sequence), event]));
+    const unresolvedBySequence = new Map(
+      unresolvedMappings.map(mapping => [String(mapping.sequence), mapping])
+    );
     const receiptBySequence = new Map();
     for (const receipt of replayReceipts) {
       const key = String(receipt.ledger_sequence);
-      if (receiptBySequence.has(key)) {
+      const mapping = unresolvedBySequence.get(key);
+      if (!mapping || String(receipt.event_id) !== mapping.eventId || receiptBySequence.has(key)) {
         throw new Error('privacy_recovery_replay_receipt_conflict');
       }
       receiptBySequence.set(key, receipt);
