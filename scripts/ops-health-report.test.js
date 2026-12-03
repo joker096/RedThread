@@ -362,7 +362,10 @@ test('Healthchecks.io receives a success ping for a healthy report and a failure
   const healthy = await sendHealthchecksSignal({
     status: 'healthy',
     generatedAt: '2026-11-13T12:00:00.000Z',
-    queues: [],
+    queues: [{
+      queue: 'privacy_recovery_ack_gated_operations', status: 'warning', pending: 1,
+      due: 0, retrying: 1, failed: 0, acknowledgedAwaitingApply: 1, oldestMinutes: 10
+    }],
     backups: {}
   }, { pingUrl: 'https://hc-ping.com/12345678-1234-1234-1234-123456789abc', fetchImpl });
   const warning = await sendHealthchecksSignal({
@@ -376,6 +379,9 @@ test('Healthchecks.io receives a success ping for a healthy report and a failure
   assert.equal(calls[0].url, 'https://hc-ping.com/12345678-1234-1234-1234-123456789abc');
   assert.equal(calls[1].url, 'https://hc-ping.com/12345678-1234-1234-1234-123456789abc/fail');
   assert.equal(calls[0].options.method, 'POST');
+  const payload = JSON.parse(calls[0].options.body);
+  assert.equal(payload.queues[0].acknowledgedAwaitingApply, 1,
+    'Healthchecks.io must receive the privacy domain-apply backlog signal');
 });
 
 test('Healthchecks.io integration rejects non-HTTPS and non-Healthchecks destinations', async () => {
