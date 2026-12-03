@@ -74,6 +74,17 @@ test('PostgreSQL 16 verifier rejects TEMP grants and pre-existing temporary sche
       readOnlyRole: true
     });
 
+    const sequenceName = 'restore_guard_sequence_' + suffix;
+    const sequenceIdent = quoteIdentifier(sequenceName);
+    await adminTarget.query('CREATE SEQUENCE public.' + sequenceIdent);
+    await adminTarget.query('GRANT USAGE ON SEQUENCE public.' + sequenceIdent + ' TO ' + roleIdent);
+    await assert.rejects(
+      assertPrivacyRecoveryRestoreTarget(verifier, env),
+      /privacy_recovery_restore_database_role_not_read_only/
+    );
+    await adminTarget.query('REVOKE USAGE ON SEQUENCE public.' + sequenceIdent + ' FROM ' + roleIdent);
+    await assert.doesNotReject(assertPrivacyRecoveryRestoreTarget(verifier, env));
+
     const definerFunction = 'restore_guard_definer_' + suffix;
     const definerFunctionIdent = quoteIdentifier(definerFunction);
     await adminTarget.query(
@@ -171,6 +182,8 @@ test('PostgreSQL replay role is confined to allowlisted DML and has no assumable
     await adminTarget.query('CREATE SEQUENCE public.gift_delivery_order_events_id_seq');
     await adminTarget.query('GRANT INSERT ON TABLE public.privacy_recovery_replay_receipts TO ' + roleIdent);
     await adminTarget.query('GRANT USAGE ON SEQUENCE public.gift_delivery_order_events_id_seq TO ' + roleIdent);
+    await adminTarget.query('CREATE SEQUENCE public.outside_replay_sequence');
+
 
     replay = new Client({
       connectionString: roleUrl(adminUrl, databaseName, roleName, password)
@@ -184,6 +197,27 @@ test('PostgreSQL replay role is confined to allowlisted DML and has no assumable
       writeScope: 'allowlisted'
     });
     await replay.query('INSERT INTO public.privacy_recovery_replay_receipts (id) VALUES (1)');
+    await adminTarget.query('GRANT USAGE ON SEQUENCE public.outside_replay_sequence TO ' + roleIdent);
+    await assert.rejects(
+      assertPrivacyRecoveryReplayTarget(replay, env),
+      /privacy_recovery_replay_database_role_privileges_invalid/
+    );
+    await adminTarget.query('REVOKE USAGE ON SEQUENCE public.outside_replay_sequence FROM ' + roleIdent);
+
+    await adminTarget.query('GRANT UPDATE ON SEQUENCE public.gift_delivery_order_events_id_seq TO ' + roleIdent);
+    await assert.rejects(
+      assertPrivacyRecoveryReplayTarget(replay, env),
+      /privacy_recovery_replay_database_role_privileges_invalid/
+    );
+    await adminTarget.query('REVOKE UPDATE ON SEQUENCE public.gift_delivery_order_events_id_seq FROM ' + roleIdent);
+
+    await adminTarget.query('GRANT SELECT ON SEQUENCE public.gift_delivery_order_events_id_seq TO ' + roleIdent);
+    await assert.rejects(
+      assertPrivacyRecoveryReplayTarget(replay, env),
+      /privacy_recovery_replay_database_role_privileges_invalid/
+    );
+    await adminTarget.query('REVOKE SELECT ON SEQUENCE public.gift_delivery_order_events_id_seq FROM ' + roleIdent);
+
 
     await adminTarget.query('GRANT INSERT ON TABLE public.outside_replay_allowlist TO ' + roleIdent);
     await assert.rejects(
