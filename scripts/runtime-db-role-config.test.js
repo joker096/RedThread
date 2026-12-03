@@ -31,6 +31,10 @@ test('Compose keeps migration owner separate from every runtime database connect
   assert.ok(runtime.length >= 10, 'all API and background services must declare a database URL');
   for (const service of runtime) {
     assert.match(service.databaseUrl, /VOW_RUNTIME_DATABASE_URL/, service.name + ' must use the DML-only runtime login');
+    assert.match(service.databaseUrl, /\$\{VOW_RUNTIME_DATABASE_URL:\?VOW_RUNTIME_DATABASE_URL_required\}/,
+      service.name + ' must fail Compose interpolation when the dedicated runtime login URL is absent');
+    assert.doesNotMatch(service.databaseUrl, /VOW_RUNTIME_DATABASE_URL:-/,
+      service.name + ' must not silently substitute an empty runtime URL');
     assert.doesNotMatch(service.databaseUrl, /POSTGRES_USER/, service.name + ' must not inherit the migration owner');
   }
   const l3Worker = compose.split('  identity-l3-worker:')[1]?.split('  identity-l3-purge-worker:')[0] || '';
