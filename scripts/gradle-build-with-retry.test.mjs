@@ -21,18 +21,6 @@ async function withGradleStub(script, callback) {
   }
 }
 
-function runBuild(directory) {
-  return spawnSync('bash', [scriptPath, 'assembleDebug'], {
-    cwd: directory,
-    encoding: 'utf8',
-    env: {
-      ...process.env,
-      RUNNER_TEMP: directory,
-      VOW_GRADLE_RETRY_DELAY_SECONDS: '0'
-    }
-  });
-}
-
 test('Gradle wrapper retries a transient Maven Central 429 and succeeds on the next attempt', async () => {
   await withGradleStub(`
 count=$(cat "$ATTEMPTS_FILE")
