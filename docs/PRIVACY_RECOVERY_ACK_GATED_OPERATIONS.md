@@ -217,6 +217,15 @@ event-specific reconciler. No automatic destructive mutation is performed by
 this generic worker.
 
 
+## Acknowledged operations awaiting domain application
+
+The ACK worker result includes `acknowledgedAwaitingApply`, a database-wide
+count of operations durably ACKed but not yet applied. This is an operational
+visibility signal, not proof that those operations are safe to replay. Alert
+on a non-zero or aging backlog and resolve it through the matching
+domain-specific reconciler or authenticated retry. The count intentionally
+contains no user, resource or storage identifiers.
+
 ## ACK repair worker activation
 
 The pending-intent ACK repair interval is wired into the API process. Compose
