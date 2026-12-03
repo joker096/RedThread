@@ -1,4 +1,4 @@
-import { isDiditConfigured, isDiditUuid } from './diditIdentity.js';
+import { isDiditUuid } from './diditIdentity.js';
 
 const DIDIT_API_BASE = 'https://verification.didit.me';
 const MAX_SESSION_PAGES = 100;
@@ -15,7 +15,11 @@ export class DiditErasureError extends Error {
 }
 
 function assertConfigured(env) {
-  if (!isDiditConfigured(env)) {
+  const environment = env?.DIDIT_ENVIRONMENT;
+  const confirmed = environment === 'sandbox'
+    ? env.DIDIT_SANDBOX_KEY_CONFIRMED === 'true'
+    : environment === 'live' && env.DIDIT_LIVE_KEY_CONFIRMED === 'true';
+  if (!confirmed || !env.DIDIT_API_KEY) {
     throw new DiditErasureError('didit_erasure_not_configured');
   }
 }
