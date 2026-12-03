@@ -67,9 +67,11 @@ export async function assertPrivacyRecoveryRestoreTarget(client, env = process.e
                WHERE n.nspname <> 'information_schema'
                  AND n.nspname NOT LIKE 'pg_%'
                  AND c.relkind = 'S'
-                 AND (
-                   has_sequence_privilege(current_user, c.oid, 'USAGE') OR
-                   has_sequence_privilege(current_user, c.oid, 'UPDATE')
+                 AND EXISTS (
+                   SELECT 1
+                     FROM aclexplode(COALESCE(c.relacl, acldefault('S', c.relowner))) AS sequence_acl
+                    WHERE sequence_acl.grantee IN (r.oid, 0::oid)
+                      AND sequence_acl.privilege_type IN ('USAGE', 'UPDATE')
                  )
             ) AS has_sequence_write_privileges,
             EXISTS (
@@ -195,7 +197,12 @@ export async function assertPrivacyRecoveryReplayTarget(client, env = process.en
                  AND n.nspname NOT LIKE 'pg_%'
                  AND c.relkind = 'S'
                  AND (n.nspname <> 'public' OR c.relname <> ALL($3::text[]))
-                 AND has_sequence_privilege(current_user, c.oid, 'USAGE')
+                 AND EXISTS (
+                   SELECT 1
+                     FROM aclexplode(COALESCE(c.relacl, acldefault('S', c.relowner))) AS sequence_acl
+                    WHERE sequence_acl.grantee IN (r.oid, 0::oid)
+                      AND sequence_acl.privilege_type IN ('USAGE', 'UPDATE')
+                 )
             ) AS has_sequence_write_outside_allowlist,
             EXISTS (
               SELECT 1
@@ -204,7 +211,12 @@ export async function assertPrivacyRecoveryReplayTarget(client, env = process.en
                WHERE n.nspname <> 'information_schema'
                  AND n.nspname NOT LIKE 'pg_%'
                  AND c.relkind = 'S'
-                 AND has_sequence_privilege(current_user, c.oid, 'UPDATE')
+                 AND EXISTS (
+                   SELECT 1
+                     FROM aclexplode(COALESCE(c.relacl, acldefault('S', c.relowner))) AS sequence_acl
+                    WHERE sequence_acl.grantee IN (r.oid, 0::oid)
+                      AND sequence_acl.privilege_type = 'UPDATE'
+                 )
             ) AS has_sequence_update_privileges,
             EXISTS (
               SELECT 1
@@ -213,7 +225,12 @@ export async function assertPrivacyRecoveryReplayTarget(client, env = process.en
                WHERE n.nspname <> 'information_schema'
                  AND n.nspname NOT LIKE 'pg_%'
                  AND c.relkind = 'S'
-                 AND has_sequence_privilege(current_user, c.oid, 'SELECT')
+                 AND EXISTS (
+                   SELECT 1
+                     FROM aclexplode(COALESCE(c.relacl, acldefault('S', c.relowner))) AS sequence_acl
+                    WHERE sequence_acl.grantee IN (r.oid, 0::oid)
+                      AND sequence_acl.privilege_type = 'SELECT'
+                 )
             ) AS has_sequence_select_privileges,
             (
               EXISTS (
