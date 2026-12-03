@@ -1,13 +1,22 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createHmac } from 'node:crypto';
+import { createHash, createHmac } from 'node:crypto';
 import { runPrivateMediaPrivacyRecovery } from './privacyRecoveryMediaCoordinator.js';
 
 const userId = '123e4567-e89b-42d3-a456-426614174000';
 const key = 'recovery-test-key-material-which-is-long-enough';
 const subjectRef = createHmac('sha256', key).update(userId, 'utf8').digest('hex');
 
-function poolFor({ events = [], users = [{ id: userId }], voiceIntros = [], photos = [], giftOrders = [], failEventRead = false, rollbackFailure = null, beginFailure = null, commitFailure = null } = {}) {
+function eventDigest(event) {
+  const canonical = [
+    String(event.sequence), event.event_id, String(event.schema_version), event.event_type,
+    String(event.subject_ref).toLowerCase(), event.resource_ref?.toLowerCase() ?? null,
+    new Date(event.occurred_at).toISOString(), new Date(event.received_at).toISOString()
+  ];
+  return createHash('sha256').update(JSON.stringify(canonical)).digest('hex');
+}
+
+function poolFor({ events = [], users = [{ id: userId }], voiceIntros = [], photos = [], giftOrders = [], receipts = [], failEventRead = false, rollbackFailure = null, beginFailure = null, commitFailure = null } = {}) {
   const calls = [];
   let releasedWith;
   const client = {
@@ -17,6 +26,7 @@ function poolFor({ events = [], users = [{ id: userId }], voiceIntros = [], phot
       if (sql === 'COMMIT' && commitFailure) throw commitFailure;
       if (sql.includes('SELECT current_database() AS database_name')) return { rows: [{ database_name: 'vow_restore_test', database_role: 'vow_restore_replay_test' }] };
       if (sql.includes('FROM pg_roles r')) return { rows: [{ rolsuper: false, rolcreatedb: false, rolcreaterole: false, rolreplication: false, rolbypassrls: false, rolcanlogin: true, has_role_memberships: false, has_relation_write_outside_allowlist: false, has_unsafe_relation_privileges: false, has_sequence_write_outside_allowlist: false, has_sequence_update_privileges: false, owns_relations: false, has_relation_write_privileges: false, has_sequence_write_privileges: false, has_schema_create_privileges: false, has_security_definer_execute_privileges: false, has_database_create_privilege: false, has_database_temp_privilege: false, has_existing_temp_schema: false }], rowCount: 1 };
+      if (sql.includes('FROM privacy_recovery_replay_receipts')) return { rows: receipts };
       if (sql.includes('FROM privacy_recovery_events')) {
         if (failEventRead) throw new Error('privacy_recovery_snapshot_read_failed');
         return { rows: events };
@@ -288,11 +298,29 @@ test('coordinator delegates unresolved resource mapping to receipt-first executo
     events: [{
       sequence: '1',
       event_id: '123e4567-e89b-42d3-a456-426614174004',
+      schema_version: 1,
       event_type: 'private_photo_erasure_requested',
       subject_ref: subjectRef,
-      resource_ref: resourceRef
+      resource_ref: resourceRef,
+      occurred_at: '2026-01-01T00:00:00.000Z',
+      received_at: '2026-01-01T00:00:01.000Z'
     }],
-    photos: []
+    photos: [],
+    receipts: [{
+      ledger_sequence: '1',
+      event_id: '123e4567-e89b-42d3-a456-426614174004',
+      event_type: 'private_photo_erasure_requested',
+      event_digest: eventDigest({
+        sequence: '1',
+        event_id: '123e4567-e89b-42d3-a456-426614174004',
+        schema_version: 1,
+        event_type: 'private_photo_erasure_requested',
+        subject_ref: subjectRef,
+        resource_ref: resourceRef,
+        occurred_at: '2026-01-01T00:00:00.000Z',
+        received_at: '2026-01-01T00:00:01.000Z'
+      })
+    }]
   });
   const applied = [];
   const result = await runPrivateMediaPrivacyRecovery({
@@ -365,6 +393,50 @@ test('coordinator blocks account erasure before applying any supported prefix', 
   }
 });
 
+
+test('coordinator blocks an unresolved later mapping before applying an earlier supported event', async () => {
+  const photoId = '123e4567-e89b-42d3-a456-426614174005';
+  const missingPhotoId = '123e4567-e89b-42d3-a456-426614174006';
+  const photoRef = createHmac('sha256', key).update(photoId, 'utf8').digest('hex');
+  const missingPhotoRef = createHmac('sha256', key).update(missingPhotoId, 'utf8').digest('hex');
+  const { pool } = poolFor({
+    events: [{
+      sequence: '1',
+      event_id: '123e4567-e89b-42d3-a456-426614174010',
+      schema_version: 1,
+      event_type: 'private_photo_erasure_requested',
+      subject_ref: subjectRef,
+      resource_ref: photoRef,
+      occurred_at: '2026-01-01T00:00:00.000Z',
+      received_at: '2026-01-01T00:00:01.000Z'
+    }, {
+      sequence: '2',
+      event_id: '123e4567-e89b-42d3-a456-426614174011',
+      schema_version: 1,
+      event_type: 'private_photo_erasure_requested',
+      subject_ref: subjectRef,
+      resource_ref: missingPhotoRef,
+      occurred_at: '2026-01-01T00:00:02.000Z',
+      received_at: '2026-01-01T00:00:03.000Z'
+    }],
+    photos: [{ id: photoId, user_id: userId }]
+  });
+  const applied = [];
+  const result = await runPrivateMediaPrivacyRecovery({
+    pool, env: isolatedEnv, snapshotLedgerSequence: 0, throughSequence: 2,
+    applyEvent: async ({ mapping }) => { applied.push(mapping); return { applied: true }; }
+  });
+  assert.deepEqual(applied, []);
+  assert.deepEqual(result, {
+    complete: false,
+    processedCount: 0,
+    alreadyAppliedCount: 0,
+    blockedSequence: 2,
+    blockedEventType: 'private_photo_erasure_requested',
+    blockedReason: 'mapping_resource_unmatched',
+    throughSequence: 2
+  });
+});
 
 test('coordinator replays subject-only L3 consent withdrawal events', async () => {
   const applied = [];
