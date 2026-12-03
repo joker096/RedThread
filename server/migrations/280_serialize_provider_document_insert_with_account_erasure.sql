@@ -71,7 +71,7 @@ BEGIN
     SELECT user_id INTO v_locked_user_id
       FROM partner_providers
      WHERE id = NEW.provider_id
-     FOR KEY SHARE;
+     FOR SHARE;
     IF v_locked_user_id IS DISTINCT FROM v_user_id THEN
       RAISE EXCEPTION
         'provider ownership changed while attaching verification document'
