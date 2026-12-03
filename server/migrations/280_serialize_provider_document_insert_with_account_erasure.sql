@@ -23,10 +23,10 @@ BEGIN
 
     -- Stable ordering prevents deadlocks when ownership is transferred.
     FOR v_user_id IN
-      SELECT DISTINCT candidate
-        FROM unnest(v_user_ids) AS candidate
-       WHERE candidate IS NOT NULL
-       ORDER BY candidate
+      SELECT DISTINCT user_id
+        FROM unnest(v_user_ids) AS ids(user_id)
+       WHERE user_id IS NOT NULL
+       ORDER BY user_id
     LOOP
       PERFORM pg_advisory_xact_lock(hashtext('gift-safety-user:' || v_user_id::text));
       SELECT status INTO v_status
