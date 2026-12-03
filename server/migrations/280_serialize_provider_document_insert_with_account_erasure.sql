@@ -17,6 +17,16 @@ DECLARE
 BEGIN
   IF TG_TABLE_NAME = 'partner_providers' THEN
     IF TG_OP = 'UPDATE' THEN
+      IF NEW.user_id IS DISTINCT FROM OLD.user_id AND EXISTS (
+        SELECT 1
+          FROM provider_verification_documents
+         WHERE provider_id = OLD.id
+      ) THEN
+        RAISE EXCEPTION
+          'provider ownership changes require purging attached verification documents'
+          USING ERRCODE = '55000',
+                CONSTRAINT = 'provider_verification_document_purge_required';
+      END IF;
       v_user_ids := ARRAY[OLD.user_id, NEW.user_id];
     ELSE
       v_user_ids := ARRAY[NEW.user_id];
