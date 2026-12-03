@@ -1,5 +1,6 @@
 import { assertPrivacyRecoveryAdmission } from './privacyRecoveryAdmissionGuard.js';
 import { hasProviderVerificationDocumentsForUser } from './providerVerificationDocumentPurge.js';
+import { hasUnpurgedIdentityProviderSessionsForUser } from './identityVerificationProviderPurge.js';
 assertPrivacyRecoveryAdmission();
 import 'dotenv/config';
 import { lstat, readFile, unlink } from 'node:fs/promises';
@@ -2045,6 +2046,12 @@ app.delete('/api/account', validateRequestOrigin, requireSession, async (req, re
     if (await hasProviderVerificationDocumentsForUser(client, req.authUser.id)) {
       return res.status(409).json({ error: 'provider_verification_document_purge_unavailable' });
     }
+    // Didit session IDs are external deletion handles. Reservations are included
+    // because a timed-out create request may have succeeded remotely without
+    // returning its session ID; retain the reservation until reconciliation.
+    if (await hasUnpurgedIdentityProviderSessionsForUser(client, req.authUser.id)) {
+      return res.status(409).json({ error: 'identity_verification_provider_purge_unavailable' });
+    }
 
     const billingStateResult = await client.query(
       `SELECT paddle_customer_id, paddle_subscription_id, paddle_subscription_status,
@@ -2284,6 +2291,9 @@ app.delete('/api/account', validateRequestOrigin, requireSession, async (req, re
         // must not race the destructive ACK-gated transaction.
         if (await hasProviderVerificationDocumentsForUser(transactionClient, req.authUser.id, { lock: true })) {
           throw new Error('provider_verification_document_purge_unavailable');
+        }
+        if (await hasUnpurgedIdentityProviderSessionsForUser(transactionClient, req.authUser.id)) {
+          throw new Error('identity_verification_provider_purge_unavailable');
         }
         const l3Media = await transactionClient.query(
           'SELECT id FROM identity_l3_submissions WHERE user_id = $1 AND storage_object_key IS NOT NULL FOR UPDATE',
