@@ -2393,7 +2393,8 @@ app.delete('/api/account', validateRequestOrigin, requireSession, async (req, re
       'account_deletion_identity_changed_retry',
       'account_deletion_billing_state_changed_retry',
       'identity_l3_media_purge_unavailable',
-      'provider_verification_document_purge_unavailable'
+      'provider_verification_document_purge_unavailable',
+      'identity_verification_provider_purge_unavailable'
     ].includes(error?.message)) {
       return res.status(409).json({ error: error.message });
     }
