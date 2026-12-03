@@ -2,7 +2,7 @@ name: Virtual device smoke tests
 
 on:
   push:
-    branches: ["feat/**", "fix/**"]
+    branches: [main]
     paths:
       - "src/**"
       - "capacitor.config.ts"
@@ -35,6 +35,7 @@ on:
       - "scripts/**"
       - "docs/OPERATIONS_BACKUPS.md"
       - "docs/PRIVACY_RECOVERY_RESTORE_ISOLATION.md"
+      - "docs/DELETED_ACCOUNT_DATA_ERASURE.md"
       - "Dockerfile"
       - "server/**"
       - "android/**"
