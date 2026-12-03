@@ -23,13 +23,13 @@ const QUEUE_SQL = [
   "       COUNT(created_at) FILTER (WHERE next_attempt_at <= statement_timestamp())::int AS due,",
   "       COUNT(created_at) FILTER (WHERE attempts > 0)::int AS retrying,",
   "       0::int AS failed, MIN(created_at) AS oldest_created_at,",
-  "       COALESCE(MAX(attempts), 0)::int AS max_attempts",
+  "       COALESCE(MAX(attempts), 0)::int AS max_attempts, 0::int AS acknowledged_awaiting_apply",
   "FROM private_photo_purge_queue",
   "UNION ALL",
   "SELECT 'private_voice_intro', COUNT(created_at)::int,",
   "       COUNT(created_at) FILTER (WHERE next_attempt_at <= statement_timestamp())::int,",
   "       COUNT(created_at) FILTER (WHERE attempts > 0)::int, 0::int,",
-  "       MIN(created_at), COALESCE(MAX(attempts), 0)::int",
+  "       MIN(created_at), COALESCE(MAX(attempts), 0)::int, 0::int",
   "FROM private_voice_intro_purge_queue",
   "UNION ALL",
   "SELECT 'identity_l3_media',",
@@ -38,7 +38,7 @@ const QUEUE_SQL = [
   "       COUNT(created_at) FILTER (WHERE attempts > 0 AND status IN ('queued', 'processing', 'failed'))::int,",
   "       COUNT(created_at) FILTER (WHERE status = 'failed')::int,",
   "       MIN(created_at) FILTER (WHERE status IN ('queued', 'processing', 'failed')),",
-  "       COALESCE(MAX(attempts) FILTER (WHERE status IN ('queued', 'processing', 'failed')), 0)::int",
+  "       COALESCE(MAX(attempts) FILTER (WHERE status IN ('queued', 'processing', 'failed')), 0)::int, 0::int",
   "FROM identity_l3_media_purge_jobs",
   "UNION ALL",
   "SELECT 'privacy_recovery_ledger_outbox',",
@@ -47,12 +47,12 @@ const QUEUE_SQL = [
   "       COUNT(created_at) FILTER (WHERE attempts > 0 AND status IN ('pending', 'processing'))::int,",
   "       COUNT(created_at) FILTER (WHERE status = 'dead')::int,",
   "       MIN(created_at) FILTER (WHERE status IN ('pending', 'processing')),",
-  "       COALESCE(MAX(attempts) FILTER (WHERE status IN ('pending', 'processing')), 0)::int",
+  "       COALESCE(MAX(attempts) FILTER (WHERE status IN ('pending', 'processing')), 0)::int, 0::int",
   "FROM privacy_recovery_ledger_outbox",
   "UNION ALL",
   "SELECT 'privacy_recovery_ledger_intents',",
   "       COUNT(created_at)::int, COUNT(created_at)::int, 0::int, 0::int,",
-  "       MIN(created_at), 0::int",
+  "       MIN(created_at), 0::int, 0::int",
   "FROM privacy_recovery_ledger_intents",
   "UNION ALL",
   "SELECT 'privacy_recovery_ack_gated_operations',",
@@ -60,15 +60,16 @@ const QUEUE_SQL = [
   "       COUNT(created_at) FILTER (WHERE status = 'pending')::int,",
   "       COUNT(created_at) FILTER (WHERE status = 'acknowledged')::int,",
   "       0::int,",
-  "       MIN(created_at) FILTER (WHERE status <> 'applied'),",
-  "       0::int",
+  "       MIN(CASE WHEN status = 'acknowledged' THEN acknowledged_at ELSE created_at END) FILTER (WHERE status <> 'applied'),",
+  "       0::int,",
+  "       COUNT(*) FILTER (WHERE status = 'acknowledged')::int",
   "FROM privacy_recovery_operations",
   "UNION ALL",
   "SELECT 'gift_address_draft_ttl',",
   "       COUNT(expires_at) FILTER (WHERE expires_at <= statement_timestamp())::int,",
   "       COUNT(expires_at) FILTER (WHERE expires_at <= statement_timestamp())::int,",
   "       0::int, 0::int,",
-  "       MIN(expires_at) FILTER (WHERE expires_at <= statement_timestamp()), 0::int",
+  "       MIN(expires_at) FILTER (WHERE expires_at <= statement_timestamp()), 0::int, 0::int",
   "FROM gift_address_drafts"
 ].join('\n');
 
@@ -86,6 +87,7 @@ export function evaluateQueueHealth(row, { now = new Date(), thresholds = OPS_HE
   const due = Number(row.due || 0);
   const retrying = Number(row.retrying || 0);
   const failed = Number(row.failed || 0);
+  const acknowledgedAwaitingApply = Number(row.acknowledged_awaiting_apply || 0);
   const oldestCreatedAt = row.oldest_created_at ? new Date(row.oldest_created_at) : null;
   const oldestMinutes = oldestCreatedAt && Number.isFinite(oldestCreatedAt.getTime())
     ? Math.max(0, (now.getTime() - oldestCreatedAt.getTime()) / 60_000)
@@ -112,6 +114,10 @@ export function evaluateQueueHealth(row, { now = new Date(), thresholds = OPS_HE
     status = combineStatus([status, 'warning']);
     reasons.push('retry_attempts_present');
   }
+  if (acknowledgedAwaitingApply > 0) {
+    status = combineStatus([status, 'warning']);
+    reasons.push('acknowledged_operations_awaiting_domain_apply');
+  }
 
   return {
     queue: row.queue_name,
@@ -120,6 +126,7 @@ export function evaluateQueueHealth(row, { now = new Date(), thresholds = OPS_HE
     due,
     retrying,
     failed,
+    acknowledgedAwaitingApply,
     oldestCreatedAt: oldestCreatedAt && Number.isFinite(oldestCreatedAt.getTime())
       ? oldestCreatedAt.toISOString() : null,
     oldestMinutes: oldestMinutes === null ? null : Math.round(oldestMinutes),
@@ -363,6 +370,7 @@ export async function sendHealthchecksSignal(report, {
       due: queue.due,
       retrying: queue.retrying,
       failed: queue.failed,
+      acknowledgedAwaitingApply: queue.acknowledgedAwaitingApply,
       oldestMinutes: queue.oldestMinutes
     })),
     backups: Object.fromEntries(Object.entries(report?.backups || {}).map(([name, backup]) => [
