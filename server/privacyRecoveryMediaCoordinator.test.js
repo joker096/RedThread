@@ -531,3 +531,45 @@ test('coordinator destroys its client after an ambiguous COMMIT without issuing 
   assert.equal(fixture.calls.includes('ROLLBACK'), false);
   assert.equal(fixture.releasedWith, commitFailure);
 });
+
+
+test('coordinator reports the earliest blocker when an unresolved mapping precedes an unsupported event', async () => {
+  const missingPhotoId = '123e4567-e89b-42d3-a456-426614174006';
+  const missingPhotoRef = createHmac('sha256', key).update(missingPhotoId, 'utf8').digest('hex');
+  const { pool } = poolFor({
+    events: [{
+      sequence: '1',
+      event_id: '123e4567-e89b-42d3-a456-426614174020',
+      schema_version: 1,
+      event_type: 'private_photo_erasure_requested',
+      subject_ref: subjectRef,
+      resource_ref: missingPhotoRef,
+      occurred_at: '2026-01-01T00:00:00.000Z',
+      received_at: '2026-01-01T00:00:01.000Z'
+    }, {
+      sequence: '2',
+      event_id: '123e4567-e89b-42d3-a456-426614174021',
+      schema_version: 1,
+      event_type: 'account_erasure_requested',
+      subject_ref: subjectRef,
+      resource_ref: null,
+      occurred_at: '2026-01-01T00:00:02.000Z',
+      received_at: '2026-01-01T00:00:03.000Z'
+    }]
+  });
+  const applied = [];
+  const result = await runPrivateMediaPrivacyRecovery({
+    pool, env: isolatedEnv, snapshotLedgerSequence: 0, throughSequence: 2,
+    applyEvent: async ({ mapping }) => { applied.push(mapping); return { applied: true }; }
+  });
+  assert.deepEqual(applied, []);
+  assert.deepEqual(result, {
+    complete: false,
+    processedCount: 0,
+    alreadyAppliedCount: 0,
+    blockedSequence: 1,
+    blockedEventType: 'private_photo_erasure_requested',
+    blockedReason: 'mapping_resource_unmatched',
+    throughSequence: 2
+  });
+});
