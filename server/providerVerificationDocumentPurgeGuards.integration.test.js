@@ -132,3 +132,90 @@ test('provider verification document pointers survive direct and parent-account 
     await pool.end();
   }
 });
+
+
+test('provider creation and document attachment serialize with account erasure', {
+  skip: !process.env.DATABASE_URL,
+  timeout: 15_000
+}, async () => {
+  const pool = new Pool({ connectionString: process.env.DATABASE_URL, max: 2 });
+  const deletionClient = await pool.connect();
+  const uploadClient = await pool.connect();
+  const userId = randomUUID();
+  const providerId = randomUUID();
+  const documentId = randomUUID();
+  const suffix = randomUUID();
+  const safetyLockKey = `gift-safety-user:${userId}`;
+  try {
+    await deletionClient.query(
+      "INSERT INTO users (id, email, role) VALUES ($1, $2, 'provider')",
+      [userId, `provider-erasure-lock-${suffix}@example.invalid`]
+    );
+    await deletionClient.query(
+      `INSERT INTO partner_providers
+         (id, user_id, category, business_name, country, city)
+       VALUES ($1, $2, 'other', 'Erasure lock fixture', 'ZZ', 'Fixture')`,
+      [providerId, userId]
+    );
+
+    // Match the account endpoint's session-level lock. A document writer must
+    // wait for this lock, then observe the committed deletion-pending state.
+    await deletionClient.query('SELECT pg_advisory_lock(hashtext($1))', [safetyLockKey]);
+    await uploadClient.query('BEGIN');
+    const pendingInsert = uploadClient.query(
+      `INSERT INTO provider_verification_documents
+         (id, provider_id, document_type, private_storage_key)
+       VALUES ($1, $2, 'other', $3)`,
+      [documentId, providerId, `fixture/private/provider-documents/${documentId}`]
+    );
+
+    await deletionClient.query(
+      "UPDATE users SET status = 'suspended', deletion_pending_at = statement_timestamp() WHERE id = $1",
+      [userId]
+    );
+    await deletionClient.query('COMMIT');
+    await deletionClient.query('SELECT pg_advisory_unlock(hashtext($1))', [safetyLockKey]);
+
+    await assert.rejects(
+      pendingInsert,
+      error => error.code === '55000' &&
+        error.constraint === 'provider_account_erasure_in_progress'
+    );
+    await uploadClient.query('ROLLBACK');
+
+    await assert.rejects(
+      uploadClient.query(
+        `INSERT INTO provider_verification_documents
+           (id, provider_id, document_type, private_storage_key)
+         VALUES ($1, $2, 'other', $3)`,
+        [documentId, providerId, `fixture/private/provider-documents/${documentId}`]
+      ),
+      error => error.code === '55000' &&
+        error.constraint === 'provider_account_erasure_in_progress'
+    );
+
+    await assert.rejects(
+      uploadClient.query(
+        `INSERT INTO partner_providers
+           (id, user_id, category, business_name, country, city)
+         VALUES ($1, $2, 'other', 'Late provider fixture', 'ZZ', 'Fixture')`,
+        [randomUUID(), userId]
+      ),
+      error => error.code === '55000' &&
+        error.constraint === 'provider_account_erasure_in_progress'
+    );
+    const absent = await deletionClient.query(
+      'SELECT id FROM provider_verification_documents WHERE id = $1',
+      [documentId]
+    );
+    assert.equal(absent.rowCount, 0);
+  } finally {
+    await deletionClient.query('ROLLBACK').catch(() => {});
+    await uploadClient.query('ROLLBACK').catch(() => {});
+    await deletionClient.query('SELECT pg_advisory_unlock(hashtext($1))', [safetyLockKey]).catch(() => {});
+    deletionClient.release();
+    uploadClient.release();
+    await pool.query('DELETE FROM users WHERE id = $1', [userId]).catch(() => {});
+    await pool.end();
+  }
+});
