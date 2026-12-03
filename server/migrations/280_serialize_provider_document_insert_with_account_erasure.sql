@@ -12,6 +12,7 @@ AS $provider_account_write_guard$
 DECLARE
   v_user_id uuid;
   v_user_ids uuid[];
+  v_locked_user_id uuid;
   v_status text;
 BEGIN
   IF TG_TABLE_NAME = 'partner_providers' THEN
@@ -53,7 +54,20 @@ BEGIN
               CONSTRAINT = 'provider_account_erasure_in_progress';
     END IF;
 
+    -- Re-read and pin provider ownership after taking the account lock.
+    -- An owner transfer may have completed between the initial lookup and
+    -- lock acquisition; never attach a document under a stale owner's lock.
     PERFORM pg_advisory_xact_lock(hashtext('gift-safety-user:' || v_user_id::text));
+    SELECT user_id INTO v_locked_user_id
+      FROM partner_providers
+     WHERE id = NEW.provider_id
+     FOR KEY SHARE;
+    IF v_locked_user_id IS DISTINCT FROM v_user_id THEN
+      RAISE EXCEPTION
+        'provider ownership changed while attaching verification document'
+        USING ERRCODE = '55000',
+              CONSTRAINT = 'provider_account_erasure_in_progress';
+    END IF;
     SELECT status INTO v_status
       FROM users
      WHERE id = v_user_id
