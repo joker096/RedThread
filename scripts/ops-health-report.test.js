@@ -105,6 +105,24 @@ test('oldest pending purge work crosses the configured critical threshold', () =
   assert.ok(report.reasons.includes('oldest_job_exceeds_critical_age'));
 });
 
+test('acknowledged privacy operations are visible and age from ACK time, not original intent time', () => {
+  const now = new Date('2026-12-03T12:00:00.000Z');
+  const report = evaluateQueueHealth({
+    queue_name: 'privacy_recovery_ack_gated_operations',
+    pending: 1,
+    due: 0,
+    retrying: 1,
+    failed: 0,
+    oldest_created_at: new Date(now.getTime() - 10 * 60_000),
+    acknowledged_awaiting_apply: 1,
+    max_attempts: 0
+  }, { now });
+  assert.equal(report.status, 'warning');
+  assert.equal(report.acknowledgedAwaitingApply, 1);
+  assert.equal(report.oldestMinutes, 10);
+  assert.ok(report.reasons.includes('acknowledged_operations_awaiting_domain_apply'));
+});
+
 test('operations report fails closed when required off-host backup locations are unconfigured', async () => {
   const pool = {
     async query() {
