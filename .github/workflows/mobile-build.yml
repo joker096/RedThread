@@ -84,7 +84,7 @@ jobs:
         run: |
           cd android
           chmod +x gradlew
-          ./gradlew assembleDebug
+          bash ../scripts/gradle-build-with-retry.sh assembleDebug
       - uses: actions/upload-artifact@v4
         with:
           name: vow-android-debug-${{ github.event.pull_request.head.sha || github.sha }}
