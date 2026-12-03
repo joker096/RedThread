@@ -136,25 +136,11 @@ export async function runPrivateMediaPrivacyRecovery({
   // Validate the entire ordered range before the first write. A supported
   // media event followed by an unsupported domain event must not partially
   // replay the prefix of a batch whose full domain semantics are unavailable.
-  const firstUnsupported = mappings.find(mapping => !SUPPORTED_PRIVACY_EVENTS.has(mapping.eventType));
-  if (firstUnsupported) {
-    return {
-      complete: false,
-      processedCount: 0,
-      alreadyAppliedCount: 0,
-      blockedSequence: Number(firstUnsupported.sequence),
-      blockedEventType: firstUnsupported.eventType,
-      blockedReason: firstUnsupported.eventType === 'account_erasure_requested'
-        ? 'manual_reconciliation_required'
-        : 'unsupported_domain_workflow',
-      throughSequence
-    };
-  }
-
   // Resolve every ambiguous/unmatched mapping before the first domain write.
   // A missing resource is acceptable only when an immutable replay receipt
   // proves this exact event was already committed and its resource removed.
   const unresolvedMappings = mappings.filter(mapping => mapping.status !== 'matched');
+  let firstUnresolvedWithoutReceipt = null;
   if (unresolvedMappings.length) {
     if (replayReceipts.length > unresolvedMappings.length) {
       throw new Error('privacy_recovery_replay_receipt_conflict');
@@ -173,15 +159,11 @@ export async function runPrivateMediaPrivacyRecovery({
       const receipt = receiptBySequence.get(String(mapping.sequence));
       if (!event) throw new Error('privacy_recovery_executor_sequence_range_incomplete');
       if (!receipt) {
-        return {
-          complete: false,
-          processedCount: 0,
-          alreadyAppliedCount: 0,
-          blockedSequence: Number(mapping.sequence),
-          blockedEventType: mapping.eventType,
-          blockedReason: 'mapping_' + mapping.status,
-          throughSequence
-        };
+        if (!firstUnresolvedWithoutReceipt ||
+            Number(mapping.sequence) < Number(firstUnresolvedWithoutReceipt.sequence)) {
+          firstUnresolvedWithoutReceipt = mapping;
+        }
+        continue;
       }
       if (String(receipt.event_id) !== mapping.eventId ||
           receipt.event_type !== mapping.eventType ||
@@ -189,6 +171,29 @@ export async function runPrivateMediaPrivacyRecovery({
         throw new Error('privacy_recovery_replay_receipt_conflict');
       }
     }
+  }
+
+  // Report the earliest blocking event in ledger order, regardless of whether
+  // the blocker is an unsupported domain workflow or an unresolved mapping.
+  const firstUnsupported = mappings.find(mapping => !SUPPORTED_PRIVACY_EVENTS.has(mapping.eventType));
+  const blockers = [firstUnsupported, firstUnresolvedWithoutReceipt].filter(Boolean);
+  blockers.sort((left, right) => Number(left.sequence) - Number(right.sequence));
+  const firstBlocker = blockers[0];
+  if (firstBlocker) {
+    const unsupported = !SUPPORTED_PRIVACY_EVENTS.has(firstBlocker.eventType);
+    return {
+      complete: false,
+      processedCount: 0,
+      alreadyAppliedCount: 0,
+      blockedSequence: Number(firstBlocker.sequence),
+      blockedEventType: firstBlocker.eventType,
+      blockedReason: unsupported
+        ? (firstBlocker.eventType === 'account_erasure_requested'
+          ? 'manual_reconciliation_required'
+          : 'unsupported_domain_workflow')
+        : 'mapping_' + firstBlocker.status,
+      throughSequence
+    };
   }
 
   let processedCount = 0;
