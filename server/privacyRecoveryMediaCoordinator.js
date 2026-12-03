@@ -156,7 +156,7 @@ export async function runPrivateMediaPrivacyRecovery({
   // proves this exact event was already committed and its resource removed.
   const unresolvedMappings = mappings.filter(mapping => mapping.status !== 'matched');
   if (unresolvedMappings.length) {
-    if (replayReceipts.length !== unresolvedMappings.length) {
+    if (replayReceipts.length > unresolvedMappings.length) {
       throw new Error('privacy_recovery_replay_receipt_conflict');
     }
     const eventBySequence = new Map(events.map(event => [String(event.sequence), event]));
@@ -171,9 +171,8 @@ export async function runPrivateMediaPrivacyRecovery({
     for (const mapping of unresolvedMappings) {
       const event = eventBySequence.get(String(mapping.sequence));
       const receipt = receiptBySequence.get(String(mapping.sequence));
-      if (!event || !receipt || String(receipt.event_id) !== mapping.eventId ||
-          receipt.event_type !== mapping.eventType ||
-          receipt.event_digest !== canonicalEventDigest(event)) {
+      if (!event) throw new Error('privacy_recovery_executor_sequence_range_incomplete');
+      if (!receipt) {
         return {
           complete: false,
           processedCount: 0,
@@ -183,6 +182,11 @@ export async function runPrivateMediaPrivacyRecovery({
           blockedReason: 'mapping_' + mapping.status,
           throughSequence
         };
+      }
+      if (String(receipt.event_id) !== mapping.eventId ||
+          receipt.event_type !== mapping.eventType ||
+          receipt.event_digest !== canonicalEventDigest(event)) {
+        throw new Error('privacy_recovery_replay_receipt_conflict');
       }
     }
   }
