@@ -376,7 +376,7 @@ test('backup artifact pair restores PostgreSQL and private media into isolated s
     assert.equal(bundleVerification.checked, 5,
       'the bundle verifier must validate portable checksum sidecars for all five artifacts');
 
-    run('bash', [restoreBundleScript], {
+    runAsSnapshot('bash', [restoreBundleScript], {
       BACKUP_BUNDLE_DIR: bundleDir,
       AGE_IDENTITY_FILE: identityFile,
       RESTORE_DATABASE_URL: targetUrl,
