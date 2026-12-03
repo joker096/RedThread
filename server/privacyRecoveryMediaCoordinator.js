@@ -156,6 +156,9 @@ export async function runPrivateMediaPrivacyRecovery({
   // proves this exact event was already committed and its resource removed.
   const unresolvedMappings = mappings.filter(mapping => mapping.status !== 'matched');
   if (unresolvedMappings.length) {
+    if (replayReceipts.length !== unresolvedMappings.length) {
+      throw new Error('privacy_recovery_replay_receipt_conflict');
+    }
     const receiptBySequence = new Map();
     for (const receipt of replayReceipts) {
       const key = String(receipt.ledger_sequence);
