@@ -159,6 +159,19 @@ test('Didit session 503 is retryable and user deletion is separate', async () =>
   assert.deepEqual(result, { deleted: 1 });
 });
 
+test('Didit erasure needs only an explicitly confirmed API key, not webhook configuration', async () => {
+  const erasureOnlyEnv = {
+    DIDIT_ENVIRONMENT: 'sandbox',
+    DIDIT_SANDBOX_KEY_CONFIRMED: 'true',
+    DIDIT_API_KEY: 'sandbox-api-key'
+  };
+  const result = await listDiditSessionsForErasure({
+    vendorData: userId, env: erasureOnlyEnv,
+    fetchImpl: async () => ({ ok: true, json: async () => ({ results: [], next: null }) })
+  });
+  assert.deepEqual(result, []);
+});
+
 test('Didit erasure refuses unconfirmed or malformed configuration and identifiers', async () => {
   await assert.rejects(
     listDiditSessionsForErasure({ vendorData: userId, env: { ...env, DIDIT_SANDBOX_KEY_CONFIRMED: 'false' } }),
