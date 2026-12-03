@@ -440,6 +440,12 @@ test('backup artifact pair restores PostgreSQL and private media into isolated s
       });
       const chunks = [];
       for await (const chunk of decrypted) chunks.push(chunk);
+      // openIdentityL3Stream removes its private plaintext scratch file on the
+      // read stream's close event; wait for that cleanup before inventorying
+      // the dedicated scratch directory.
+      if (!decrypted.closed) {
+        await new Promise(resolve => decrypted.once('close', resolve));
+      }
       assert.deepEqual(Buffer.concat(chunks), expectedPlaintext,
         'restored L3 object must authenticate and decrypt using its retained ' + description);
     }
