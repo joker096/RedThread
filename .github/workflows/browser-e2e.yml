@@ -4,7 +4,7 @@ on:
   pull_request:
     branches: [main, "feat/**"]
   push:
-    branches: [main, "fix/**", "feat/**"]
+    branches: [main]
   # Browser coverage is required for implementation/fix branches before review.
 
 permissions:
