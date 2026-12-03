@@ -161,9 +161,6 @@ test('backup artifact pair restores PostgreSQL and private media into isolated s
   const targetAdminUrl = databaseUrl(targetDatabase);
   const temporaryRoot = await mkdtemp(path.join(os.tmpdir(), 'vow-coordinated-backup-'));
   const backupRoot = path.join(temporaryRoot, 'bundles');
-  await mkdir(backupRoot, { mode: 0o700 });
-  // Keep the shared lock owned by the restore-test runner; backup runs with elevated privileges.
-  await writeFile(path.join(backupRoot, '.bundle-retention.lock'), '', { mode: 0o600 });
   const fakeBin = path.join(temporaryRoot, 'fake-bin');
   const photoRoot = path.join(temporaryRoot, 'private-photos');
   const voiceRoot = path.join(temporaryRoot, 'private-voice-intros');
@@ -232,6 +229,8 @@ test('backup artifact pair restores PostgreSQL and private media into isolated s
     await writeFile(path.join(fakeBin, 'mountpoint'), '#!/usr/bin/env bash\nset -eu\n[[ "${1:-}" == "-q" ]] && shift\n[[ "${1:-}" == "--" ]] && shift\n[[ -d "${1:-}" ]]\n');
     await chmod(path.join(fakeBin, 'mountpoint'), 0o755);
     await mkdir(backupRoot, { mode: 0o700 });
+    const retentionLockCreate = rootRun(['install', '-o', '0', '-g', String(sharedGid), '-m', '0640', '/dev/null', path.join(backupRoot, '.bundle-retention.lock')]);
+    assert.equal(retentionLockCreate.status, 0, retentionLockCreate.stderr);
     await mkdir(photoRoot, { mode: 0o700 });
     await mkdir(voiceRoot, { mode: 0o700 });
     await mkdir(l3Root, { mode: 0o700 });
