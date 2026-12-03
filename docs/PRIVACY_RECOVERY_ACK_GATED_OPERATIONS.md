@@ -19,7 +19,7 @@ Ledger outage, rejection, malformed ACK, or timeout prevents the domain callback
 - The deterministic helper is a foundation only; it does not itself make any route ACK-gated.
 - PostgreSQL currently enforces monotonic state transitions only: pending → acknowledged → applied. Pending cannot jump directly to applied; acknowledged/applied states cannot be downgraded; the persisted Ledger sequence and acknowledgement timestamp cannot be rewritten after ACK.
 - **This is not database-level proof of a Ledger ACK.** The current schema does not cryptographically validate the remote ACK and does not require every privacy-domain mutation to reference a matching acknowledged operation. A caller with sufficient SQL privileges can fabricate an acknowledged row or mutate domain tables without using the helper. The guard is therefore an application transaction invariant, not a database-enforced security boundary.
-- The current Compose database bootstrap also uses the image's `POSTGRES_USER` superuser identity as the shared `DATABASE_URL` for API, workers and migrations. Runtime role separation and least-privilege grants are not yet implemented. Do not treat trigger immutability as protection against a superuser or table owner.
+- Compose now separates the migration/bootstrap connection (`POSTGRES_USER`) from API and background-service connections (`VOW_RUNTIME_DATABASE_URL`). Migration 271 creates the `vow_app_runtime` NOLOGIN DML role; migrations 272–276 validate its effective privilege boundary and the actual `vow_app_runtime_login` when that login exists. `scripts/provision-runtime-database-login.sql` provisions the non-owner LOGIN separately with an interactive password prompt. The login-specific migration checks deliberately defer when it has not yet been provisioned, so a green migration run alone does not prove that the deployment uses the runtime login. Do not treat trigger immutability as protection against a superuser or table owner.
 - Reusing an operation UUID with a different event type, subject, resource or schema version is rejected; the original persisted `occurred_at` is reused rather than treated as a conflict.
 - The operation row is committed before contacting the Ledger.
 - Domain changes and the `applied` transition share one PostgreSQL transaction.
@@ -44,7 +44,7 @@ Do not treat a stale preflight result as authorization to apply after ACK. If st
 
 ## Remaining work
 
-- **Release blocker — database authority boundary:** provision a dedicated NOLOGIN schema owner, a constrained migration identity, and non-owner runtime LOGIN roles. Remove the PostgreSQL bootstrap superuser from every API/worker connection string. Define and test per-role table/function grants, including immutable evidence, queues, ACK operations, and trigger ownership. This requires an end-to-end PostgreSQL integration test on the exact Compose topology; do not ship a partial role split.
+- **Release blocker — validate the deployed database authority boundary:** the DML-only `vow_app_runtime` role, runtime LOGIN provisioning script, Compose connection split, and migrations 271–276 are implemented. Before release, provision `vow_app_runtime_login`, set `VOW_RUNTIME_DATABASE_URL` for every API/worker service, and run the full PostgreSQL privilege checks with that actual login against the exact Compose topology. Confirm no API/worker retains the bootstrap owner credential. The migration checks defer login-specific validation when the LOGIN is absent, so that deployment check remains mandatory.
 - **Release blocker — database-verifiable ACK authorization:** design a non-forgeable acknowledgement proof and a transaction-scoped authorization mechanism that runtime roles cannot spoof. Every protected privacy-domain mutation must be bound to an acknowledged operation with matching event type, subject, resource and lifecycle generation. Custom GUCs alone are not an authorization boundary because a caller can set them.
 - **Release blocker — provider verification documents:** their external storage objects have no dedicated purge queue, worker, immutable obligation/completion receipt or physical verifier. Migration 255 now rejects direct document-row deletion so the storage locator cannot be discarded prematurely; this is a fail-closed stopgap, not a completed erasure workflow. Provider-document erasure and physical account cleanup remain unavailable until that pipeline is implemented and tested.
 - Add PostgreSQL-backed route-level tests for every migrated path: Ledger outage before ACK, database failure after ACK, stale lifecycle change during ACK, duplicate HTTP retry, and concurrent requests.
@@ -264,9 +264,10 @@ A DBA must provision a dedicated non-superuser, non-owner operator login and
 explicitly grant it membership in `vow_privacy_recovery_operator`. Do not
 grant either role to the API, worker, migration, shared application or
 PostgreSQL bootstrap login. The procedures reject superusers and owners of
-the protected tables. The existing shared-superuser runtime configuration
-must be replaced by least-privilege runtime logins before this mechanism can
-be considered an effective operator boundary.
+the protected tables. The Compose service definitions now point API and workers at the separate
+`VOW_RUNTIME_DATABASE_URL`; the deployment must provision `vow_app_runtime_login`
+and supply that credential before starting them. Verify the effective login
+boundary on the deployed database; never substitute the bootstrap owner URL.
 
 The repository now includes `scripts/provision-privacy-recovery-operator.sql` for this one-time DBA step. Run it only against the intended database after migration 270, using a fresh role name and an administrator connection that is not retained by the application:
 
