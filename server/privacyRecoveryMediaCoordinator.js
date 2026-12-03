@@ -1,4 +1,5 @@
 import pg from 'pg';
+import { createHash } from 'node:crypto';
 import { resolvePrivacyRecoveryMappings } from './privacyRecoveryMapping.js';
 import { applyPrivateMediaPrivacyRecoveryEvent } from './privacyRecoveryMediaExecutor.js';
 import { assertPrivacyRecoveryReplayTarget, assertPrivacyRecoveryRestoreTargetConfig } from './privacyRecoveryTargetGuard.js';
@@ -23,6 +24,15 @@ function assertIsolatedRestore(env) {
       env.PRIVACY_RECOVERY_LEDGER_PSEUDONYM_KEY.length < 32) {
     throw new Error('privacy_recovery_executor_pseudonym_key_required');
   }
+}
+
+function canonicalEventDigest(event) {
+  const canonical = [
+    String(event.sequence), event.event_id, String(event.schema_version), event.event_type,
+    String(event.subject_ref).toLowerCase(), event.resource_ref?.toLowerCase() ?? null,
+    new Date(event.occurred_at).toISOString(), new Date(event.received_at).toISOString()
+  ];
+  return createHash('sha256').update(JSON.stringify(canonical)).digest('hex');
 }
 
 function validateWatermarks(snapshotLedgerSequence, throughSequence) {
@@ -122,6 +132,49 @@ export async function runPrivateMediaPrivacyRecovery({
         : 'unsupported_domain_workflow',
       throughSequence
     };
+  }
+
+  // Resolve every ambiguous/unmatched mapping before the first domain write.
+  // A missing resource is acceptable only when an immutable replay receipt
+  // proves this exact event was already committed and its resource removed.
+  const unresolvedMappings = mappings.filter(mapping => mapping.status !== 'matched');
+  if (unresolvedMappings.length) {
+    const receipts = await pool.query(
+      `SELECT ledger_sequence, event_id, event_digest, event_type
+         FROM privacy_recovery_replay_receipts
+        WHERE ledger_sequence = ANY($1::bigint[])
+           OR event_id = ANY($2::uuid[])
+        ORDER BY ledger_sequence`,
+      [
+        unresolvedMappings.map(mapping => Number(mapping.sequence)),
+        unresolvedMappings.map(mapping => mapping.eventId)
+      ]
+    );
+    const receiptBySequence = new Map();
+    for (const receipt of receipts.rows || []) {
+      const key = String(receipt.ledger_sequence);
+      if (receiptBySequence.has(key)) {
+        throw new Error('privacy_recovery_replay_receipt_conflict');
+      }
+      receiptBySequence.set(key, receipt);
+    }
+    for (const mapping of unresolvedMappings) {
+      const event = events.find(item => Number(item.sequence) === Number(mapping.sequence));
+      const receipt = receiptBySequence.get(String(mapping.sequence));
+      if (!event || !receipt || String(receipt.event_id) !== mapping.eventId ||
+          receipt.event_type !== mapping.eventType ||
+          receipt.event_digest !== canonicalEventDigest(event)) {
+        return {
+          complete: false,
+          processedCount: 0,
+          alreadyAppliedCount: 0,
+          blockedSequence: Number(mapping.sequence),
+          blockedEventType: mapping.eventType,
+          blockedReason: 'mapping_' + mapping.status,
+          throughSequence
+        };
+      }
+    }
   }
 
   let processedCount = 0;
