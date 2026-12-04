@@ -4170,6 +4170,75 @@ test('auth API supports registration, session lookup, logout and login', {
       await timedPremiumGuardDb.end();
     }
 
+    // A Didit reservation with an ambiguous provider outcome creates a durable
+    // erasure job. Billing-safe deletion suspends the account; only this exact
+    // endpoint can retry after the worker's provider receipt is complete.
+    const diditPendingDeletionUser = await registerGiftFixtureUser('female', 'Didit erasure pending deletion fixture');
+    await giftTestDb.query(
+      `INSERT INTO identity_verification_session_reservations (user_id, environment, status)
+       VALUES ($1, 'sandbox', 'reserved')`,
+      [diditPendingDeletionUser.user.id]
+    );
+    const diditPendingDeleteResponse = await request('/api/account', {
+      method: 'DELETE',
+      headers: { Cookie: diditPendingDeletionUser.cookie },
+      body: JSON.stringify({ password: 'Gift Fixture Password 2026!' })
+    });
+    assert.equal(diditPendingDeleteResponse.status, 409);
+    assert.deepEqual(await diditPendingDeleteResponse.json(),
+      { error: 'identity_verification_provider_purge_pending' });
+    const diditPendingAccount = await giftTestDb.query(
+      'SELECT status, deletion_pending_at FROM users WHERE id = $1',
+      [diditPendingDeletionUser.user.id]
+    );
+    assert.equal(diditPendingAccount.rows[0]?.status, 'suspended');
+    assert.ok(diditPendingAccount.rows[0]?.deletion_pending_at,
+      'the account is suspended after the deletion request, not left active while provider erasure runs');
+    const diditJob = await giftTestDb.query(
+      'SELECT status, instruction_id FROM identity_verification_erasure_jobs WHERE vendor_data = $1',
+      [diditPendingDeletionUser.user.id]
+    );
+    assert.equal(diditJob.rows[0]?.status, 'queued');
+    assert.equal(diditJob.rows[0]?.instruction_id,
+      `vow-account-erasure:${diditPendingDeletionUser.user.id}`);
+
+    // Simulate the isolated worker's successful provider receipts without
+    // making a live Didit request; the job trigger enforces the same receipt
+    // and absence preconditions as the production worker.
+    const diditLeaseToken = randomUUID();
+    await giftTestDb.query(
+      `UPDATE identity_verification_session_reservations
+          SET status = 'created' WHERE user_id = $1`,
+      [diditPendingDeletionUser.user.id]
+    );
+    await giftTestDb.query(
+      `UPDATE identity_verification_erasure_jobs
+          SET status = 'processing', attempts = 1, lease_token = $2,
+              lease_expires_at = statement_timestamp() + INTERVAL '5 minutes'
+        WHERE vendor_data = $1`,
+      [diditPendingDeletionUser.user.id, diditLeaseToken]
+    );
+    await giftTestDb.query(
+      `INSERT INTO identity_verification_erasure_user_receipts
+         (vendor_data, attempt, instruction_id, provider_deleted_count)
+       VALUES ($1, 1, $2, 0)`,
+      [diditPendingDeletionUser.user.id, diditJob.rows[0].instruction_id]
+    );
+    await giftTestDb.query(
+      `UPDATE identity_verification_erasure_jobs
+          SET status = 'completed', lease_token = NULL, lease_expires_at = NULL,
+              completed_at = statement_timestamp()
+        WHERE vendor_data = $1`,
+      [diditPendingDeletionUser.user.id]
+    );
+    const diditRetriedDelete = await request('/api/account', {
+      method: 'DELETE',
+      headers: { Cookie: diditPendingDeletionUser.cookie },
+      body: JSON.stringify({ password: 'Gift Fixture Password 2026!' })
+    });
+    assert.equal(diditRetriedDelete.status, 204,
+      'account deletion can finish only after the durable Didit erasure job is completed');
+
     // Account deletion must not erase the only database reference to encrypted
     // identity video while the private-media purge has not been confirmed.
     const l3DeletionGuardDb = new Pool({ connectionString: process.env.DATABASE_URL });
