@@ -1,8 +1,23 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import pg from 'pg';
+import { readFile } from 'node:fs/promises';
 
 const { Pool } = pg;
+
+
+test('migration 282 never carries stale premium_until into a lifetime conversion', async () => {
+  const migration = await readFile(
+    new URL('./migrations/282_replace_lifetime_premium_with_one_year_terms.sql', import.meta.url),
+    'utf8'
+  );
+  assert.match(migration,
+    /WHEN owner\\.paddle_subscription_id IS NOT NULL[\\s\\S]*?lower\\(COALESCE\\(owner\\.paddle_subscription_status, ''\\)\\) IN \\('active', 'trialing'\\)[\\s\\S]*?THEN owner\\.premium_until/);
+  assert.match(migration,
+    /ELSE \\(\\s*SELECT MAX\\(term\\.expires_at\\)[\\s\\S]*?term\\.expires_at > statement_timestamp\\(\\)/);
+  assert.doesNotMatch(migration,
+    /GREATEST\\(\\s*COALESCE\\(owner\\.premium_until/);
+});
 
 test('migration 282 enforces finite fixed-term Premium provenance and runtime least privilege', {
   skip: !process.env.DATABASE_URL,
