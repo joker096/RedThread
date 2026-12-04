@@ -91,8 +91,8 @@ async function processClaimedJob(pool, job, {
     // vendor_data after this bounded grace period.
     const recentReservation = await client.query(
       `SELECT EXISTS (
-         SELECT 1 FROM identity_verification_session_reservations
-          WHERE user_id = $1 AND status = 'reserved'
+         SELECT 1 FROM didit_erasure_reservation_gate
+          WHERE user_id = $1
             AND created_at > statement_timestamp() - ($2::int * INTERVAL '1 millisecond')
        ) AS pending_create`,
       [job.vendor_data, DIDIT_ERASURE_CREATE_RESERVATION_GRACE_MS]
