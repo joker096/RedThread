@@ -1714,7 +1714,7 @@ test('auth API supports registration, session lookup, logout and login', {
       );
       assert.deepEqual(screeningEvidenceAfter.rows, screeningEvidenceBefore.rows,
         'account tombstoning must preserve immutable safety-screening evidence');
-      await giftTestDb.end();
+      // Keep this pool alive: later account-erasure scenarios reuse its fixtures.
     }
 
     const unauthenticatedAdConsentRead = await request('/api/ads/consent');
@@ -5233,6 +5233,7 @@ test('auth API supports registration, session lookup, logout and login', {
     if (concurrentQuotaMaleUserId && identityGateDb) {
       await identityGateDb.query('DELETE FROM users WHERE id = $1', [concurrentQuotaMaleUserId]).catch(() => {});
     }
+    await giftTestDb?.end().catch(() => {});
     await identityGateDb?.end().catch(() => {});
     await ledger.close().catch(() => {});
     if (child.exitCode === null && child.signalCode === null) {
