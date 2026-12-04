@@ -224,6 +224,8 @@ CREATE CONSTRAINT TRIGGER paddle_fixed_term_entitlements_owner_evidence_guard
   FOR EACH ROW EXECUTE FUNCTION require_paddle_fixed_term_entitlement_owner_evidence();
 
 GRANT SELECT, INSERT, UPDATE ON paddle_fixed_term_entitlements TO vow_app_runtime;
+REVOKE DELETE, TRUNCATE, REFERENCES, TRIGGER
+  ON paddle_fixed_term_entitlements FROM vow_app_runtime;
 
 COMMENT ON TABLE paddle_fixed_term_entitlements IS
   'Provider-backed one-time Premium purchases. Every term has immutable purchase start/expiry and is capped at one year; lifetime rows are historical labels converted to a maximum one-year term.';
