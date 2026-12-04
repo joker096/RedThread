@@ -21,11 +21,15 @@ function makePool({ ledgerStatus = 'active', revokeReason = null, fullRefund = f
       if (statement.includes('SELECT user_id, plan,') && statement.includes('bool_or(status = \'linked\')')) {
         return { rowCount: linkedRowCount, rows: linkedRowCount ? [{ user_id: userId, plan: linkedPlan, status: linkedStatus }] : [] };
       }
-      if (statement.includes('SELECT id, status, premium_lifetime FROM users')) {
-        return { rowCount: 1, rows: [{ id: userId, status: userStatus, premium_lifetime: true }] };
+      if (statement.includes('SELECT id, status FROM users')) {
+        return { rowCount: 1, rows: [{ id: userId, status: userStatus }] };
       }
-      if (statement.includes('SELECT status, revoke_reason FROM paddle_lifetime_entitlements')) {
-        return { rowCount: 1, rows: [{ status: ledgerStatus, revoke_reason: revokeReason }] };
+      if (statement.includes('SELECT status, revoke_reason, expires_at FROM paddle_fixed_term_entitlements')) {
+        return { rowCount: 1, rows: [{
+          status: ledgerStatus,
+          revoke_reason: revokeReason,
+          expires_at: '2027-11-03T10:00:00.000Z'
+        }] };
       }
       if (statement.includes('WITH latest_per_adjustment AS')) {
         return { rowCount: 1, rows: [{ full_refund_active: fullRefund, chargeback_active: chargeback, full_refund_reversed: fullRefundReversed, chargeback_reversed: chargebackReversed }] };
