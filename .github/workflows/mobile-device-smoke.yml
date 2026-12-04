@@ -166,6 +166,7 @@ jobs:
           path: |
             android-emulator-logcat.txt
             android-emulator-screen.png
+            android-emulator-ui.xml
           if-no-files-found: ignore
           retention-days: 7
 
