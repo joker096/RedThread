@@ -42,7 +42,7 @@ test('Didit erasure deletes every listed session, verifies absence, then deletes
   const sessionId = '123e4567-e89b-42d3-a456-426614174011';
   const job = {
     vendor_data: vendorData,
-    instruction_id: `vow-account-erasure:${vendorData}`,
+    instruction_id: `vow-account-erasure:${vendorData}:g1`,
     attempts: 1,
     deletion_generation: 1,
     lease_token: '123e4567-e89b-42d3-a456-426614174099'
@@ -145,7 +145,7 @@ test('Didit erasure defers while a fresh provider-session creation reservation i
   const vendorData = '123e4567-e89b-42d3-a456-426614174010';
   const job = {
     vendor_data: vendorData,
-    instruction_id: `vow-account-erasure:${vendorData}`,
+    instruction_id: `vow-account-erasure:${vendorData}:g1`,
     attempts: 1,
     deletion_generation: 1,
     lease_token: '123e4567-e89b-42d3-a456-426614174099'
@@ -194,7 +194,7 @@ test('an absent Didit session without its privacy-erasure receipt requires opera
   const leaseToken = '123e4567-e89b-42d3-a456-426614174022';
   const job = {
     vendor_data: vendorData,
-    instruction_id: `vow-account-erasure:${vendorData}`,
+    instruction_id: `vow-account-erasure:${vendorData}:g1`,
     attempts: 2,
     deletion_generation: 1,
     lease_token: leaseToken
