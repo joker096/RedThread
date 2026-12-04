@@ -89,6 +89,7 @@ SELECT CASE
                  'privacy_recovery_ledger_outbox',
                  'identity_l3_media_purge_jobs',
                  'identity_verification_erasure_jobs',
+                 'identity_verification_session_reservations',
                  'identity_verification_erasure_session_receipts',
                  'identity_verification_erasure_user_receipts',
                  'privacy_recovery_operator_requeue_audit'
