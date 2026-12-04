@@ -377,6 +377,9 @@ test('converts a legacy lifetime checkout into a verified one-year fixed term', 
     async query(sql, params) {
       queries.push({ sql: String(sql), params });
       if (String(sql).includes('INSERT INTO paddle_webhook_events')) return { rowCount: 1, rows: [{ event_id: 'evt_lifetime' }] };
+      if (String(sql).includes('INSERT INTO paddle_fixed_term_entitlements')) {
+        return { rowCount: 1, rows: [{ expires_at: '2027-11-05T12:00:00.000Z' }] };
+      }
       return { rowCount: 1, rows: [] };
     },
     release() {}
