@@ -2000,6 +2000,7 @@ app.delete('/api/account', validateRequestOrigin, requireSession, async (req, re
   let checkoutLockAcquired = false;
   let safetyLockAcquired = false;
   let paddleSubscriptionCancellation = null;
+  let diditErasureStatus = 'not_required';
   const checkoutLockKey = `paddle-checkout:${req.authUser.id}`;
   const safetyLockKey = `gift-safety-user:${req.authUser.id}`;
   try {
@@ -2066,13 +2067,9 @@ app.delete('/api/account', validateRequestOrigin, requireSession, async (req, re
     // by opaque vendor_data, so it also discovers sessions created by ambiguous
     // timeouts whose session ID never reached PostgreSQL.
     const diditErasure = await ensureDiditErasureJobForUser(client, req.authUser.id);
-    if (diditErasure.status === 'queued' || diditErasure.status === 'processing') {
-      return res.status(409).json({ error: 'identity_verification_provider_purge_pending' });
-    }
-    if (diditErasure.status === 'review') {
-      return res.status(409).json({ error: 'identity_verification_provider_purge_review_required' });
-    }
-    if (await hasUnpurgedIdentityProviderSessionsForUser(client, req.authUser.id)) {
+    diditErasureStatus = diditErasure.status;
+    if (!['queued', 'processing', 'review'].includes(diditErasureStatus) &&
+        await hasUnpurgedIdentityProviderSessionsForUser(client, req.authUser.id)) {
       return res.status(409).json({ error: 'identity_verification_provider_purge_unavailable' });
     }
 
@@ -2240,6 +2237,23 @@ app.delete('/api/account', validateRequestOrigin, requireSession, async (req, re
     );
     if (pendingDeletion.rowCount !== 1) {
       return res.status(409).json({ error: 'account_deletion_identity_changed_retry' });
+    }
+
+    // Paddle cancellation is completed before a provider-erasure wait. Keep
+    // the account suspended and deletion-pending while Didit finishes, then
+    // allow only this exact DELETE route to retry the same lifecycle.
+    if (['queued', 'processing', 'review'].includes(diditErasureStatus)) {
+      await client.query('SELECT pg_advisory_unlock(hashtext($1))', [safetyLockKey]);
+      safetyLockAcquired = false;
+      await client.query('SELECT pg_advisory_unlock(hashtext($1))', [checkoutLockKey]);
+      checkoutLockAcquired = false;
+      client.release();
+      client = null;
+      return res.status(409).json({
+        error: diditErasureStatus === 'review'
+          ? 'identity_verification_provider_purge_review_required'
+          : 'identity_verification_provider_purge_pending'
+      });
     }
 
     // The external Ledger ACK must not be awaited while either session-level
