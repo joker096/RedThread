@@ -4209,7 +4209,8 @@ test('auth API supports registration, session lookup, logout and login', {
     const diditProviderSessionId = randomUUID();
     await giftTestDb.query(
       `UPDATE identity_verification_session_reservations
-          SET status = 'created', provider_session_id = $2
+          SET status = 'created', provider_session_id = $2,
+              provider_confirmed_at = statement_timestamp()
         WHERE user_id = $1`,
       [diditPendingDeletionUser.user.id, diditProviderSessionId]
     );
