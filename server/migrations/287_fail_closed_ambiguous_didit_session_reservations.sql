@@ -15,6 +15,25 @@ ALTER TABLE public.identity_verification_session_reservations
     OR (status IN ('rejected', 'reconciled') AND resolved_at IS NOT NULL)
   );
 
+ALTER TABLE public.identity_verification_session_reservations
+  ADD COLUMN provider_confirmed_at TIMESTAMPTZ;
+
+-- Preserve existing successful session locators, but treat malformed historical
+-- "created" rows without a provider ID as unresolved rather than trusted.
+UPDATE public.identity_verification_session_reservations
+   SET status = 'reserved'
+ WHERE status = 'created' AND provider_session_id IS NULL;
+UPDATE public.identity_verification_session_reservations
+   SET provider_confirmed_at = created_at
+ WHERE status = 'created' AND provider_session_id IS NOT NULL;
+
+ALTER TABLE public.identity_verification_session_reservations
+  ADD CONSTRAINT identity_verification_session_reservations_provider_confirmation_check
+  CHECK (
+    (status = 'created' AND provider_session_id IS NOT NULL AND provider_confirmed_at IS NOT NULL)
+    OR (status <> 'created' AND provider_confirmed_at IS NULL)
+  );
+
 ALTER TABLE public.privacy_recovery_operator_requeue_audit
   DROP CONSTRAINT IF EXISTS privacy_recovery_operator_requeue_audit_target_type_check;
 ALTER TABLE public.privacy_recovery_operator_requeue_audit
@@ -37,6 +56,17 @@ BEGIN
     FROM pg_class
    WHERE oid = 'public.identity_verification_session_reservations'::regclass;
 
+  IF TG_OP = 'INSERT' THEN
+    IF NEW.status <> 'reserved' OR NEW.provider_session_id IS NOT NULL
+       OR NEW.provider_confirmed_at IS NOT NULL OR NEW.resolved_at IS NOT NULL
+       OR (NOT pg_has_role(session_user, 'vow_app_runtime', 'member')
+           AND NOT pg_has_role(session_user, v_owner, 'member')) THEN
+      RAISE EXCEPTION 'Didit session reservations must begin in the reserved state'
+        USING ERRCODE = '42501';
+    END IF;
+    RETURN NEW;
+  END IF;
+
   IF TG_OP = 'DELETE' THEN
     IF OLD.status = 'reserved' THEN
       RAISE EXCEPTION 'ambiguous Didit session reservations cannot be deleted'
@@ -56,6 +86,7 @@ BEGIN
 
   IF OLD.status = 'reserved' AND NEW.status = 'created' THEN
     IF NEW.provider_session_id IS NULL OR NEW.resolved_at IS NOT NULL
+       OR NEW.provider_confirmed_at IS NULL
        OR (NOT pg_has_role(session_user, 'vow_app_runtime', 'member')
            AND NOT pg_has_role(session_user, v_owner, 'member')) THEN
       RAISE EXCEPTION 'Didit reservation can be marked created only with a provider session ID'
@@ -66,6 +97,7 @@ BEGIN
 
   IF OLD.status = 'reserved' AND NEW.status = 'rejected' THEN
     IF NEW.provider_session_id IS NOT NULL OR NEW.resolved_at IS NULL
+       OR NEW.provider_confirmed_at IS NOT NULL
        OR (NOT pg_has_role(session_user, 'vow_app_runtime', 'member')
            AND NOT pg_has_role(session_user, v_owner, 'member')) THEN
       RAISE EXCEPTION 'Didit reservation rejection requires a definitive no-session result'
@@ -75,7 +107,8 @@ BEGIN
   END IF;
 
   IF OLD.status = 'reserved' AND NEW.status = 'reconciled' THEN
-    IF NEW.provider_session_id IS NOT NULL OR NEW.resolved_at IS NULL OR NOT EXISTS (
+    IF NEW.provider_session_id IS NOT NULL OR NEW.resolved_at IS NULL
+       OR NEW.provider_confirmed_at IS NOT NULL OR NOT EXISTS (
       SELECT 1 FROM public.privacy_recovery_operator_requeue_audit audit
        WHERE audit.transaction_id = txid_current()
          AND audit.target_type = 'didit_reservation'
@@ -100,7 +133,7 @@ $reservation_guard$;
 DROP TRIGGER IF EXISTS identity_verification_session_reservation_lifecycle_guard
   ON public.identity_verification_session_reservations;
 CREATE TRIGGER identity_verification_session_reservation_lifecycle_guard
-  BEFORE UPDATE OR DELETE ON public.identity_verification_session_reservations
+  BEFORE INSERT OR UPDATE OR DELETE ON public.identity_verification_session_reservations
   FOR EACH ROW
   EXECUTE FUNCTION public.guard_identity_verification_session_reservation_lifecycle();
 
