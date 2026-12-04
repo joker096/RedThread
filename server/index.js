@@ -1,6 +1,6 @@
 import { assertPrivacyRecoveryAdmission } from './privacyRecoveryAdmissionGuard.js';
 import { hasProviderVerificationDocumentsForUser } from './providerVerificationDocumentPurge.js';
-import { hasUnpurgedIdentityProviderSessionsForUser } from './identityVerificationProviderPurge.js';
+import { ensureDiditErasureJobForUser, hasDiditErasureJobForUser, hasUnpurgedIdentityProviderSessionsForUser } from './identityVerificationProviderPurge.js';
 assertPrivacyRecoveryAdmission();
 import 'dotenv/config';
 import { lstat, readFile, unlink } from 'node:fs/promises';
@@ -2062,9 +2062,16 @@ app.delete('/api/account', validateRequestOrigin, requireSession, async (req, re
     if (await hasProviderVerificationDocumentsForUser(client, req.authUser.id)) {
       return res.status(409).json({ error: 'provider_verification_document_purge_unavailable' });
     }
-    // Didit session IDs are external deletion handles. Reservations are included
-    // because a timed-out create request may have succeeded remotely without
-    // returning its session ID; retain the reservation until reconciliation.
+    // Persist a provider-erasure obligation before returning. The worker lists
+    // by opaque vendor_data, so it also discovers sessions created by ambiguous
+    // timeouts whose session ID never reached PostgreSQL.
+    const diditErasure = await ensureDiditErasureJobForUser(client, req.authUser.id);
+    if (diditErasure.status === 'queued' || diditErasure.status === 'processing') {
+      return res.status(409).json({ error: 'identity_verification_provider_purge_pending' });
+    }
+    if (diditErasure.status === 'review') {
+      return res.status(409).json({ error: 'identity_verification_provider_purge_review_required' });
+    }
     if (await hasUnpurgedIdentityProviderSessionsForUser(client, req.authUser.id)) {
       return res.status(409).json({ error: 'identity_verification_provider_purge_unavailable' });
     }
@@ -3440,6 +3447,9 @@ app.post('/api/identity/didit/session', validateRequestOrigin, requireSession, p
         [req.authUser.id]
       );
       if (!account.rowCount) return { kind: 'inactive' };
+      if (await hasDiditErasureJobForUser(client, req.authUser.id)) {
+        return { kind: 'erasure_pending' };
+      }
       const current = await client.query(
         'SELECT status, provider_status, provider_session_id FROM identity_verifications WHERE user_id = $1 FOR UPDATE',
         [req.authUser.id]
@@ -3489,6 +3499,7 @@ app.post('/api/identity/didit/session', validateRequestOrigin, requireSession, p
     if (reservation.kind === 'inactive') return res.status(401).json({ error: 'account_not_active' });
     if (reservation.kind === 'verified') return res.status(409).json({ error: 'identity_already_verified' });
     if (reservation.kind === 'in_progress') return res.status(409).json({ error: 'identity_verification_in_progress' });
+    if (reservation.kind === 'erasure_pending') return res.status(409).json({ error: 'identity_verification_provider_purge_pending' });
     if (reservation.kind === 'quota') return res.status(429).json({ error: 'didit_monthly_free_quota_reached', monthlyLimit: DIDIT_FREE_MONTHLY_SESSION_LIMIT });
 
     // An ambiguous timeout deliberately keeps the reservation, preventing a retry
@@ -3500,6 +3511,25 @@ app.post('/api/identity/didit/session', validateRequestOrigin, requireSession, p
         "SELECT id FROM users WHERE id = $1 AND status = 'active' FOR SHARE",
         [req.authUser.id]
       );
+      const erasureJob = await client.query(
+        'SELECT status FROM identity_verification_erasure_jobs WHERE vendor_data = $1',
+        [req.authUser.id]
+      );
+      if (erasureJob.rowCount) {
+        // A provider session may have been created after the erasure worker's
+        // last listing. Reopen a completed job before returning so the worker
+        // will delete this late session; never persist it as a live account link.
+        await client.query(
+          `UPDATE identity_verification_erasure_jobs
+              SET status = 'queued', completed_at = NULL, lease_token = NULL,
+                  lease_expires_at = NULL, next_attempt_at = statement_timestamp(),
+                  last_error_code = 'didit_session_created_during_erasure',
+                  updated_at = statement_timestamp()
+            WHERE vendor_data = $1 AND status = 'completed'`,
+          [req.authUser.id]
+        );
+        return 'erasure_pending';
+      }
       if (!account.rowCount) return 'inactive';
       const reserved = await client.query(
         "UPDATE identity_verification_session_reservations SET provider_session_id = $2, status = 'created' WHERE id = $1 AND user_id = $3 AND environment = $4 AND status = 'reserved' RETURNING id",
@@ -3513,6 +3543,7 @@ app.post('/api/identity/didit/session', validateRequestOrigin, requireSession, p
       return savedIdentity.rowCount === 1 ? 'saved' : 'verified';
     });
     if (saved === 'inactive') return res.status(401).json({ error: 'account_not_active' });
+    if (saved === 'erasure_pending') return res.status(409).json({ error: 'identity_verification_provider_purge_pending' });
     if (saved === 'verified') return res.status(409).json({ error: 'identity_already_verified' });
     if (saved !== 'saved') return res.status(503).json({ error: 'didit_session_persistence_unavailable' });
     return res.json({
