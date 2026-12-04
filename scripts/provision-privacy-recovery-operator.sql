@@ -103,6 +103,10 @@ SELECT CASE
                AND (rolsuper OR rolcreatedb OR rolcreaterole OR rolreplication
                     OR rolbypassrls OR rolinherit OR NOT rolcanlogin)
           )
+          AND has_function_privilege('vow_privacy_recovery_operator',
+                'public.requeue_identity_verification_erasure_job(uuid,text,text)', 'EXECUTE')
+          AND has_function_privilege('vow_privacy_recovery_operator',
+                'public.reconcile_didit_session_creation_reservations(uuid,text,text)', 'EXECUTE')
          THEN 'true' ELSE 'false'
        END AS operator_login_boundary_valid
 \gset
