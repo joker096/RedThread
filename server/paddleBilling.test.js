@@ -3396,4 +3396,12 @@ test('Paddle checkout exposes a non-renewing 12-month plan and rejects lifetime 
   const config = source.slice(configStart, configEnd);
   assert.match(config, /id: '12months'.*billing: 'one-time'/);
   assert.doesNotMatch(config, /id: 'lifetime'|PADDLE_PRICE_ID_LIFETIME/);
+  const [compose, envExample] = await Promise.all([
+    readFile(new URL('../compose.yaml', import.meta.url), 'utf8'),
+    readFile(new URL('../.env.example', import.meta.url), 'utf8')
+  ]);
+  assert.match(compose, /PADDLE_PRICE_ID_12MONTHS:/);
+  assert.match(envExample, /PADDLE_PRICE_ID_12MONTHS=/);
+  assert.doesNotMatch(envExample, /PADDLE_PRICE_ID_LIFETIME=/,
+    'the deprecated lifetime SKU must not be advertised for new configuration');
 });
