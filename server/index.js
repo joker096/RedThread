@@ -741,7 +741,7 @@ const userDataExportLimiter = rateLimit({
 const profileActionLimiter = rateLimit({
   ...(pool ? { store: new PostgresRateLimitStore(pool, 'profile') } : {}),
   windowMs: 15 * 60 * 1000,
-  limit: 60,
+  limit: Math.max(1, Math.min(1000, Number.parseInt(process.env.PROFILE_ACTION_RATE_LIMIT || '60', 10) || 60)),
   standardHeaders: true,
   legacyHeaders: false,
   message: { error: 'too_many_profile_actions' }
