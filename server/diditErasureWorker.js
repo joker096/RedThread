@@ -163,26 +163,34 @@ async function processClaimedJob(pool, job, {
     );
     if (!current.rowCount) return 'lease_lost';
 
-    // A Didit create call runs outside the DB transaction after persisting a
-    // reservation. Give fresh reservations time to finish before the remote
-    // User is deleted; ambiguous older reservations are still reconciled by
-    // vendor_data after this bounded grace period.
-    const recentReservation = await client.query(
-      `SELECT EXISTS (
-         SELECT 1 FROM didit_erasure_reservation_gate
-          WHERE user_id = $1
-            AND created_at > statement_timestamp() - ($2::int * INTERVAL '1 millisecond')
-       ) AS pending_create`,
+    // A create request runs outside the DB transaction. Fresh reservations
+    // get a short grace period; an older unresolved reservation is not proof
+    // that Didit failed to create a session. Stop in operator review rather
+    // than deleting the remote User and falsely completing this erasure saga.
+    const pendingReservations = await client.query(
+      `SELECT COUNT(*)::int AS pending_count,
+              COALESCE(bool_or(
+                created_at > statement_timestamp() - ($2::int * INTERVAL '1 millisecond')
+              ), FALSE) AS has_recent_pending
+         FROM didit_erasure_reservation_gate
+        WHERE user_id = $1`,
       [job.vendor_data, DIDIT_ERASURE_CREATE_RESERVATION_GRACE_MS]
     );
-    if (recentReservation.rows[0]?.pending_create === true) {
+    if (Number(pendingReservations.rows[0]?.pending_count || 0) > 0) {
+      const hasRecentPending = pendingReservations.rows[0]?.has_recent_pending === true;
       const deferred = await updateJob(pool, job,
         `UPDATE identity_verification_erasure_jobs
-            SET status = 'queued', lease_token = NULL, lease_expires_at = NULL,
-                next_attempt_at = statement_timestamp() + INTERVAL '15 seconds',
+            SET status = $3, lease_token = NULL, lease_expires_at = NULL,
+                next_attempt_at = CASE WHEN $4::boolean
+                  THEN statement_timestamp() + INTERVAL '15 seconds'
+                  ELSE statement_timestamp() END,
+                last_error_code = CASE WHEN $4::boolean
+                  THEN NULL ELSE 'didit_session_creation_reservation_ambiguous' END,
                 updated_at = statement_timestamp()
-          WHERE vendor_data = $1 AND status = 'processing' AND lease_token = $2`);
-      return deferred ? 'continued' : 'lease_lost';
+          WHERE vendor_data = $1 AND status = 'processing' AND lease_token = $2`,
+        [hasRecentPending ? 'queued' : 'review', hasRecentPending]);
+      if (!deferred) return 'lease_lost';
+      return hasRecentPending ? 'continued' : 'review';
     }
 
     // Retry any session deletion whose provider response was lost before
