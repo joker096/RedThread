@@ -8,6 +8,12 @@ ALTER TABLE public.privacy_recovery_operator_requeue_audit
     'ledger_outbox', 'identity_l3_purge', 'identity_l3_consent_retry', 'didit_erasure'
   ));
 
+ALTER TABLE public.privacy_recovery_operator_requeue_audit
+  DROP CONSTRAINT IF EXISTS privacy_recovery_operator_requeue_audit_to_attempts_check;
+ALTER TABLE public.privacy_recovery_operator_requeue_audit
+  ADD CONSTRAINT privacy_recovery_operator_requeue_audit_to_attempts_check
+  CHECK (to_attempts >= 0);
+
 CREATE OR REPLACE FUNCTION public.guard_identity_verification_erasure_job()
 RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER
 SET search_path = pg_catalog, public
