@@ -366,7 +366,7 @@ test('Didit worker does not repeat session DELETE after its no-template receipt 
         async query(sql) {
           if (sql.includes('pg_advisory_lock') || sql.includes('pg_advisory_unlock')) return { rowCount: 1, rows: [] };
           if (sql.includes('SELECT 1 FROM identity_verification_erasure_jobs')) return { rowCount: 1, rows: [{ '?column?': 1 }] };
-          if (sql.includes('didit_erasure_reservation_gate')) return { rowCount: 1, rows: [{ pending_create: false }] };
+          if (sql.includes('didit_erasure_reservation_gate')) return { rowCount: 1, rows: [{ pending_count: 0, has_recent_pending: false }] };
           throw new Error('unexpected stale-list worker connection query');
         },
         release() {}
