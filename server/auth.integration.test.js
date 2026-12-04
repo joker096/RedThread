@@ -4139,6 +4139,37 @@ test('auth API supports registration, session lookup, logout and login', {
     });
     assert.equal(deleteWrongPassword.status, 401);
 
+    // An unexplained future Premium projection without a subscription ID
+    // or fixed-term purchase provenance must remain a fail-closed billing hold.
+    const timedPremiumGuardDb = new Pool({ connectionString: process.env.DATABASE_URL });
+    const timedPremiumGuardUser = await registerGiftFixtureUser('female', 'Timed Premium deletion guard fixture');
+    try {
+      await timedPremiumGuardDb.query(
+        "UPDATE users SET premium_until = statement_timestamp() + INTERVAL '1 day' WHERE id = $1",
+        [timedPremiumGuardUser.user.id]
+      );
+      const blockedTimedPremiumDeletion = await request('/api/account', {
+        method: 'DELETE',
+        headers: { Cookie: timedPremiumGuardUser.cookie },
+        body: JSON.stringify({ password: 'Gift Fixture Password 2026!' })
+      });
+      assert.equal(blockedTimedPremiumDeletion.status, 409);
+      assert.deepEqual(await blockedTimedPremiumDeletion.json(),
+        { error: 'paddle_subscription_reconciliation_required' });
+      const stillActive = await timedPremiumGuardDb.query(
+        "SELECT status FROM users WHERE id = $1",
+        [timedPremiumGuardUser.user.id]
+      );
+      assert.equal(stillActive.rows[0]?.status, 'active',
+        'an unexplained timed entitlement must not be erased before billing reconciliation');
+    } finally {
+      await timedPremiumGuardDb.query(
+        'UPDATE users SET premium_until = NULL WHERE id = $1',
+        [timedPremiumGuardUser.user.id]
+      );
+      await timedPremiumGuardDb.end();
+    }
+
     // Account deletion must not erase the only database reference to encrypted
     // identity video while the private-media purge has not been confirmed.
     const l3DeletionGuardDb = new Pool({ connectionString: process.env.DATABASE_URL });
