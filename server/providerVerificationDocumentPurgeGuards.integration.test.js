@@ -173,7 +173,7 @@ test('provider creation and document attachment serialize with account erasure',
          (id, provider_id, document_type, private_storage_key)
        VALUES ($1, $2, 'other', $3)`,
       [documentId, providerId, `fixture/private/provider-documents/${documentId}`]
-    );
+    ).then(value => ({ value }), error => ({ error }));
 
     await deletionClient.query(
       "UPDATE users SET status = 'suspended', deletion_pending_at = statement_timestamp() WHERE id = $1",
@@ -182,11 +182,9 @@ test('provider creation and document attachment serialize with account erasure',
     await deletionClient.query('COMMIT');
     await deletionClient.query('SELECT pg_advisory_unlock(hashtext($1))', [safetyLockKey]);
 
-    await assert.rejects(
-      pendingInsert,
-      error => error.code === '55000' &&
-        error.constraint === 'provider_account_erasure_in_progress'
-    );
+    const pendingInsertOutcome = await pendingInsert;
+    assert.equal(pendingInsertOutcome.error?.code, '55000');
+    assert.equal(pendingInsertOutcome.error?.constraint, 'provider_account_erasure_in_progress');
     await uploadClient.query('ROLLBACK');
 
     await assert.rejects(
