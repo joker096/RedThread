@@ -36,3 +36,91 @@ test('Didit erasure worker validates bounded options before database access', as
   await assert.rejects(processDiditErasureJobs({ pool, sessionBatchSize: 26 }), /options are invalid/);
   await assert.rejects(processDiditErasureJobs({ pool: {} }), /options are invalid/);
 });
+
+test('Didit erasure deletes every listed session, verifies absence, then deletes the User entity', async () => {
+  const vendorData = '123e4567-e89b-42d3-a456-426614174010';
+  const sessionId = '123e4567-e89b-42d3-a456-426614174011';
+  const job = {
+    vendor_data: vendorData,
+    instruction_id: `vow-account-erasure:${vendorData}`,
+    attempts: 1,
+    lease_token: '123e4567-e89b-42d3-a456-426614174099'
+  };
+  const env = {
+    DIDIT_ENVIRONMENT: 'sandbox',
+    DIDIT_SANDBOX_KEY_CONFIRMED: 'true',
+    DIDIT_API_KEY: 'sandbox-api-key'
+  };
+  let listed = 0;
+  const calls = [];
+  const pool = {
+    async query(sql) {
+      calls.push(sql);
+      if (sql.includes('WITH candidate AS')) return { rowCount: 1, rows: [job] };
+      if (sql.includes("SET status = 'completed'")) return { rowCount: 1, rows: [] };
+      throw new Error('unexpected pool query');
+    },
+    async connect() {
+      return {
+        async query(sql) {
+          if (sql.includes('pg_advisory_lock')) return { rowCount: 1, rows: [] };
+          if (sql.includes('pg_advisory_unlock')) return { rowCount: 1, rows: [] };
+          if (sql.includes('SELECT 1 FROM identity_verification_erasure_jobs')) {
+            return { rowCount: 1, rows: [{ '?column?': 1 }] };
+          }
+          throw new Error('unexpected worker connection query');
+        },
+        release() {}
+      };
+    }
+  };
+  const fetchImpl = async (url, options) => {
+    const parsed = new URL(url);
+    calls.push(`${options.method} ${parsed.pathname}`);
+    if (options.method === 'GET') {
+      listed += 1;
+      return {
+        ok: true,
+        json: async () => ({
+          results: listed === 1
+            ? [{ vendor_data: vendorData, session_id: sessionId }]
+            : [],
+          next: null
+        })
+      };
+    }
+    if (options.method === 'DELETE') {
+      const body = JSON.parse(options.body);
+      assert.equal(body.deletion_instruction, 'privacy_erasure');
+      assert.equal(body.instruction_id, job.instruction_id);
+      assert.equal(options.headers['Idempotency-Key'],
+        `${job.instruction_id}:session:${sessionId}`);
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          session_id: sessionId,
+          face_retention_outcome: 'deleted',
+          biometric_template_uuid: null,
+          biometric_template_expires_at: null,
+          deleted_child_verifications: 0
+        })
+      };
+    }
+    if (options.method === 'POST') {
+      assert.deepEqual(JSON.parse(options.body), {
+        vendor_data_list: [vendorData],
+        retain_face_embeddings: false
+      });
+      assert.equal(options.headers['Idempotency-Key'], `${job.instruction_id}:user`);
+      return { ok: true, status: 200, json: async () => ({ deleted: 1 }) };
+    }
+    throw new Error('unexpected Didit request');
+  };
+  const result = await processDiditErasureJobs({ pool, env, fetchImpl, limit: 1 });
+  assert.deepEqual(result, {
+    claimed: 1, completed: 1, continued: 0, deferred: 0, review: 0, leaseLost: 0
+  });
+  assert.equal(listed, 3, 'list before delete, verify session absence, and verify again after User deletion');
+  assert.ok(calls.indexOf('DELETE /v3/session/' + sessionId + '/delete/') < calls.indexOf('POST /v3/users/delete/'));
+});
