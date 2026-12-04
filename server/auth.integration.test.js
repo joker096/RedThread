@@ -4220,8 +4220,8 @@ test('auth API supports registration, session lookup, logout and login', {
     );
     await giftTestDb.query(
       `INSERT INTO identity_verification_erasure_user_receipts
-         (vendor_data, attempt, instruction_id, provider_deleted_count)
-       VALUES ($1, 1, $2, 0)`,
+         (vendor_data, attempt, instruction_id, deletion_generation, provider_deleted_count)
+       VALUES ($1, 1, $2, 1, 0)`,
       [diditPendingDeletionUser.user.id, diditJob.rows[0].instruction_id]
     );
     await giftTestDb.query(
