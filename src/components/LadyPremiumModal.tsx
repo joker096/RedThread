@@ -71,7 +71,7 @@ export const LadyPremiumModal: React.FC<LadyPremiumModalProps> = ({ isOpen, onCl
 
         <div className="p-3.5 rounded-2xl bg-rose-950/40 border border-rose-800/30 mb-5 text-xs">
           <div className="font-bold text-rose-300 flex items-center gap-1.5 mb-1"><Heart className="w-3.5 h-3.5 text-rose-500 fill-rose-500" /><span>Безопасность и прозрачность</span></div>
-          <p className="text-stone-300 text-[11px] leading-relaxed">Оплата не гарантирует серьёзность намерений других пользователей. Premium активируется только после подтверждения подписочного webhook; возврат из checkout сам по себе не открывает доступ.</p>
+          <p className="text-stone-300 text-[11px] leading-relaxed">Оплата не гарантирует серьёзность намерений других пользователей. Premium активируется только после подтверждения платежа webhook от Paddle; возврат из checkout сам по себе не открывает доступ.</p>
         </div>
 
         <div className="space-y-2 mb-5">
