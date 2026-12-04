@@ -72,7 +72,7 @@ async function deleteAndRecordDiditSession(pool, job, sessionId, { env, fetchImp
       requiresReview: true
     });
   }
-  if (!['deleted', 'none'].includes(receipt.faceRetentionOutcome) ||
+  if (!['deleted', 'none', 'ineligible_no_vendor_user'].includes(receipt.faceRetentionOutcome) ||
       receipt.biometricTemplateUuidIsNull !== true ||
       receipt.biometricTemplateExpiresAtIsNull !== true) {
     throw Object.assign(new Error('didit_erasure_template_retention_unconfirmed'), {
