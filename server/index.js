@@ -2332,6 +2332,16 @@ app.delete('/api/account', validateRequestOrigin, requireSession, async (req, re
         if (await hasProviderVerificationDocumentsForUser(transactionClient, req.authUser.id, { lock: true })) {
           throw new Error('provider_verification_document_purge_unavailable');
         }
+        const diditErasureState = await transactionClient.query(
+          'SELECT status FROM identity_verification_erasure_jobs WHERE vendor_data = $1',
+          [req.authUser.id]
+        );
+        if (diditErasureState.rows[0]?.status === 'review') {
+          throw new Error('identity_verification_provider_purge_review_required');
+        }
+        if (['queued', 'processing'].includes(diditErasureState.rows[0]?.status)) {
+          throw new Error('identity_verification_provider_purge_pending');
+        }
         if (await hasUnpurgedIdentityProviderSessionsForUser(transactionClient, req.authUser.id)) {
           throw new Error('identity_verification_provider_purge_unavailable');
         }
@@ -2434,6 +2444,8 @@ app.delete('/api/account', validateRequestOrigin, requireSession, async (req, re
       'account_deletion_billing_state_changed_retry',
       'identity_l3_media_purge_unavailable',
       'provider_verification_document_purge_unavailable',
+      'identity_verification_provider_purge_pending',
+      'identity_verification_provider_purge_review_required',
       'identity_verification_provider_purge_unavailable'
     ].includes(error?.message)) {
       return res.status(409).json({ error: error.message });
