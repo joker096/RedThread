@@ -632,6 +632,15 @@ test('transaction completion reconciles an approved refund delivered earlier', a
       'transaction completion must share the database guard\'s 64-bit advisory-lock key');
     const revoke = calls.find(call => call.statement.includes('UPDATE paddle_fixed_term_entitlements'));
     assert.deepEqual(revoke.params, [transactionId, 'paddle_full_refund', userId]);
+    const premiumProjection = calls.find(call =>
+      call.statement.includes('UPDATE users SET') && call.statement.includes('premium_until = (')
+    );
+    assert.ok(premiumProjection,
+      'an adverse adjustment delivered before transaction.completed must also clear any stale Premium projection');
+    assert.ok(premiumProjection.statement.includes('SELECT MAX(expires_at)'));
+    assert.ok(premiumProjection.statement.includes('FROM paddle_fixed_term_entitlements'));
+    assert.ok(premiumProjection.statement.includes('expires_at > statement_timestamp()'));
+    assert.deepEqual(premiumProjection.params, [userId]);
     assert.ok(calls.some(call =>
       call.statement.includes('UPDATE users') && call.statement.includes('premium_lifetime = FALSE')
     ), 'the legacy lifetime flag must remain cleared while the prior approved refund revokes the new fixed term');
