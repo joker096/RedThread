@@ -129,6 +129,7 @@ BEGIN
          deletion_generation = v_generation + 1,
          next_attempt_at=statement_timestamp(),
          lease_token=NULL, lease_expires_at=NULL, completed_at=NULL,
+         sessions_deleted=0,
          last_error_code=NULL, updated_at=statement_timestamp()
    WHERE vendor_data=p_vendor_data AND status='review';
   IF NOT FOUND THEN
