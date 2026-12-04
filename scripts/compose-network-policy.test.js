@@ -31,7 +31,7 @@ test('Docker database network is isolated from the public web proxy container', 
   assert.deepEqual(networksFor('privacy-recovery-outbox'), ['backend', 'egress']);
   assert.deepEqual(networksFor('didit-erasure'), ['backend', 'egress']);
   const diditErasureWorker = serviceBlock('didit-erasure');
-  assert.match(diditErasureWorker, /cap_drop: \\[ALL\\]/);
+  assert.match(diditErasureWorker, /cap_drop: \[ALL\]/);
   assert.match(diditErasureWorker, /no-new-privileges:true/);
   assert.match(diditErasureWorker, /read_only: true/);
   assert.match(diditErasureWorker, /DIDIT_ENVIRONMENT/);
@@ -39,7 +39,7 @@ test('Docker database network is isolated from the public web proxy container', 
   assert.match(diditErasureWorker, /DIDIT_ERASURE_BATCH_SIZE/);
   assert.match(diditErasureWorker, /process-didit-erasure.js/);
   assert.match(diditErasureWorker, /sleep 30/);
-  assert.match(diditErasureWorker, /migrate:\\n        condition: service_completed_successfully/);
+  assert.match(diditErasureWorker, /migrate:\n        condition: service_completed_successfully/);
   assert.doesNotMatch(diditErasureWorker, /^    ports:/m);
   assert.doesNotMatch(diditErasureWorker, /profiles:/,
     'Didit privacy erasure must run in the default deployment, not an optional profile');
