@@ -275,13 +275,11 @@ async function processClaimedJob(pool, job, {
           AND NOT EXISTS (
             SELECT 1 FROM identity_verification_erasure_session_receipts receipt
              WHERE receipt.vendor_data = $1
-               AND receipt.instruction_id = $2
-               AND receipt.deletion_generation = $3
                AND receipt.session_id = locator.provider_session_id
                AND receipt.status = 'absence_verified'
           )
         ORDER BY locator.provider_session_id`,
-      [job.vendor_data, job.instruction_id, job.deletion_generation]
+      [job.vendor_data]
     );
     const remaining = [...new Set([
       ...providerRemaining,
