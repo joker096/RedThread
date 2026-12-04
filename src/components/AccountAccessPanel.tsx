@@ -575,7 +575,11 @@ export const AccountAccessPanel: React.FC<AccountAccessPanelProps> = ({ onAuthen
         const errors: Record<string, string> = {
           password_confirmation_required: t('authDeletePasswordRequired'),
           password_confirmation_failed: t('authDeletePasswordIncorrect'),
-          identity_l3_media_purge_unavailable: t('authDeleteL3PurgePending')
+          identity_l3_media_purge_unavailable: t('authDeleteL3PurgePending'),
+          identity_verification_provider_purge_pending: t('authDeleteDiditPurgePending'),
+          identity_verification_provider_purge_review_required: t('authDeleteDiditPurgeReview'),
+          identity_verification_provider_purge_unavailable: t('authDeleteDiditPurgePending'),
+          provider_verification_document_purge_unavailable: t('authDeleteProviderDocumentPurgePending')
         };
         throw new Error(errors[data?.error] || t('authDeleteFailed'));
       }
