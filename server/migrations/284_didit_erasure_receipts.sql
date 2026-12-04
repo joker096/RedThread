@@ -19,7 +19,7 @@ CREATE TABLE identity_verification_erasure_session_receipts (
     (status = 'requested' AND provider_response_received = FALSE AND
       face_retention_outcome IS NULL AND biometric_template_uuid_is_null IS NULL AND
       biometric_template_expires_at_is_null IS NULL AND deleted_child_verifications IS NULL AND
-      absence_verified_at IS NULL AND already_absent = FALSE)
+      absence_verified_at IS NULL)
     OR
     (status = 'provider_accepted' AND provider_response_received = TRUE AND
       face_retention_outcome IN ('deleted', 'none') AND
