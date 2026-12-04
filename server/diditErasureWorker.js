@@ -6,11 +6,11 @@ import {
 } from './diditErasure.js';
 
 export const DIDIT_ERASURE_LEASE_MS = 300_000;
-export const DIDIT_ERASURE_MAX_ATTEMPTS = 20;
+export const DIDIT_ERASURE_BACKOFF_CAP_ATTEMPT = 20;
 export const DIDIT_ERASURE_SESSION_BATCH_SIZE = 5;
 
 export function diditErasureRetryDelayMs(attempt) {
-  if (!Number.isSafeInteger(attempt) || attempt < 1 || attempt > DIDIT_ERASURE_MAX_ATTEMPTS) {
+  if (!Number.isSafeInteger(attempt) || attempt < 1 || attempt > DIDIT_ERASURE_BACKOFF_CAP_ATTEMPT) {
     throw new RangeError('Didit erasure attempt is outside the supported range');
   }
   return Math.min(60 * 60_000, 30_000 * (2 ** Math.min(attempt - 1, 7)));
@@ -170,8 +170,10 @@ async function processClaimedJob(pool, job, {
     return completed ? 'completed' : 'lease_lost';
   } catch (error) {
     const attempts = Number(job.attempts) || 1;
-    const needsReview = error?.requiresReview === true || attempts >= DIDIT_ERASURE_MAX_ATTEMPTS;
-    const delay = diditErasureRetryDelayMs(Math.min(attempts, DIDIT_ERASURE_MAX_ATTEMPTS));
+    const needsReview = error?.requiresReview === true ||
+      (Number.isInteger(error?.status) && error.status >= 400 && error.status < 500 &&
+        error.status !== 408 && error.status !== 429);
+    const delay = diditErasureRetryDelayMs(Math.min(attempts, DIDIT_ERASURE_BACKOFF_CAP_ATTEMPT));
     const code = safeErrorCode(error);
     try {
       await updateJob(pool, job,
