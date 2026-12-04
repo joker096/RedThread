@@ -59,6 +59,9 @@ test('Didit erasure deletes every listed session, verifies absence, then deletes
       if (sql.includes('WITH candidate AS')) return { rowCount: 1, rows: [job] };
       if (sql.includes('identity_verification_erasure_session_receipts')) {
         assert.ok(values?.length >= 2);
+        if (sql.includes("SET status = 'provider_accepted'")) {
+          assert.deepEqual(values, [vendorData, sessionId, 'deleted', true, true, false, 0]);
+        }
         return { rowCount: 1, rows: [] };
       }
       if (sql.includes('identity_verification_erasure_user_receipts')) {
