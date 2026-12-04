@@ -58,6 +58,9 @@ test('Didit erasure deletes every listed session, verifies absence, then deletes
     async query(sql, values) {
       calls.push(sql);
       if (sql.includes('WITH candidate AS')) return { rowCount: 1, rows: [job] };
+      if (sql.includes('SELECT deletion_generation, status, provider_response_received')) {
+        return { rowCount: 0, rows: [] };
+      }
       if (sql.includes('SELECT status, provider_response_received')) {
         assert.deepEqual(values, [vendorData, 1, sessionId, job.instruction_id]);
         return { rowCount: 1, rows: [{
