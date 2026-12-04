@@ -149,6 +149,7 @@ test('auth API supports registration, session lookup, logout and login', {
   }
 
   let identityGateDb;
+  let giftTestDb;
   let quotaExhaustionMaleUserId = null;
   let concurrentQuotaMaleUserId = null;
   try {
@@ -854,7 +855,7 @@ test('auth API supports registration, session lookup, logout and login', {
 
     // Exercise withdrawal against real PostgreSQL rows, not only the pure policy helper.
     // This integration case is skipped with the enclosing auth test when DATABASE_URL is absent.
-    const giftTestDb = new Pool({
+    giftTestDb = new Pool({
       connectionString: process.env.DATABASE_URL,
       connectionTimeoutMillis: 5_000,
       statement_timeout: 8_000,
