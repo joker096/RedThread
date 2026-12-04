@@ -77,6 +77,10 @@ SELECT CASE
           AND NOT has_table_privilege('vow_app_runtime_login',
                 'public.identity_verification_erasure_jobs', 'DELETE')
           AND NOT has_table_privilege('vow_app_runtime_login',
+                'public.didit_erasure_reservation_gate', 'SELECT')
+          AND NOT has_table_privilege('vow_app_runtime_login',
+                'public.didit_erasure_created_session_locators', 'SELECT')
+          AND NOT has_table_privilege('vow_app_runtime_login',
                 'public.identity_verification_session_reservations', 'TRUNCATE')
           AND has_column_privilege('vow_app_runtime_login',
                 'public.identity_verification_session_reservations', 'status', 'UPDATE')
