@@ -172,6 +172,26 @@ test('Didit session deletion rejects any retained biometric outcome', async () =
   );
 });
 
+test('Didit session deletion rejects a receipt that omits biometric expiry evidence', async () => {
+  await assert.rejects(
+    deleteDiditSessionForErasure({
+      sessionId: sessionA, instructionId: 'ticket-no-expiry',
+      idempotencyKey: 'key-no-expiry', env,
+      fetchImpl: async () => ({
+        ok: true, status: 200,
+        json: async () => ({
+          session_id: sessionA,
+          face_retention_outcome: 'deleted',
+          biometric_template_uuid: null,
+          deleted_child_verifications: 0
+        })
+      })
+    }),
+    error => error instanceof DiditErasureError &&
+      error.code === 'didit_erasure_delete_receipt_invalid'
+  );
+});
+
 test('Didit session deletion rejects a success receipt that omits biometric_template_uuid', async () => {
   await assert.rejects(
     deleteDiditSessionForErasure({
