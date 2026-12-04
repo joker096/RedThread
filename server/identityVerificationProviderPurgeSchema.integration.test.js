@@ -29,7 +29,10 @@ test('Didit erasure jobs and provider receipts survive without a users foreign k
     await client.query(
       `UPDATE identity_verification_erasure_session_receipts
           SET status = 'provider_accepted', provider_response_received = TRUE,
-              face_retention_outcome = 'deleted', deleted_child_verifications = 0
+              face_retention_outcome = 'deleted',
+              biometric_template_uuid_is_null = TRUE,
+              biometric_template_expires_at_is_null = TRUE,
+              deleted_child_verifications = 0
         WHERE vendor_data = $1 AND session_id = $2`,
       [vendorData, sessionId]
     );
@@ -138,13 +141,15 @@ test('Didit erasure jobs and provider receipts survive without a users foreign k
     assert.equal(workerBoundary.rows[0]?.worker_can_check_inflight_reservations, true);
 
     const receipt = await client.query(
-      `SELECT status, provider_response_received, absence_verified_at
+      `SELECT status, provider_response_received, biometric_template_uuid_is_null, biometric_template_expires_at_is_null, absence_verified_at
          FROM identity_verification_erasure_session_receipts
         WHERE vendor_data = $1 AND session_id = $2`,
       [vendorData, sessionId]
     );
     assert.equal(receipt.rows[0]?.status, 'absence_verified');
     assert.equal(receipt.rows[0]?.provider_response_received, true);
+    assert.equal(receipt.rows[0]?.biometric_template_uuid_is_null, true);
+    assert.equal(receipt.rows[0]?.biometric_template_expires_at_is_null, true);
     assert.ok(receipt.rows[0]?.absence_verified_at);
     const job = await client.query(
       'SELECT status FROM identity_verification_erasure_jobs WHERE vendor_data = $1',
