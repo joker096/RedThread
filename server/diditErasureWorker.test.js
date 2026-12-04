@@ -196,6 +196,7 @@ test('an absent Didit session without its privacy-erasure receipt requires opera
     vendor_data: vendorData,
     instruction_id: `vow-account-erasure:${vendorData}`,
     attempts: 2,
+    deletion_generation: 1,
     lease_token: leaseToken
   };
   let userDeleteCalled = false;
