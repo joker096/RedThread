@@ -19,7 +19,7 @@ export async function ensureDiditErasureJobForUser(client, userId) {
     `SELECT EXISTS (
        SELECT 1
          FROM identity_verification_session_reservations
-        WHERE user_id = $1
+        WHERE user_id = $1 AND status IN ('reserved', 'created')
        UNION ALL
        SELECT 1
          FROM identity_verifications
@@ -70,7 +70,7 @@ export async function hasUnpurgedIdentityProviderSessionsForUser(client, userId)
        EXISTS (
          SELECT 1
            FROM identity_verification_session_reservations
-          WHERE user_id = $1
+          WHERE user_id = $1 AND status IN ('reserved', 'created')
          UNION ALL
          SELECT 1
            FROM identity_verifications
