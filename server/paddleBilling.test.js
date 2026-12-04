@@ -376,6 +376,9 @@ test('converts a legacy lifetime checkout into a verified one-year fixed term', 
   const client = {
     async query(sql, params) {
       queries.push({ sql: String(sql), params });
+      if (String(sql).includes('SELECT DISTINCT user_id')) {
+        return { rowCount: 1, rows: [{ user_id: '00000000-0000-4000-8000-000000000001' }] };
+      }
       if (String(sql).includes('INSERT INTO paddle_webhook_events')) return { rowCount: 1, rows: [{ event_id: 'evt_lifetime' }] };
       if (String(sql).includes('INSERT INTO paddle_fixed_term_entitlements')) {
         return { rowCount: 1, rows: [{ expires_at: '2027-11-05T12:00:00.000Z', status: 'active' }] };
@@ -441,6 +444,9 @@ test('grants a verified 12-month one-time purchase as a fixed-term entitlement',
   const client = {
     async query(sql, params) {
       queries.push({ sql: String(sql), params });
+      if (String(sql).includes('SELECT DISTINCT user_id')) {
+        return { rowCount: 1, rows: [{ user_id: '00000000-0000-4000-8000-000000000001' }] };
+      }
       if (String(sql).includes('INSERT INTO paddle_webhook_events')) return { rowCount: 1, rows: [{ event_id: 'evt_12months' }] };
       if (String(sql).includes('INSERT INTO paddle_fixed_term_entitlements')) {
         return { rowCount: 1, rows: [{ expires_at: '2027-11-05T12:00:00.000Z', status: 'active' }] };
@@ -3417,6 +3423,9 @@ test('duplicate completion cannot restore a revoked 12-month entitlement', async
     async query(sql, params) {
       const statement = String(sql);
       queries.push({ sql: statement, params });
+      if (statement.includes('SELECT DISTINCT user_id')) {
+        return { rowCount: 1, rows: [{ user_id: '00000000-0000-4000-8000-000000000001' }] };
+      }
       if (statement.includes('INSERT INTO paddle_webhook_events')) {
         return { rowCount: 1, rows: [{ event_id: 'evt_12months_duplicate' }] };
       }
