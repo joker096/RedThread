@@ -109,6 +109,10 @@ test('Didit erasure jobs and provider receipts survive without a users foreign k
         WHERE vendor_data = $1`,
       [vendorData]
     );
+    await client.query(
+      "INSERT INTO users (id, email, role) VALUES ($1, $2, 'member')",
+      [vendorData, `didit-late-session-${vendorData}@example.invalid`]
+    );
     const lateSessionReservationId = randomUUID();
     await client.query(
       `INSERT INTO identity_verification_session_reservations
