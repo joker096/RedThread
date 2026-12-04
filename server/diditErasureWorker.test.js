@@ -247,7 +247,7 @@ test('Didit erasure defers while a fresh provider-session creation reservation i
       poolCalls.push({ sql, values });
       if (sql.includes('WITH candidate AS')) return { rowCount: 1, rows: [job] };
       if (sql.includes('SET status = $3')) {
-        assert.deepEqual(values.slice(2), ['queued', 15_000]);
+        assert.deepEqual(values.slice(2), ['queued', true]);
         return { rowCount: 1, rows: [] };
       }
       throw new Error('unexpected pool query');
