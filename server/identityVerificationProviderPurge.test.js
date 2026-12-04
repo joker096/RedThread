@@ -1,30 +1,75 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { hasUnpurgedIdentityProviderSessionsForUser } from './identityVerificationProviderPurge.js';
+import {
+  ensureDiditErasureJobForUser,
+  hasDiditErasureJobForUser,
+  hasUnpurgedIdentityProviderSessionsForUser
+} from './identityVerificationProviderPurge.js';
 
-test('identity provider purge preflight retains even ambiguous Didit reservations', async () => {
-  let sqlSeen = '';
+const userId = '123e4567-e89b-42d3-a456-426614174010';
+
+test('identity provider purge preflight retains ambiguous reservations until durable Didit erasure completes', async () => {
+  const sqlSeen = [];
   const client = {
     async query(sql, values) {
-      sqlSeen = sql;
-      assert.deepEqual(values, ['user-id']);
-      return { rows: [{ has_unpurged_session: true }] };
+      sqlSeen.push(sql);
+      assert.deepEqual(values, [userId]);
+      if (sql.includes('FROM identity_verification_erasure_jobs')) return { rowCount: 0, rows: [] };
+      if (sql.includes('has_provider_history')) return { rowCount: 1, rows: [{ has_provider_history: true }] };
+      if (sql.includes('INSERT INTO identity_verification_erasure_jobs')) return { rowCount: 1, rows: [] };
+      return { rowCount: 1, rows: [{ status: 'queued' }] };
     }
   };
-  assert.equal(await hasUnpurgedIdentityProviderSessionsForUser(client, 'user-id'), true);
-  assert.match(sqlSeen, /identity_verification_session_reservations/);
-  assert.match(sqlSeen, /identity_verifications/);
-  assert.match(sqlSeen, /identity_verification_events/);
-  assert.match(sqlSeen, /provider_session_id IS NOT NULL/);
-  assert.doesNotMatch(sqlSeen, /private_storage_key/);
+  const queued = await ensureDiditErasureJobForUser(client, userId);
+  assert.deepEqual(queued, { required: true, status: 'queued' });
+  assert.match(sqlSeen[1], /identity_verification_session_reservations/);
+  assert.match(sqlSeen[1], /identity_verifications/);
+  assert.match(sqlSeen[1], /identity_verification_events/);
+  assert.match(sqlSeen[2], /ON CONFLICT \(vendor_data\) DO NOTHING/);
 });
 
-test('identity provider purge preflight is false only when every local provider handle is absent', async () => {
-  const client = { async query() { return { rows: [{ has_unpurged_session: false }] }; } };
-  assert.equal(await hasUnpurgedIdentityProviderSessionsForUser(client, 'user-id'), false);
+test('completed Didit erasure clears local provider purge preflight', async () => {
+  const client = { async query() { return { rowCount: 1, rows: [{ has_unpurged_session: false }] }; } };
+  assert.equal(await hasUnpurgedIdentityProviderSessionsForUser(client, userId), false);
 });
 
-test('identity provider purge preflight validates its dependencies', async () => {
-  await assert.rejects(hasUnpurgedIdentityProviderSessionsForUser({}, 'user-id'), /database client is required/);
+test('pending Didit erasure remains a fail-closed account deletion prerequisite', async () => {
+  let sqlSeen = '';
+  const client = {
+    async query(sql) {
+      sqlSeen = sql;
+      return { rowCount: 1, rows: [{ has_unpurged_session: true }] };
+    }
+  };
+  assert.equal(await hasUnpurgedIdentityProviderSessionsForUser(client, userId), true);
+  assert.match(sqlSeen, /identity_verification_erasure_jobs/);
+  assert.match(sqlSeen, /status <> 'completed'/);
+});
+
+test('Didit erasure job presence permanently blocks new verification sessions', async () => {
+  const client = { async query(sql, values) {
+    assert.match(sql, /identity_verification_erasure_jobs/);
+    assert.deepEqual(values, [userId]);
+    return { rowCount: 1, rows: [{ '?column?': 1 }] };
+  } };
+  assert.equal(await hasDiditErasureJobForUser(client, userId), true);
+});
+
+test('Didit erasure queue does not create a job when no provider handle ever existed', async () => {
+  const client = {
+    async query(sql) {
+      if (sql.includes('FROM identity_verification_erasure_jobs')) return { rowCount: 0, rows: [] };
+      return { rowCount: 1, rows: [{ has_provider_history: false }] };
+    }
+  };
+  assert.deepEqual(await ensureDiditErasureJobForUser(client, userId),
+    { required: false, status: 'not_required' });
+});
+
+test('identity provider purge helpers validate dependencies and UUIDs', async () => {
+  await assert.rejects(ensureDiditErasureJobForUser({}, userId), /database client is required/);
+  await assert.rejects(ensureDiditErasureJobForUser({ query() {} }, 'not-a-uuid'), /userId must be a UUID/);
+  await assert.rejects(hasDiditErasureJobForUser({}, userId), /database client is required/);
+  await assert.rejects(hasUnpurgedIdentityProviderSessionsForUser({}, userId), /database client is required/);
   await assert.rejects(hasUnpurgedIdentityProviderSessionsForUser({ query() {} }, ''), /userId is required/);
 });
