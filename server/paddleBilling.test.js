@@ -3374,6 +3374,8 @@ test('Premium policy migration converts legacy lifetime purchases to immutable o
   );
   assert.match(migration, /CREATE TABLE paddle_fixed_term_entitlements/);
   assert.match(migration, /expires_at <= starts_at \+ INTERVAL '1 year'/);
+  assert.match(migration, /expires_at <= created_at \+ INTERVAL '1 year'/,
+    'provider clock skew must not extend the term beyond one year from server receipt');
   assert.match(migration, /legacy\.status = 'active'/);
   assert.match(migration, /event\.occurred_at/);
   assert.match(migration, /SET premium_lifetime = FALSE/);
