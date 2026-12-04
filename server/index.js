@@ -3532,12 +3532,7 @@ app.post('/api/identity/didit/session', validateRequestOrigin, requireSession, p
         // last listing. Reopen a completed job before returning so the worker
         // will delete this late session; never persist it as a live account link.
         await client.query(
-          `UPDATE identity_verification_erasure_jobs
-              SET status = 'queued', completed_at = NULL, lease_token = NULL,
-                  lease_expires_at = NULL, next_attempt_at = statement_timestamp(),
-                  last_error_code = 'didit_session_created_during_erasure',
-                  updated_at = statement_timestamp()
-            WHERE vendor_data = $1 AND status = 'completed'`,
+          'SELECT public.reopen_didit_erasure_job_for_late_session($1)',
           [req.authUser.id]
         );
         return 'erasure_pending';
