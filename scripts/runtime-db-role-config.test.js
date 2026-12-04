@@ -94,6 +94,8 @@ test('ambiguous Didit create reservations require audited operator reconciliatio
   assert.ok(migration.includes('vow_app_runtime_login is not provisioned yet'));
   assert.ok(migration.includes("has_column_privilege(login_oid, 'public.identity_verification_session_reservations', 'status', 'UPDATE')"));
   assert.ok(operatorProvision.includes('identity_verification_session_reservations'));
+  assert.ok(operatorProvision.includes('reconcile_didit_session_creation_reservations'));
+  assert.ok(operatorProvision.includes('requeue_identity_verification_erasure_job'));
   assert.ok(requeueMigration.includes("'vow-account-erasure:' || OLD.vendor_data::text || ':g'"));
   assert.ok(requeueMigration.includes('sessions_deleted=0'));
   const runtimeLoginProvision = await readFile(new URL('scripts/provision-runtime-database-login.sql', root), 'utf8');
