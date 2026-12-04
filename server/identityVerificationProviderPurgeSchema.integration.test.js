@@ -75,16 +75,11 @@ test('Didit erasure jobs and provider receipts survive without a users foreign k
         WHERE vendor_data = $1`,
       [vendorData]
     );
-    await client.query(
-      `UPDATE identity_verification_erasure_jobs
-          SET status = 'queued', completed_at = NULL,
-              instruction_id = 'vow-account-erasure:' || vendor_data::text || ':g' || (deletion_generation + 1)::text,
-              deletion_generation = deletion_generation + 1,
-              next_attempt_at = statement_timestamp(),
-              last_error_code = 'didit_session_created_during_erasure'
-        WHERE vendor_data = $1`,
+    const reopened = await client.query(
+      'SELECT public.reopen_identity_verification_erasure_job_for_late_session($1) AS reopened',
       [vendorData]
     );
+    assert.equal(reopened.rows[0]?.reopened, true);
     const reopenedJob = await client.query(
       'SELECT deletion_generation, instruction_id FROM identity_verification_erasure_jobs WHERE vendor_data = $1',
       [vendorData]
@@ -156,7 +151,8 @@ test('Didit erasure jobs and provider receipts survive without a users foreign k
       `SELECT
          has_table_privilege('vow_app_runtime', 'public.identity_verification_erasure_jobs', 'INSERT') AS api_can_enqueue,
          has_table_privilege('vow_app_runtime', 'public.identity_verification_erasure_jobs', 'UPDATE') AS api_can_complete,
-         has_column_privilege('vow_app_runtime', 'public.identity_verification_erasure_jobs', 'status', 'UPDATE') AS api_can_reopen_late_session,
+         has_function_privilege('vow_app_runtime', 'public.reopen_identity_verification_erasure_job_for_late_session(uuid)', 'EXECUTE') AS api_can_reopen_late_session,
+         has_column_privilege('vow_app_runtime', 'public.identity_verification_erasure_jobs', 'status', 'UPDATE') AS api_can_directly_update_status,
          has_column_privilege('vow_app_runtime', 'public.identity_verification_erasure_jobs', 'deletion_generation', 'UPDATE') AS api_can_advance_generation,
          has_column_privilege('vow_app_runtime', 'public.identity_verification_erasure_jobs', 'instruction_id', 'UPDATE') AS api_can_advance_instruction_id,
          has_column_privilege('vow_app_runtime', 'public.identity_verification_erasure_jobs', 'attempts', 'UPDATE') AS api_can_rewrite_attempts,
@@ -169,8 +165,9 @@ test('Didit erasure jobs and provider receipts survive without a users foreign k
     assert.equal(workerBoundary.rows[0]?.api_can_enqueue, true);
     assert.equal(workerBoundary.rows[0]?.api_can_complete, false);
     assert.equal(workerBoundary.rows[0]?.api_can_reopen_late_session, true);
-    assert.equal(workerBoundary.rows[0]?.api_can_advance_generation, true);
-    assert.equal(workerBoundary.rows[0]?.api_can_advance_instruction_id, true);
+    assert.equal(workerBoundary.rows[0]?.api_can_directly_update_status, false);
+    assert.equal(workerBoundary.rows[0]?.api_can_advance_generation, false);
+    assert.equal(workerBoundary.rows[0]?.api_can_advance_instruction_id, false);
     assert.equal(workerBoundary.rows[0]?.api_can_rewrite_attempts, false);
     assert.equal(workerBoundary.rows[0]?.worker_can_advance, true);
     assert.equal(workerBoundary.rows[0]?.api_can_forge_session_receipt, false);
