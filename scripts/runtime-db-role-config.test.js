@@ -51,7 +51,7 @@ test('Compose keeps migration owner separate from every runtime database connect
 test('Didit erasure worker provisions a dedicated non-owner database login', async () => {
   const provision = await readFile(new URL('scripts/provision-didit-erasure-worker-login.sql', root), 'utf8');
   const migration = await readFile(new URL('server/migrations/286_didit_erasure_worker_role_boundary.sql', root), 'utf8');
-  assert.match(provision, /\\\\password vow_didit_erasure_worker_login/);
+  assert.ok(provision.includes('\\\\password vow_didit_erasure_worker_login'));
   assert.match(provision, /GRANT vow_didit_erasure_worker TO vow_didit_erasure_worker_login/);
   assert.match(provision, /NOT has_database_privilege\('vow_didit_erasure_worker_login',[\s\S]*'CREATE'/);
   assert.match(provision, /has_function_privilege\('vow_didit_erasure_worker_login'/);
