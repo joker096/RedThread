@@ -1810,6 +1810,35 @@ function isValidPaddleTransactionId(value) {
   return typeof value === 'string' && /^txn_[A-Za-z0-9]+$/.test(value);
 }
 
+export async function getPaddlePrice({
+  apiKey,
+  environment = 'sandbox',
+  priceId,
+  fetchImpl = globalThis.fetch
+} = {}) {
+  if (environment !== 'sandbox' || typeof apiKey !== 'string' || !apiKey ||
+      typeof priceId !== 'string' || !/^pri_[A-Za-z0-9]+$/.test(priceId) ||
+      typeof fetchImpl !== 'function') {
+    throw new Error('paddle_price_lookup_not_configured');
+  }
+  const response = await fetchImpl(
+    `https://sandbox-api.paddle.com/prices/${encodeURIComponent(priceId)}`,
+    {
+      method: 'GET',
+      headers: { Authorization: `Bearer ${apiKey}`, 'Paddle-Version': '1' },
+      redirect: 'error',
+      signal: AbortSignal.timeout(10_000)
+    }
+  );
+  const payload = await response.json().catch(() => null);
+  const data = payload?.data;
+  if (!response.ok || data?.id !== priceId ||
+      !Object.prototype.hasOwnProperty.call(data, 'billing_cycle')) {
+    throw new Error('paddle_price_lookup_unconfirmed');
+  }
+  return { id: data.id, billingCycle: data.billing_cycle };
+}
+
 async function fetchPaddleTransaction({ apiKey, transactionId, expectedUserId, expectedPlan, expectedAttemptId = null, fetchImpl }) {
   if (typeof apiKey !== 'string' || !apiKey || !isValidPaddleTransactionId(transactionId) ||
       typeof expectedUserId !== 'string' || !expectedUserId ||
