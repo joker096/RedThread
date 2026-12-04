@@ -152,12 +152,8 @@ BEGIN
   IF NOT FOUND OR v_status <> 'completed' THEN
     RETURN FALSE;
   END IF;
-  IF NOT EXISTS (
-    SELECT 1 FROM public.identity_verification_session_reservations
-     WHERE user_id = p_vendor_data AND status = 'reserved'
-  ) THEN
-    RETURN FALSE;
-  END IF;
+  -- The caller invokes this only after Didit returned a successful new session.
+  -- Reopen even if account deletion raced and removed the local reservation row.
   UPDATE public.identity_verification_erasure_jobs
      SET status = 'queued', completed_at = NULL, lease_token = NULL,
          lease_expires_at = NULL, next_attempt_at = statement_timestamp(),
