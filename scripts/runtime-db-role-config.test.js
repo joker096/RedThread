@@ -324,7 +324,7 @@ test('Didit erasure worker receives a dedicated non-owner database login and can
   const migration = await readFile(new URL('server/migrations/286_didit_erasure_worker_role_boundary.sql', root), 'utf8');
   const compose = await readFile(new URL('compose.yaml', root), 'utf8');
   assert.match(provision, /CREATE ROLE vow_didit_erasure_worker_login LOGIN INHERIT NOSUPERUSER/);
-  assert.match(provision, /GRANT vow_didit_erasure_worker TO vow_didit_erasure_worker_login WITH ADMIN FALSE, INHERIT TRUE, SET FALSE/);
+  assert.match(provision, /GRANT vow_didit_erasure_worker TO vow_didit_erasure_worker_login\\s+WITH ADMIN FALSE, INHERIT TRUE, SET FALSE/);
   assert.match(provision, /has_table_privilege\('vow_didit_erasure_worker_login'[\s\S]*'DELETE'/);
   assert.match(provision, /has_function_privilege\('vow_didit_erasure_worker_login'[\s\S]*'EXECUTE'/);
   assert.match(migration, /REVOKE UPDATE ON public\.identity_verification_erasure_jobs FROM vow_app_runtime/);
