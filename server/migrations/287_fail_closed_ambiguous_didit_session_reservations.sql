@@ -128,6 +128,33 @@ REVOKE DELETE, TRUNCATE, REFERENCES, TRIGGER, UPDATE
 GRANT UPDATE (status, provider_session_id, resolved_at)
   ON public.identity_verification_session_reservations TO vow_app_runtime;
 
+-- Revalidate the actual runtime LOGIN when it has been provisioned. The API
+-- may record a provider outcome but must not erase or reassign a reservation.
+DO $reservation_login_boundary$
+DECLARE
+  login_oid oid;
+BEGIN
+  SELECT oid INTO login_oid
+    FROM pg_roles WHERE rolname = 'vow_app_runtime_login';
+  IF login_oid IS NULL THEN
+    RAISE NOTICE 'vow_app_runtime_login is not provisioned yet; Didit reservation login check deferred';
+    RETURN;
+  END IF;
+  IF has_table_privilege(login_oid, 'public.identity_verification_session_reservations', 'DELETE')
+     OR has_table_privilege(login_oid, 'public.identity_verification_session_reservations', 'TRUNCATE')
+     OR has_table_privilege(login_oid, 'public.identity_verification_session_reservations', 'REFERENCES')
+     OR has_table_privilege(login_oid, 'public.identity_verification_session_reservations', 'TRIGGER')
+     OR NOT has_column_privilege(login_oid, 'public.identity_verification_session_reservations', 'status', 'UPDATE')
+     OR NOT has_column_privilege(login_oid, 'public.identity_verification_session_reservations', 'provider_session_id', 'UPDATE')
+     OR NOT has_column_privilege(login_oid, 'public.identity_verification_session_reservations', 'resolved_at', 'UPDATE')
+     OR has_column_privilege(login_oid, 'public.identity_verification_session_reservations', 'user_id', 'UPDATE')
+     OR has_column_privilege(login_oid, 'public.identity_verification_session_reservations', 'environment', 'UPDATE')
+     OR has_column_privilege(login_oid, 'public.identity_verification_session_reservations', 'quota_month_start', 'UPDATE') THEN
+    RAISE EXCEPTION 'vow_app_runtime_login has an unsafe Didit reservation privilege';
+  END IF;
+END;
+$reservation_login_boundary$;
+
 GRANT SELECT, UPDATE ON public.identity_verification_session_reservations
   TO vow_privacy_recovery_requeue_executor;
 GRANT USAGE, CREATE ON SCHEMA public TO vow_privacy_recovery_requeue_executor;
