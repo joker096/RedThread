@@ -13,7 +13,7 @@ test('Didit erasure jobs and provider receipts survive without a users foreign k
   const client = await pool.connect();
   const vendorData = randomUUID();
   const sessionId = randomUUID();
-  const instructionId = `vow-account-erasure:${vendorData}`;
+  const instructionId = `vow-account-erasure:${vendorData}:g1`;
   try {
     await client.query('BEGIN');
     await client.query(
