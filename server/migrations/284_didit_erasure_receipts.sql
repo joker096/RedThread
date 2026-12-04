@@ -14,7 +14,7 @@ CREATE TABLE identity_verification_erasure_session_receipts (
     CHECK (deleted_child_verifications IS NULL OR deleted_child_verifications >= 0),
   absence_verified_at TIMESTAMPTZ,
   created_at TIMESTAMPTZ NOT NULL DEFAULT statement_timestamp(),
-  PRIMARY KEY (vendor_data, session_id),
+  PRIMARY KEY (vendor_data, deletion_generation, session_id),
   CHECK (
     (status = 'requested' AND provider_response_received = FALSE AND
       face_retention_outcome IS NULL AND biometric_template_uuid_is_null IS NULL AND
@@ -55,6 +55,7 @@ BEGIN
   IF NEW.vendor_data IS DISTINCT FROM OLD.vendor_data
      OR NEW.session_id IS DISTINCT FROM OLD.session_id
      OR NEW.instruction_id IS DISTINCT FROM OLD.instruction_id
+     OR NEW.deletion_generation IS DISTINCT FROM OLD.deletion_generation
      OR NEW.created_at IS DISTINCT FROM OLD.created_at THEN
     RAISE EXCEPTION 'Didit session erasure receipt identity is immutable'
       USING ERRCODE = '55000';
