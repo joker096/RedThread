@@ -149,7 +149,9 @@ BEGIN
      OR NOT has_column_privilege(login_oid, 'public.identity_verification_session_reservations', 'resolved_at', 'UPDATE')
      OR has_column_privilege(login_oid, 'public.identity_verification_session_reservations', 'user_id', 'UPDATE')
      OR has_column_privilege(login_oid, 'public.identity_verification_session_reservations', 'environment', 'UPDATE')
-     OR has_column_privilege(login_oid, 'public.identity_verification_session_reservations', 'quota_month_start', 'UPDATE') THEN
+     OR has_column_privilege(login_oid, 'public.identity_verification_session_reservations', 'quota_month_start', 'UPDATE')
+     OR has_column_privilege(login_oid, 'public.identity_verification_session_reservations', 'id', 'UPDATE')
+     OR has_column_privilege(login_oid, 'public.identity_verification_session_reservations', 'created_at', 'UPDATE') THEN
     RAISE EXCEPTION 'vow_app_runtime_login has an unsafe Didit reservation privilege';
   END IF;
 END;
