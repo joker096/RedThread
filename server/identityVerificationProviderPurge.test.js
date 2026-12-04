@@ -14,10 +14,13 @@ test('identity provider purge preflight retains ambiguous reservations until dur
     async query(sql, values) {
       sqlSeen.push(sql);
       assert.deepEqual(values, [userId]);
-      if (sql.includes('FROM identity_verification_erasure_jobs')) return { rowCount: 0, rows: [] };
+      if (sql.includes('SELECT status FROM identity_verification_erasure_jobs')) {
+        return sqlSeen.filter(item => item.includes('SELECT status FROM identity_verification_erasure_jobs')).length === 1
+          ? { rowCount: 0, rows: [] } : { rowCount: 1, rows: [{ status: 'queued' }] };
+      }
       if (sql.includes('has_provider_history')) return { rowCount: 1, rows: [{ has_provider_history: true }] };
       if (sql.includes('INSERT INTO identity_verification_erasure_jobs')) return { rowCount: 1, rows: [] };
-      return { rowCount: 1, rows: [{ status: 'queued' }] };
+      throw new Error('unexpected Didit erasure queue query');
     }
   };
   const queued = await ensureDiditErasureJobForUser(client, userId);
