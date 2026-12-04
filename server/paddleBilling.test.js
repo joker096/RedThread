@@ -15,7 +15,7 @@ test('annual Paddle price must be verified as a one-time price before checkout',
       return {
         ok: true,
         async json() {
-          return { data: { id: 'pri_vow_annual', billing_cycle: null } };
+          return { data: { id: 'pri_vow_annual', status: 'active', billing_cycle: null } };
         }
       };
     }
@@ -30,12 +30,23 @@ test('annual Paddle price must be verified as a one-time price before checkout',
     fetchImpl: async () => ({
       ok: true,
       async json() {
-        return { data: { id: 'pri_vow_recurring_annual', billing_cycle: { interval: 'year', frequency: 1 } } };
+        return { data: { id: 'pri_vow_recurring_annual', status: 'active', billing_cycle: { interval: 'year', frequency: 1 } } };
       }
     })
   });
   assert.notEqual(recurring.billingCycle, null,
     'a recurring annual price must not be treated as the non-renewing 12-month product');
+  await assert.rejects(getPaddlePrice({
+    apiKey: 'sandbox_test_key',
+    environment: 'sandbox',
+    priceId: 'pri_vow_archived',
+    fetchImpl: async () => ({
+      ok: true,
+      async json() {
+        return { data: { id: 'pri_vow_archived', status: 'archived', billing_cycle: null } };
+      }
+    })
+  }), /paddle_price_lookup_unconfirmed/);
 });
 
 test('fixed-term provider timestamps cannot start more than five minutes in the future', () => {
