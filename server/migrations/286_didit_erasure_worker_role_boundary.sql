@@ -65,6 +65,7 @@ AS $guard$
 BEGIN
   IF TG_OP = 'INSERT' THEN
     IF NEW.status <> 'queued' OR NEW.attempts <> 0 OR NEW.deletion_generation <> 1
+       OR NEW.instruction_id IS DISTINCT FROM ('vow-account-erasure:' || NEW.vendor_data::text || ':g1')
        OR NEW.lease_token IS NOT NULL OR NEW.lease_expires_at IS NOT NULL
        OR NEW.sessions_deleted <> 0 OR NEW.completed_at IS NOT NULL
        OR NEW.last_error_code IS NOT NULL THEN
