@@ -292,7 +292,7 @@ export const PaddleSubscriptionPanel: React.FC<{ email: string }> = ({ email }) 
       <div className="flex items-start justify-between gap-2">
         <div>
           <h4 className="text-sm font-semibold text-white">Vow Premium</h4>
-          <p className="mt-1 text-xs leading-relaxed text-stone-300">Тестовое оформление подписки через Paddle Sandbox. Реальный платёж не выполняется.</p>
+          <p className="mt-1 text-xs leading-relaxed text-stone-300">Тестовое оформление Premium через Paddle Sandbox. Реальный платёж не выполняется.</p>
         </div>
         <span className="shrink-0 rounded-full border border-amber-400/30 px-2 py-1 text-[10px] font-semibold text-amber-200">SANDBOX</span>
       </div>
@@ -363,7 +363,7 @@ export const PaddleSubscriptionPanel: React.FC<{ email: string }> = ({ email }) 
         </div>
       )}
       {notice && <p role="status" aria-live="polite" className="mt-2 text-xs text-amber-200">{notice}</p>}
-      <p className="mt-2 text-[10px] leading-relaxed text-stone-500">Premium активируется только после проверки подписочного webhook. Возврат с checkout сам по себе доступ не открывает.</p>
+      <p className="mt-2 text-[10px] leading-relaxed text-stone-500">Premium активируется только после подтверждения платежа webhook от Paddle. Возврат с checkout сам по себе доступ не открывает.</p>
     </section>
   );
 };
