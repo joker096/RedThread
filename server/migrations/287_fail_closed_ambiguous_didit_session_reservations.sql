@@ -186,6 +186,11 @@ BEGIN
           'public.privacy_recovery_operator_requeue_audit'::regclass
         )
         AND pg_has_role(session_user, c.relowner, 'MEMBER')
+     )
+     OR EXISTS (
+       SELECT 1 FROM pg_namespace n
+        WHERE n.nspname = 'public'
+          AND pg_has_role(session_user, n.nspowner, 'MEMBER')
      ) THEN
     RAISE EXCEPTION 'dedicated non-owner privacy recovery operator login required'
       USING ERRCODE = '42501';
