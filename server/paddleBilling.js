@@ -1354,36 +1354,56 @@ export async function processPaddleEvent(pool, rawEvent) {
       if (ownsCheckoutAttempt &&
           ((customData.plan === '12months' && includesFixedTermPrice) ||
            (customData.plan === 'lifetime' && includesLifetimePrice))) {
-        const fixedTerm = await client.query(
-          `INSERT INTO paddle_fixed_term_entitlements
-             (transaction_id, user_id, plan, starts_at, expires_at, status)
-           VALUES ($1, $2, $3, $4::timestamptz,
-                   $4::timestamptz + INTERVAL '1 year', 'active')
-           ON CONFLICT (transaction_id) DO NOTHING
-           RETURNING expires_at`,
-          [data.id, customUserId, customData.plan, occurredAt]
+        const fixedTermPrice = fixedTermPriceId || lifetimePriceId;
+        // Link the Paddle customer and exact one-time price before creating the
+        // entitlement. A conflicting customer or active subscription must leave
+        // the purchase in reconciliation, never create an unowned access row.
+        const ownerLink = await client.query(
+          `UPDATE users SET
+             paddle_customer_id = COALESCE($2, paddle_customer_id),
+             paddle_price_id = $3,
+             premium_lifetime = FALSE,
+             updated_at = statement_timestamp()
+           WHERE id = $1 AND status = 'active'
+             AND ($2::text IS NULL OR NOT EXISTS (
+               SELECT 1 FROM users AS other
+               WHERE other.paddle_customer_id = $2 AND other.id <> users.id
+             ))
+             AND ($2::text IS NULL OR paddle_customer_id IS NULL OR paddle_customer_id = $2)
+             AND (paddle_subscription_id IS NULL
+               OR lower(COALESCE(paddle_subscription_status, '')) IN ('canceled', 'completed'))`,
+          [customUserId, customerId, fixedTermPrice]
         );
-        let fixedTermExpiry = fixedTerm.rows?.[0]?.expires_at || null;
-        if (!fixedTermExpiry) {
-          const existingTerm = await client.query(
-            'SELECT expires_at FROM paddle_fixed_term_entitlements WHERE transaction_id = $1 AND user_id = $2 AND plan = $3 AND starts_at = $4::timestamptz',
+        if (ownerLink.rowCount === 1) {
+          const priorAdjustmentState = await getPaddleAdjustmentState(client, data.id);
+          const fixedTerm = await client.query(
+            `INSERT INTO paddle_fixed_term_entitlements
+               (transaction_id, user_id, plan, starts_at, expires_at, status)
+             VALUES ($1, $2, $3, $4::timestamptz,
+                     $4::timestamptz + INTERVAL '1 year', 'active')
+             ON CONFLICT (transaction_id) DO NOTHING
+             RETURNING expires_at`,
             [data.id, customUserId, customData.plan, occurredAt]
           );
-          fixedTermExpiry = existingTerm.rows?.[0]?.expires_at || null;
-        }
-        entitlementLinked = Boolean(fixedTermExpiry);
-        if (entitlementLinked) {
-          const priorAdjustmentState = await getPaddleAdjustmentState(client, data.id);
-          if (priorAdjustmentState.hasAdverseAdjustment) {
+          let fixedTermExpiry = fixedTerm.rows?.[0]?.expires_at || null;
+          if (!fixedTermExpiry) {
+            const existingTerm = await client.query(
+              'SELECT expires_at FROM paddle_fixed_term_entitlements WHERE transaction_id = $1 AND user_id = $2 AND plan = $3 AND starts_at = $4::timestamptz',
+              [data.id, customUserId, customData.plan, occurredAt]
+            );
+            fixedTermExpiry = existingTerm.rows?.[0]?.expires_at || null;
+          }
+          entitlementLinked = Boolean(fixedTermExpiry);
+          if (entitlementLinked && priorAdjustmentState.hasAdverseAdjustment) {
             await client.query(
               `UPDATE paddle_fixed_term_entitlements
                SET status = 'revoked', revoke_reason = $2, updated_at = statement_timestamp()
                WHERE transaction_id = $1 AND user_id = $3 AND status = 'active'`,
               [data.id, priorAdjustmentState.revokeReason, customUserId]
             );
-          } else {
+          } else if (entitlementLinked) {
             await client.query(
-              `UPDATE users SET premium_lifetime = FALSE,
+              `UPDATE users SET
                  premium_until = GREATEST(COALESCE(premium_until, '-infinity'::timestamptz), $2::timestamptz),
                  updated_at = statement_timestamp()
                WHERE id = $1 AND status = 'active'`,
