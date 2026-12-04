@@ -1,6 +1,7 @@
 -- Persist non-PII provider receipts independently from the account row.
 CREATE TABLE identity_verification_erasure_session_receipts (
   vendor_data UUID NOT NULL,
+  deletion_generation INTEGER NOT NULL CHECK (deletion_generation > 0),
   session_id UUID NOT NULL,
   instruction_id TEXT NOT NULL CHECK (length(instruction_id) BETWEEN 1 AND 255),
   status TEXT NOT NULL DEFAULT 'requested'
@@ -37,6 +38,7 @@ CREATE TABLE identity_verification_erasure_session_receipts (
 
 CREATE TABLE identity_verification_erasure_user_receipts (
   vendor_data UUID NOT NULL,
+  deletion_generation INTEGER NOT NULL CHECK (deletion_generation > 0),
   attempt INTEGER NOT NULL CHECK (attempt >= 1),
   instruction_id TEXT NOT NULL CHECK (length(instruction_id) BETWEEN 1 AND 255),
   provider_deleted_count INTEGER NOT NULL CHECK (provider_deleted_count BETWEEN 0 AND 1),
