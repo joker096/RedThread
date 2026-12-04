@@ -102,6 +102,8 @@ test('ambiguous Didit create reservations require audited operator reconciliatio
   assert.ok(runtimeLoginProvision.includes("has_table_privilege('vow_app_runtime_login',"));
   assert.ok(runtimeLoginProvision.includes("'public.identity_verification_session_reservations', 'DELETE'"));
   assert.ok(runtimeLoginProvision.includes("'public.identity_verification_session_reservations', 'user_id', 'UPDATE'"));
+  assert.ok(runtimeLoginProvision.includes("'public.identity_verification_session_reservations', 'id', 'UPDATE'"));
+  assert.ok(runtimeLoginProvision.includes("'public.identity_verification_session_reservations', 'created_at', 'UPDATE'"));
 });
 
 test('API startup validates L3 storage with the versioned keyring, not only the legacy key', async () => {
