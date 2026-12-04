@@ -13,7 +13,11 @@ test('identity provider purge preflight retains ambiguous reservations until dur
   const client = {
     async query(sql, values) {
       sqlSeen.push(sql);
-      assert.deepEqual(values, [userId]);
+      if (sql.includes('INSERT INTO identity_verification_erasure_jobs')) {
+        assert.deepEqual(values, [userId, `vow-account-erasure:${userId}:g1`]);
+      } else {
+        assert.deepEqual(values, [userId]);
+      }
       if (sql.includes('SELECT status FROM identity_verification_erasure_jobs')) {
         return sqlSeen.filter(item => item.includes('SELECT status FROM identity_verification_erasure_jobs')).length === 1
           ? { rowCount: 0, rows: [] } : { rowCount: 1, rows: [{ status: 'queued' }] };
