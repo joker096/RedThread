@@ -183,6 +183,8 @@ export async function deleteDiditSessionForErasure({
     alreadyAbsent: false,
     sessionId,
     faceRetentionOutcome: body.face_retention_outcome,
+    biometricTemplateUuidIsNull: true,
+    biometricTemplateExpiresAtIsNull: true,
     deletedChildVerifications: body.deleted_child_verifications ?? 0
   };
 }
