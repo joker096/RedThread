@@ -70,10 +70,13 @@ BEGIN
     -- An owner transfer may have completed between the initial lookup and
     -- lock acquisition; never attach a document under a stale owner's lock.
     PERFORM pg_advisory_xact_lock(hashtext('gift-safety-user:' || v_user_id::text));
+    -- Do not take a row lock here: an ownership UPDATE can already hold the
+    -- provider row while waiting for this advisory lock. The shared advisory
+    -- lock serializes every owner change, so an MVCC re-read is sufficient
+    -- and avoids reversing the lock order (advisory lock -> provider row).
     SELECT user_id INTO v_locked_user_id
       FROM partner_providers
-     WHERE id = NEW.provider_id
-     FOR SHARE;
+     WHERE id = NEW.provider_id;
     IF v_locked_user_id IS DISTINCT FROM v_user_id THEN
       RAISE EXCEPTION
         'provider ownership changed while attaching verification document'
