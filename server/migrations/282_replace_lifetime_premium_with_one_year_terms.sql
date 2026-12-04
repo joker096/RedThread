@@ -123,6 +123,7 @@ SET premium_lifetime = FALSE,
     END,
     updated_at = statement_timestamp()
 WHERE owner.premium_lifetime IS TRUE
+   OR owner.premium_until IS NOT NULL
    OR EXISTS (
      SELECT 1 FROM paddle_fixed_term_entitlements AS term
      WHERE term.user_id = owner.id AND term.status = 'active'
