@@ -121,7 +121,9 @@ BEGIN
           v_generation,v_generation + 1,session_user,p_ticket_ref,btrim(p_reason));
 
   UPDATE public.identity_verification_erasure_jobs
-     SET status='queued', deletion_generation = v_generation + 1,
+     SET status='queued',
+         instruction_id = 'vow-account-erasure:' || p_vendor_data::text || ':g' || (v_generation + 1)::text,
+         deletion_generation = v_generation + 1,
          next_attempt_at=statement_timestamp(),
          lease_token=NULL, lease_expires_at=NULL, completed_at=NULL,
          last_error_code=NULL, updated_at=statement_timestamp()
