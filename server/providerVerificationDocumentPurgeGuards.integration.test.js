@@ -12,6 +12,7 @@ test('provider verification document pointers survive direct and parent-account 
   const pool = new Pool({ connectionString: process.env.DATABASE_URL });
   const client = await pool.connect();
   const userId = randomUUID();
+  const nextOwnerId = randomUUID();
   const providerId = randomUUID();
   const documentId = randomUUID();
   const suffix = randomUUID();
@@ -21,6 +22,11 @@ test('provider verification document pointers survive direct and parent-account 
       `INSERT INTO users (id, email, role)
        VALUES ($1, $2, 'provider')`,
       [userId, `provider-purge-guard-${suffix}@example.invalid`]
+    );
+    await client.query(
+      `INSERT INTO users (id, email, role)
+       VALUES ($1, $2, 'provider')`,
+      [nextOwnerId, `provider-purge-next-owner-${suffix}@example.invalid`]
     );
     await client.query(
       `INSERT INTO partner_providers
@@ -65,7 +71,7 @@ test('provider verification document pointers survive direct and parent-account 
     }
     await client.query('SAVEPOINT before_rejected_provider_owner_transfer');
     await assert.rejects(
-      client.query('UPDATE partner_providers SET user_id = $2 WHERE id = $1', [providerId, randomUUID()]),
+      client.query('UPDATE partner_providers SET user_id = $2 WHERE id = $1', [providerId, nextOwnerId]),
       error => error.code === '55000' &&
         error.constraint === 'provider_verification_document_purge_required',
       'provider ownership must not transfer while identity documents remain attached'
