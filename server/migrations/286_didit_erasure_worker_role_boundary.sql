@@ -32,7 +32,7 @@ REVOKE CREATE ON SCHEMA public FROM vow_didit_erasure_worker;
 -- or rewrite retry/receipt state. Only the isolated provider worker may advance it.
 REVOKE UPDATE ON public.identity_verification_erasure_jobs FROM vow_app_runtime;
 GRANT SELECT, INSERT ON public.identity_verification_erasure_jobs TO vow_app_runtime;
-GRANT UPDATE (status, completed_at, next_attempt_at, last_error_code, updated_at, deletion_generation)
+GRANT UPDATE (status, completed_at, next_attempt_at, last_error_code, updated_at, deletion_generation, instruction_id)
   ON public.identity_verification_erasure_jobs TO vow_app_runtime;
 GRANT SELECT, UPDATE ON public.identity_verification_erasure_jobs TO vow_didit_erasure_worker;
 
