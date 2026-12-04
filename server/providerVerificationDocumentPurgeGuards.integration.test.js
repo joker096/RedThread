@@ -317,10 +317,27 @@ test('provider ownership transfer rechecks document pointers after waiting for t
     uploadClient.release();
     transferClient.release();
     monitorClient.release();
-    // The committed document locator is deliberately retained: the current
-    // schema correctly forbids deleting it without a physical-purge workflow.
-    // This test uses unique IDs and the CI database is disposable per run.
+    // The schema intentionally blocks deletion of committed provider-document
+    // locators. CI owns a disposable PostgreSQL database, so only a superuser
+    // test connection may disable triggers briefly to clean this unique fixture.
+    if (uploadCommitted) {
+      const privilege = await monitorClient.query(
+        'SELECT rolsuper FROM pg_roles WHERE rolname = current_user'
+      ).catch(() => ({ rows: [] }));
+      if (privilege.rows[0]?.rolsuper === true) {
+        await monitorClient.query('SET session_replication_role = replica');
+        await monitorClient.query(
+          'DELETE FROM provider_verification_documents WHERE id = $1',
+          [documentId]
+        );
+        await monitorClient.query('DELETE FROM partner_providers WHERE id = $1', [providerId]);
+        await monitorClient.query(
+          'DELETE FROM users WHERE id = ANY($1::uuid[])',
+          [[ownerId, nextOwnerId]]
+        );
+        await monitorClient.query('SET session_replication_role = origin');
+      }
+    }
     await pool.end();
-    void uploadCommitted;
   }
 });
