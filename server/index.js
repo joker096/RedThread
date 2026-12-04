@@ -42,6 +42,7 @@ import { verifyGoogleIdTokenClaims } from './googleIdToken.js';
 import { buildUserDataExport } from './userDataExport.js';
 import { screenProfilePrivate, screenTextPrivate } from './privacyScreening.js';
 import { withPooledTransaction, rollbackPooledTransaction } from './withPooledTransaction.js';
+import { isUnresolvedTimedPremiumWithoutProvider } from './paddleBilling.js';
 import { normalizeMatchMessageHistoryOptions, matchMessageHistoryOrder, toChronologicalMessageHistory } from './matchMessageHistory.js';
 import { FEMALE_FREE_DAILY_PROFILE_LIMIT, canCreateFemaleFreeMatch, hasFemalePremiumAccess, remainingFemaleDailyProfiles } from './femaleFreeTierPolicy.js';
 import rateLimit from 'express-rate-limit';
@@ -2087,12 +2088,13 @@ app.delete('/api/account', validateRequestOrigin, requireSession, async (req, re
     const subscriptionStatus = String(billingState?.paddle_subscription_status || '').toLowerCase();
     const billingSnapshotTime = billingState?.billing_snapshot_at
       ? new Date(billingState.billing_snapshot_at).getTime() : Date.now();
-    const premiumUntilTime = billingState?.premium_until == null
-      ? null : new Date(billingState.premium_until).getTime();
     const hasActiveFixedTermEntitlement = billingState?.has_active_fixed_term_entitlement === true;
-    const unresolvedTimedPremium = !hasActiveFixedTermEntitlement && premiumUntilTime !== null &&
-      (!Number.isFinite(premiumUntilTime) || !Number.isFinite(billingSnapshotTime) ||
-        premiumUntilTime > billingSnapshotTime);
+    const unresolvedTimedPremium = isUnresolvedTimedPremiumWithoutProvider({
+      premiumUntil: billingState?.premium_until,
+      hasActiveFixedTermEntitlement,
+      subscriptionId,
+      now: billingSnapshotTime
+    });
 
     // A pending checkout must be canceled at Paddle before the account can be deleted.
     const checkoutAttemptResult = await client.query(
@@ -2305,12 +2307,12 @@ app.delete('/api/account', validateRequestOrigin, requireSession, async (req, re
           throw new Error('account_deletion_billing_state_changed_retry');
         }
         const currentSubscriptionStatus = String(current.paddle_subscription_status || '').toLowerCase();
-        const currentPremiumUntil = current.premium_until == null
-          ? null : new Date(current.premium_until).getTime();
-        const unresolvedTimedPremiumWithoutProvider = !current.paddle_subscription_id &&
-          current.has_active_fixed_term_entitlement !== true &&
-          currentPremiumUntil !== null &&
-          (!Number.isFinite(currentPremiumUntil) || currentPremiumUntil > Date.now());
+        const unresolvedTimedPremiumWithoutProvider = isUnresolvedTimedPremiumWithoutProvider({
+          premiumUntil: current.premium_until,
+          hasActiveFixedTermEntitlement: current.has_active_fixed_term_entitlement === true,
+          subscriptionId: current.paddle_subscription_id,
+          now: Date.now()
+        });
         if ((current.paddle_subscription_id &&
               !['canceled', 'completed'].includes(currentSubscriptionStatus)) ||
             (currentSubscriptionStatus && !['canceled', 'completed'].includes(currentSubscriptionStatus)) ||
