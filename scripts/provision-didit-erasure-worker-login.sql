@@ -71,6 +71,20 @@ SELECT CASE
           AND NOT EXISTS (SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
                            WHERE n.nspname <> 'information_schema' AND n.nspname NOT LIKE 'pg_%'
                              AND c.relkind IN ('r','p','v','m','f')
+                             AND has_table_privilege('vow_didit_erasure_worker_login', c.oid, 'SELECT')
+                             AND c.relname NOT IN ('identity_verification_erasure_jobs',
+                               'identity_verification_erasure_session_receipts',
+                               'identity_verification_erasure_user_receipts',
+                               'didit_erasure_reservation_gate'))
+          AND NOT EXISTS (SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+                           WHERE n.nspname <> 'information_schema' AND n.nspname NOT LIKE 'pg_%'
+                             AND c.relkind IN ('r','p','v','m','f')
+                             AND has_table_privilege('vow_didit_erasure_worker_login', c.oid, 'INSERT')
+                             AND c.relname NOT IN ('identity_verification_erasure_session_receipts',
+                               'identity_verification_erasure_user_receipts'))
+          AND NOT EXISTS (SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+                           WHERE n.nspname <> 'information_schema' AND n.nspname NOT LIKE 'pg_%'
+                             AND c.relkind IN ('r','p','v','m','f')
                              AND has_table_privilege('vow_didit_erasure_worker_login', c.oid, 'UPDATE')
                              AND c.relname NOT IN ('identity_verification_erasure_jobs',
                                'identity_verification_erasure_session_receipts'))
