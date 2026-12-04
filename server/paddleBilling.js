@@ -1110,7 +1110,16 @@ export async function processPaddleEvent(pool, rawEvent) {
           paddle_subscription_status = $4,
           paddle_price_id = COALESCE($5, paddle_price_id),
           paddle_subscription_updated_at = COALESCE($8::timestamptz, NOW()),
-          premium_until = CASE WHEN $6::boolean THEN $7::timestamptz ELSE NULL END,
+          premium_until = CASE
+            WHEN $6::boolean THEN $7::timestamptz
+            ELSE (
+              SELECT MAX(term.expires_at)
+              FROM paddle_fixed_term_entitlements AS term
+              WHERE term.user_id = users.id
+                AND term.status = 'active'
+                AND term.expires_at > statement_timestamp()
+            )
+          END,
           premium_lifetime = FALSE,
           updated_at = NOW()
         WHERE id = COALESCE($1::uuid, (SELECT id FROM users WHERE paddle_subscription_id = $3 LIMIT 1))
