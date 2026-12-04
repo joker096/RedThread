@@ -38,8 +38,8 @@ export function isUnresolvedTimedPremiumWithoutProvider({
 } = {}) {
   if (typeof subscriptionId === 'string' && subscriptionId.trim()) return false;
   if (hasActiveFixedTermEntitlement === true) return false;
-  if (!Number.isFinite(now)) return true;
   if (premiumUntil === null || premiumUntil === undefined || premiumUntil === '') return false;
+  if (!Number.isFinite(now)) return true;
   const until = premiumUntil instanceof Date
     ? premiumUntil.getTime()
     : typeof premiumUntil === 'number' ? premiumUntil : Date.parse(premiumUntil);
