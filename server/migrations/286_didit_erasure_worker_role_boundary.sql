@@ -206,16 +206,25 @@ BEGIN
       USING ERRCODE = '42501';
   END IF;
 
-  UPDATE public.identity_verification_erasure_jobs
+  UPDATE public.identity_verification_erasure_jobs AS job
      SET status = 'queued',
-         instruction_id = 'vow-account-erasure:' || vendor_data::text || ':g' || (deletion_generation + 1)::text,
-         deletion_generation = deletion_generation + 1,
+         instruction_id = 'vow-account-erasure:' || job.vendor_data::text || ':g' || (job.deletion_generation + 1)::text,
+         deletion_generation = job.deletion_generation + 1,
          completed_at = NULL,
          sessions_deleted = 0,
          next_attempt_at = statement_timestamp(),
          last_error_code = 'didit_session_created_during_erasure',
          updated_at = statement_timestamp()
-   WHERE vendor_data = p_vendor_data AND status = 'completed';
+   WHERE job.vendor_data = p_vendor_data
+     AND job.status = 'completed'
+     AND EXISTS (
+       SELECT 1
+         FROM public.identity_verification_session_reservations reservation
+        WHERE reservation.user_id = job.vendor_data
+          AND reservation.status = 'created'
+          AND reservation.provider_session_id IS NOT NULL
+          AND reservation.provider_confirmed_at > job.completed_at
+     );
   RETURN FOUND;
 END;
 $;
