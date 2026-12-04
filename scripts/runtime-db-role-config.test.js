@@ -7,6 +7,24 @@ const { Client } = pg;
 
 const root = new URL('../', import.meta.url);
 
+test('PR workflow concurrency cancels obsolete SHA runs without coupling separate PRs', async () => {
+  const workflows = [
+    ['.github/workflows/ci.yml', 'ci-'],
+    ['.github/workflows/browser-e2e.yml', 'browser-e2e-'],
+    ['.github/workflows/mobile-build.yml', 'mobile-build-'],
+    ['.github/workflows/mobile-device-smoke.yml', 'virtual-device-smoke-']
+  ];
+  for (const [path, prefix] of workflows) {
+    const source = await readFile(new URL(path, root), 'utf8');
+    const concurrency = source.split('concurrency:\\n')[1]?.split('\\njobs:')[0] || '';
+    assert.ok(concurrency.includes(`group: ${prefix}`), path + ' must define its own concurrency group');
+    assert.ok(concurrency.includes('github.event.pull_request.number || github.ref'),
+      path + ' must serialize runs by PR so a newer HEAD cancels obsolete queued/running checks');
+    assert.ok(concurrency.includes('cancel-in-progress: true'));
+    assert.ok(!concurrency.includes('pull_request.head.sha'));
+  }
+});
+
 test('Compose keeps migration owner separate from every runtime database connection', async () => {
   const compose = await readFile(new URL('compose.yaml', root), 'utf8');
   const servicesText = compose.split('services:\n')[1]?.split('\nvolumes:\n')[0];
