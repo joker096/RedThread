@@ -32,8 +32,6 @@ REVOKE CREATE ON SCHEMA public FROM vow_didit_erasure_worker;
 -- or rewrite retry/receipt state. Only the isolated provider worker may advance it.
 REVOKE DELETE, TRUNCATE, REFERENCES, TRIGGER, UPDATE ON public.identity_verification_erasure_jobs FROM vow_app_runtime;
 GRANT SELECT, INSERT ON public.identity_verification_erasure_jobs TO vow_app_runtime;
-GRANT UPDATE (status, completed_at, next_attempt_at, last_error_code, updated_at, deletion_generation, instruction_id)
-  ON public.identity_verification_erasure_jobs TO vow_app_runtime;
 GRANT SELECT, UPDATE ON public.identity_verification_erasure_jobs TO vow_didit_erasure_worker;
 
 REVOKE ALL ON public.identity_verification_erasure_session_receipts FROM vow_app_runtime;
@@ -89,9 +87,12 @@ BEGIN
     RAISE EXCEPTION 'Didit erasure job identity is immutable'
       USING ERRCODE = '55000';
   END IF;
+  -- Only the non-owner API runtime is restricted to the dedicated late-session
+  -- reopen function. Migration/table owners and the audited requeue executor
+  -- must continue through the normal worker/operator transition checks below.
   IF pg_has_role(session_user, 'vow_app_runtime', 'member')
-     OR pg_has_role(session_user, 'vow_privacy_recovery_requeue_executor', 'member')
-     OR pg_has_role(session_user, v_owner, 'member') OR EXISTS (
+     AND NOT pg_has_role(session_user, v_owner, 'member')
+     AND NOT EXISTS (
        SELECT 1 FROM pg_roles WHERE rolname = session_user AND rolsuper
      ) THEN
     IF OLD.status = 'completed' AND NEW.status = 'queued'
