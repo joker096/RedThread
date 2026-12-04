@@ -228,5 +228,31 @@ REVOKE ALL ON FUNCTION public.reconcile_didit_session_creation_reservations(UUID
 GRANT EXECUTE ON FUNCTION public.reconcile_didit_session_creation_reservations(UUID,TEXT,TEXT)
   TO vow_privacy_recovery_operator;
 
+CREATE OR REPLACE FUNCTION public.guard_didit_erasure_completion_has_no_ambiguous_reservations()
+RETURNS trigger
+LANGUAGE plpgsql
+AS $completion_guard$
+BEGIN
+  IF NEW.status = 'completed' AND OLD.status <> 'completed'
+     AND EXISTS (
+       SELECT 1
+         FROM public.identity_verification_session_reservations
+        WHERE user_id = NEW.vendor_data
+          AND status = 'reserved'
+     ) THEN
+    RAISE EXCEPTION 'Didit erasure cannot complete while any session-create reservation remains unresolved'
+      USING ERRCODE = '55000';
+  END IF;
+  RETURN NEW;
+END;
+$completion_guard$;
+
+DROP TRIGGER IF EXISTS didit_erasure_completion_requires_resolved_reservations
+  ON public.identity_verification_erasure_jobs;
+CREATE TRIGGER didit_erasure_completion_requires_resolved_reservations
+  BEFORE UPDATE OF status ON public.identity_verification_erasure_jobs
+  FOR EACH ROW
+  EXECUTE FUNCTION public.guard_didit_erasure_completion_has_no_ambiguous_reservations();
+
 COMMENT ON FUNCTION public.reconcile_didit_session_creation_reservations(UUID,TEXT,TEXT) IS
   'Ticketed operator attestation that an ambiguous Didit create request has settled; resolves stale reservations and requeues the durable erasure saga so the worker enumerates vendor_data again.';
