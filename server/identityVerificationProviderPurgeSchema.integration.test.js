@@ -273,6 +273,70 @@ test('Didit erasure jobs and provider receipts survive without a users foreign k
       sessions_deleted: 0
     });
 
+    const knownCreatedSessionId = randomUUID();
+    const generationTwoInstruction = `vow-account-erasure:${ambiguousVendorData}:g2`;
+    await client.query(
+      `INSERT INTO identity_verification_session_reservations
+         (id, user_id, environment, status, provider_session_id)
+       VALUES ($1, $2, 'sandbox', 'created', $3)`,
+      [randomUUID(), ambiguousVendorData, knownCreatedSessionId]
+    );
+    await client.query(
+      `UPDATE identity_verification_erasure_jobs
+          SET status = 'processing', attempts = 2, lease_token = $2,
+              lease_expires_at = statement_timestamp() + INTERVAL '1 minute'
+        WHERE vendor_data = $1`,
+      [ambiguousVendorData, randomUUID()]
+    );
+    await client.query(
+      `INSERT INTO identity_verification_erasure_user_receipts
+         (vendor_data, attempt, instruction_id, deletion_generation, provider_deleted_count)
+       VALUES ($1, 2, $2, 2, 0)`,
+      [ambiguousVendorData, generationTwoInstruction]
+    );
+    await client.query('SAVEPOINT didit_known_session_requires_receipt');
+    await assert.rejects(
+      client.query(
+        `UPDATE identity_verification_erasure_jobs
+            SET status = 'completed', lease_token = NULL, lease_expires_at = NULL,
+                completed_at = statement_timestamp(), sessions_deleted = 0
+          WHERE vendor_data = $1`,
+        [ambiguousVendorData]
+      ),
+      error => error.code === '55000'
+    );
+    await client.query('ROLLBACK TO SAVEPOINT didit_known_session_requires_receipt');
+    await client.query('RELEASE SAVEPOINT didit_known_session_requires_receipt');
+    await client.query(
+      `INSERT INTO identity_verification_erasure_session_receipts
+         (vendor_data, session_id, instruction_id, deletion_generation, status)
+       VALUES ($1, $2, $3, 2, 'requested')`,
+      [ambiguousVendorData, knownCreatedSessionId, generationTwoInstruction]
+    );
+    await client.query(
+      `UPDATE identity_verification_erasure_session_receipts
+          SET status = 'provider_accepted', provider_response_received = TRUE,
+              face_retention_outcome = 'deleted',
+              biometric_template_uuid_is_null = TRUE,
+              biometric_template_expires_at_is_null = TRUE,
+              deleted_child_verifications = 0
+        WHERE vendor_data = $1 AND deletion_generation = 2 AND session_id = $2`,
+      [ambiguousVendorData, knownCreatedSessionId]
+    );
+    await client.query(
+      `UPDATE identity_verification_erasure_session_receipts
+          SET status = 'absence_verified', absence_verified_at = statement_timestamp()
+        WHERE vendor_data = $1 AND deletion_generation = 2 AND session_id = $2`,
+      [ambiguousVendorData, knownCreatedSessionId]
+    );
+    await client.query(
+      `UPDATE identity_verification_erasure_jobs
+          SET status = 'completed', lease_token = NULL, lease_expires_at = NULL,
+              completed_at = statement_timestamp(), sessions_deleted = 1
+        WHERE vendor_data = $1`,
+      [ambiguousVendorData]
+    );
+
     const operatorFunction = await client.query(
       `SELECT to_regprocedure('public.requeue_identity_verification_erasure_job(uuid,text,text)') IS NOT NULL AS exists,
               has_function_privilege('vow_app_runtime',
