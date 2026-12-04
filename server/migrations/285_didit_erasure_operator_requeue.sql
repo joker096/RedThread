@@ -65,7 +65,10 @@ BEGIN
        OR NEW.lease_token IS NOT NULL OR NEW.lease_expires_at IS NOT NULL
        OR NEW.completed_at IS NOT NULL OR NEW.last_error_code IS NOT NULL
        OR NEW.vendor_data IS DISTINCT FROM OLD.vendor_data
-       OR NEW.instruction_id IS DISTINCT FROM OLD.instruction_id THEN
+       OR NEW.instruction_id IS DISTINCT FROM (
+            'vow-account-erasure:' || OLD.vendor_data::text || ':g' ||
+            (OLD.deletion_generation + 1)::text
+          ) THEN
       RAISE EXCEPTION 'Didit erasure operator requeue state is invalid'
         USING ERRCODE = '23514';
     END IF;
