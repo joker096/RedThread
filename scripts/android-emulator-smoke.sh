@@ -155,6 +155,38 @@ if ! grep -E 'ResumedActivity|topResumedActivity|mResumedActivity' <<< "$activit
   exit 1
 fi
 
+# Verify that the WebView has exposed rendered application controls to Android
+# accessibility, not merely that a native Activity/WebView container exists.
+# A splash-only or blank WebView has no populated app accessibility subtree.
+ui_ready=0
+for attempt in $(seq 1 30); do
+  if adb shell uiautomator dump /sdcard/vow-window.xml >/dev/null 2>&1; then
+    adb shell cat /sdcard/vow-window.xml | tr -d '\r' > android-emulator-ui.xml
+    if python3 - <<'PY'
+import xml.etree.ElementTree as ET
+root = ET.parse("android-emulator-ui.xml").getroot()
+nodes = [
+    node for node in root.iter("node")
+    if node.attrib.get("package") == "com.vow.app"
+    and (node.attrib.get("text", "").strip()
+         or node.attrib.get("content-desc", "").strip())
+]
+# The rendered Vow shell exposes its brand, navigation and primary controls.
+raise SystemExit(0 if len(nodes) >= 4 else 1)
+PY
+    then
+      ui_ready=1
+      break
+    fi
+  fi
+  sleep 2
+done
+if [[ "$ui_ready" -ne 1 ]]; then
+  echo "Vow native Activity is foreground, but its WebView did not expose a rendered app UI" >&2
+  cat android-emulator-ui.xml >&2 || true
+  exit 1
+fi
+
 capture_logcat
 if grep -A 8 -E 'FATAL EXCEPTION|Fatal signal' "$LOG_FILE" | grep -F com.vow.app; then
   echo "Vow crashed on Android Emulator" >&2
