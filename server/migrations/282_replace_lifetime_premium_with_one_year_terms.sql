@@ -179,16 +179,28 @@ BEGIN
       USING ERRCODE = '23514';
   END IF;
 
-  IF NOT EXISTS (
-    SELECT 1
-    FROM paddle_transaction_events AS event
-    JOIN paddle_webhook_events AS webhook ON webhook.event_id = event.event_id
-    WHERE event.transaction_id = NEW.transaction_id
-      AND event.user_id = NEW.user_id
-      AND event.plan = NEW.plan
-      AND event.status = 'completed'
-      AND webhook.event_type = 'transaction.completed'
-      AND event.occurred_at = NEW.starts_at
+  IF NOT (
+    EXISTS (
+      SELECT 1
+      FROM paddle_transaction_events AS event
+      JOIN paddle_webhook_events AS webhook ON webhook.event_id = event.event_id
+      WHERE event.transaction_id = NEW.transaction_id
+        AND event.user_id = NEW.user_id
+        AND event.plan = NEW.plan
+        AND event.status = 'completed'
+        AND webhook.event_type = 'transaction.completed'
+        AND event.occurred_at = NEW.starts_at
+    )
+    OR (
+      NEW.plan = 'lifetime'
+      AND EXISTS (
+        SELECT 1 FROM paddle_lifetime_entitlements AS legacy
+        WHERE legacy.transaction_id = NEW.transaction_id
+          AND legacy.user_id = NEW.user_id
+          AND legacy.status = 'revoked'
+          AND legacy.revoke_reason = 'max_duration_policy'
+      )
+    )
   ) THEN
     RAISE EXCEPTION 'Paddle fixed-term entitlement requires matching completed transaction evidence'
       USING ERRCODE = '23514';
