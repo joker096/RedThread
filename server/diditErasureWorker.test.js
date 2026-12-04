@@ -135,3 +135,49 @@ test('Didit erasure deletes every listed session, verifies absence, then deletes
   assert.equal(listed, 3, 'list before delete, verify session absence, and verify again after User deletion');
   assert.ok(calls.indexOf('DELETE /v3/session/' + sessionId + '/delete/') < calls.indexOf('POST /v3/users/delete/'));
 });
+
+
+test('Didit erasure defers while a fresh provider-session creation reservation is in flight', async () => {
+  const vendorData = '123e4567-e89b-42d3-a456-426614174010';
+  const job = {
+    vendor_data: vendorData,
+    instruction_id: `vow-account-erasure:${vendorData}`,
+    attempts: 1,
+    lease_token: '123e4567-e89b-42d3-a456-426614174099'
+  };
+  const poolCalls = [];
+  const pool = {
+    async query(sql, values) {
+      poolCalls.push({ sql, values });
+      if (sql.includes('WITH candidate AS')) return { rowCount: 1, rows: [job] };
+      if (sql.includes("SET status = 'queued'")) return { rowCount: 1, rows: [] };
+      throw new Error('unexpected pool query');
+    },
+    async connect() {
+      return {
+        async query(sql) {
+          if (sql.includes('pg_advisory_lock') || sql.includes('pg_advisory_unlock')) {
+            return { rowCount: 1, rows: [] };
+          }
+          if (sql.includes('SELECT 1 FROM identity_verification_erasure_jobs')) {
+            return { rowCount: 1, rows: [{ '?column?': 1 }] };
+          }
+          if (sql.includes('identity_verification_session_reservations')) {
+            return { rowCount: 1, rows: [{ pending_create: true }] };
+          }
+          throw new Error('unexpected worker connection query');
+        },
+        release() {}
+      };
+    }
+  };
+  const result = await processDiditErasureJobs({
+    pool,
+    limit: 1,
+    fetchImpl: async () => { throw new Error('provider must not be called during the in-flight grace period'); }
+  });
+  assert.deepEqual(result, {
+    claimed: 1, completed: 0, continued: 1, deferred: 0, review: 0, leaseLost: 0
+  });
+  assert.ok(poolCalls.some(call => call.sql.includes("SET status = 'queued'")));
+});
