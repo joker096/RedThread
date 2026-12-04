@@ -72,6 +72,22 @@ SELECT CASE
                              AND (has_table_privilege('vow_app_runtime_login', c.oid, 'TRUNCATE')
                                OR has_table_privilege('vow_app_runtime_login', c.oid, 'REFERENCES')
                                OR has_table_privilege('vow_app_runtime_login', c.oid, 'TRIGGER')))
+          AND NOT has_table_privilege('vow_app_runtime_login',
+                'public.identity_verification_session_reservations', 'DELETE')
+          AND NOT has_table_privilege('vow_app_runtime_login',
+                'public.identity_verification_session_reservations', 'TRUNCATE')
+          AND has_column_privilege('vow_app_runtime_login',
+                'public.identity_verification_session_reservations', 'status', 'UPDATE')
+          AND has_column_privilege('vow_app_runtime_login',
+                'public.identity_verification_session_reservations', 'provider_session_id', 'UPDATE')
+          AND has_column_privilege('vow_app_runtime_login',
+                'public.identity_verification_session_reservations', 'resolved_at', 'UPDATE')
+          AND NOT has_column_privilege('vow_app_runtime_login',
+                'public.identity_verification_session_reservations', 'user_id', 'UPDATE')
+          AND NOT has_column_privilege('vow_app_runtime_login',
+                'public.identity_verification_session_reservations', 'environment', 'UPDATE')
+          AND NOT has_column_privilege('vow_app_runtime_login',
+                'public.identity_verification_session_reservations', 'quota_month_start', 'UPDATE')
           AND NOT EXISTS (
             SELECT 1
               FROM pg_class c
