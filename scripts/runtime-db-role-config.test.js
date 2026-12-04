@@ -145,6 +145,8 @@ test('privacy recovery operator login provisioning is atomic and database-local'
   assert.match(provision, /GRANT vow_privacy_recovery_operator TO :"operator_login"[\s\S]*WITH ADMIN FALSE, INHERIT FALSE, SET TRUE/);
   assert.match(provision, /NOT EXISTS[\s\S]*operator_login_boundary_valid/,
     'the script must verify the isolated operator membership before commit');
+  assert.match(provision, /identity_verification_erasure_jobs[\s\S]*identity_verification_erasure_session_receipts[\s\S]*identity_verification_erasure_user_receipts/,
+    'operator login must not own Didit erasure obligations or receipts');
 });
 
 test('migrated runtime role is DML-only and receives default privileges', {
