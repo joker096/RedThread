@@ -316,15 +316,18 @@ export const PaddleSubscriptionPanel: React.FC<{ email: string }> = ({ email }) 
       ) : pendingCheckoutStatus === 'pending' ? (
         <div className="mt-3 space-y-2">
           <p className="text-xs leading-relaxed text-amber-200">
-            Незавершённая оплата: {pendingCheckoutPlan ? PLAN_LABELS[pendingCheckoutPlan].title : 'тариф Premium'}.
-            Повторное создание платёжной транзакции заблокировано.
+            {pendingCheckoutPlan === 'lifetime'
+              ? 'Старый бессрочный тариф больше не продаётся и не может быть продолжен. Отмените незавершённую оплату; новые покупки доступны только на ограниченный срок.'
+              : `Незавершённая оплата: ${pendingCheckoutPlan ? PLAN_LABELS[pendingCheckoutPlan].title : 'тариф Premium'}. Повторное создание платёжной транзакции заблокировано.`}
           </p>
-          <button type="button" onClick={() => {
-            const pendingPlan = config?.plans.find(item => item.id === pendingCheckoutPlan);
-            if (pendingPlan) void startCheckout(pendingPlan);
-          }} disabled={!config?.configured || !pendingCheckoutPlan || Boolean(busyPlan)} className="min-h-11 w-full rounded-lg bg-rose-600 px-3 py-2 text-xs font-semibold text-white disabled:opacity-50">
-            {busyPlan ? 'Открываем…' : 'Продолжить текущую оплату'}
-          </button>
+          {pendingCheckoutPlan !== 'lifetime' && (
+            <button type="button" onClick={() => {
+              const pendingPlan = config?.plans.find(item => item.id === pendingCheckoutPlan);
+              if (pendingPlan) void startCheckout(pendingPlan);
+            }} disabled={!config?.configured || !pendingCheckoutPlan || Boolean(busyPlan)} className="min-h-11 w-full rounded-lg bg-rose-600 px-3 py-2 text-xs font-semibold text-white disabled:opacity-50">
+              {busyPlan ? 'Открываем…' : 'Продолжить текущую оплату'}
+            </button>
+          )}
           <button type="button" onClick={() => void cancelPendingCheckout()} disabled={pendingCancelBusy} className="min-h-11 w-full rounded-lg border border-white/15 px-3 py-2 text-xs font-semibold text-stone-200 disabled:opacity-50">
             {pendingCancelBusy ? 'Проверяем и отменяем…' : 'Отменить незавершённую оплату'}
           </button>
