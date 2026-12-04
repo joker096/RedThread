@@ -329,6 +329,24 @@ test('Didit erasure jobs and provider receipts survive without a users foreign k
         WHERE vendor_data = $1 AND deletion_generation = 2 AND session_id = $2`,
       [ambiguousVendorData, knownCreatedSessionId]
     );
+    const historicallyVerifiedSessionId = randomUUID();
+    await client.query(
+      `INSERT INTO identity_verification_session_reservations
+         (id, user_id, environment, status, provider_session_id)
+       VALUES ($1, $2, 'sandbox', 'created', $3)`,
+      [randomUUID(), ambiguousVendorData, historicallyVerifiedSessionId]
+    );
+    await client.query(
+      `INSERT INTO identity_verification_erasure_session_receipts
+         (vendor_data, session_id, instruction_id, deletion_generation, status,
+          provider_response_received, face_retention_outcome,
+          biometric_template_uuid_is_null, biometric_template_expires_at_is_null,
+          deleted_child_verifications, absence_verified_at)
+       VALUES ($1, $2, $3, 1, 'absence_verified', TRUE, 'deleted', TRUE, TRUE, 0,
+               statement_timestamp())`,
+      [ambiguousVendorData, historicallyVerifiedSessionId,
+        `vow-account-erasure:${ambiguousVendorData}:g1`]
+    );
     await client.query(
       `UPDATE identity_verification_erasure_jobs
           SET status = 'completed', lease_token = NULL, lease_expires_at = NULL,
