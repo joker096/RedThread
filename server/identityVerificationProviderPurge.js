@@ -37,7 +37,7 @@ export async function ensureDiditErasureJobForUser(client, userId) {
 
   // Stable across retries and safe to send to Didit as its durable audit
   // reference. It contains only the opaque Vow account UUID.
-  const instructionId = `vow-account-erasure:${userId}`;
+  const instructionId = `vow-account-erasure:${userId}:g1`;
   await client.query(
     `INSERT INTO identity_verification_erasure_jobs (vendor_data, instruction_id)
      VALUES ($1, $2)
