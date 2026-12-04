@@ -550,7 +550,7 @@ test('an absent Didit session without its privacy-erasure receipt requires opera
             return { rowCount: 1, rows: [{ '?column?': 1 }] };
           }
           if (sql.includes('didit_erasure_reservation_gate')) {
-            return { rowCount: 1, rows: [{ pending_create: false }] };
+            return { rowCount: 1, rows: [{ pending_count: 0, has_recent_pending: false }] };
           }
           throw new Error('unexpected Didit review connection query');
         },
