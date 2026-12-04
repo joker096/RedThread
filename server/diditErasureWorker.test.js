@@ -44,6 +44,7 @@ test('Didit erasure deletes every listed session, verifies absence, then deletes
     vendor_data: vendorData,
     instruction_id: `vow-account-erasure:${vendorData}`,
     attempts: 1,
+    deletion_generation: 1,
     lease_token: '123e4567-e89b-42d3-a456-426614174099'
   };
   const env = {
@@ -60,12 +61,12 @@ test('Didit erasure deletes every listed session, verifies absence, then deletes
       if (sql.includes('identity_verification_erasure_session_receipts')) {
         assert.ok(values?.length >= 2);
         if (sql.includes("SET status = 'provider_accepted'")) {
-          assert.deepEqual(values, [vendorData, sessionId, 'deleted', true, true, 0]);
+          assert.deepEqual(values, [vendorData, 1, sessionId, 'deleted', true, true, 0]);
         }
         return { rowCount: 1, rows: [] };
       }
       if (sql.includes('identity_verification_erasure_user_receipts')) {
-        assert.deepEqual(values, [vendorData, 1, job.instruction_id, 1]);
+        assert.deepEqual(values, [vendorData, 1, job.instruction_id, 1, 1]);
         return { rowCount: 1, rows: [] };
       }
       if (sql.includes("SET status = 'completed'")) return { rowCount: 1, rows: [] };
@@ -108,7 +109,7 @@ test('Didit erasure deletes every listed session, verifies absence, then deletes
       assert.equal(body.deletion_instruction, 'privacy_erasure');
       assert.equal(body.instruction_id, job.instruction_id);
       assert.equal(options.headers['Idempotency-Key'],
-        `${job.instruction_id}:session:${sessionId}`);
+        `${job.instruction_id}:generation:${job.deletion_generation}:session:${sessionId}`);
       return {
         ok: true,
         status: 200,
@@ -126,7 +127,7 @@ test('Didit erasure deletes every listed session, verifies absence, then deletes
         vendor_data_list: [vendorData],
         retain_face_embeddings: false
       });
-      assert.equal(options.headers['Idempotency-Key'], `${job.instruction_id}:user`);
+      assert.equal(options.headers['Idempotency-Key'], `${job.instruction_id}:generation:${job.deletion_generation}:user`);
       return { ok: true, status: 200, json: async () => ({ deleted: 1 }) };
     }
     throw new Error('unexpected Didit request');
@@ -146,6 +147,7 @@ test('Didit erasure defers while a fresh provider-session creation reservation i
     vendor_data: vendorData,
     instruction_id: `vow-account-erasure:${vendorData}`,
     attempts: 1,
+    deletion_generation: 1,
     lease_token: '123e4567-e89b-42d3-a456-426614174099'
   };
   const poolCalls = [];
