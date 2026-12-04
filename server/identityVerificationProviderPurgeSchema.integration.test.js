@@ -85,6 +85,12 @@ test('Didit erasure jobs and provider receipts survive without a users foreign k
         WHERE vendor_data = $1`,
       [vendorData]
     );
+    const reopenedJob = await client.query(
+      'SELECT deletion_generation, instruction_id FROM identity_verification_erasure_jobs WHERE vendor_data = $1',
+      [vendorData]
+    );
+    assert.equal(reopenedJob.rows[0]?.deletion_generation, 2);
+    assert.equal(reopenedJob.rows[0]?.instruction_id, `vow-account-erasure:${vendorData}:g2`);
 
     await client.query('SAVEPOINT didit_receipt_immutable');
     await assert.rejects(
