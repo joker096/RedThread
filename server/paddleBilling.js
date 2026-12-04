@@ -30,7 +30,7 @@ export function isPaddleFixedTermPurchaseTimestamp(value, now = Date.now()) {
   return isValidPaddleTimestamp(value) && Date.parse(value) <= now + 5 * 60 * 1000;
 }
 
-function normalizePaddleEvent(event) {
+export function normalizePaddleEvent(event) {
   if (!event || typeof event !== 'object') return null;
   const eventId = event.eventId || event.event_id;
   const eventType = event.eventType || event.event_type;
