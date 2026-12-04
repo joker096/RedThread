@@ -584,6 +584,9 @@ test('transaction completion reconciles an approved refund delivered earlier', a
       if (statement.includes("SET transaction_id = $1, status = 'completed'")) {
         return { rowCount: 1, rows: [{ user_id: userId }] };
       }
+      if (statement.includes('INSERT INTO paddle_fixed_term_entitlements')) {
+        return { rowCount: 1, rows: [{ expires_at: '2027-11-05T12:00:00.000Z', status: 'active' }] };
+      }
       if (statement.includes('SELECT DISTINCT user_id') &&
           statement.includes('paddle_checkout_attempt_history')) {
         return { rowCount: 1, rows: [{ user_id: userId }] };
