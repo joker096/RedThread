@@ -127,6 +127,67 @@ WHERE owner.premium_lifetime IS TRUE
      WHERE term.user_id = owner.id AND term.status = 'active'
    );
 
+-- The old lifetime provenance trigger validates live grant transitions
+-- against every retained webhook. A policy conversion is not a new grant and
+-- must remain possible even when later captured-payment evidence exists.
+CREATE OR REPLACE FUNCTION require_paddle_lifetime_entitlement_owner_evidence()
+RETURNS trigger LANGUAGE plpgsql AS $legacy_lifetime_policy$
+DECLARE
+  current_user_id UUID;
+  current_status TEXT;
+  current_revoke_reason TEXT;
+  linked_owner_count INTEGER;
+  matching_linked_owner BOOLEAN;
+BEGIN
+  SELECT user_id, status, revoke_reason
+  INTO current_user_id, current_status, current_revoke_reason
+  FROM paddle_lifetime_entitlements
+  WHERE transaction_id = NEW.transaction_id;
+
+  IF NOT FOUND THEN
+    RETURN NULL;
+  END IF;
+  IF current_status = 'revoked' AND current_revoke_reason = 'max_duration_policy' THEN
+    RETURN NULL;
+  END IF;
+
+  SELECT COUNT(DISTINCT (linked.user_id, linked.plan)),
+         COALESCE(bool_or(linked.user_id = current_user_id AND linked.plan = 'lifetime'), FALSE)
+  INTO linked_owner_count, matching_linked_owner
+  FROM (
+    SELECT user_id, plan
+    FROM paddle_checkout_attempts
+    WHERE transaction_id = NEW.transaction_id AND status = 'linked'
+    UNION ALL
+    SELECT user_id, plan
+    FROM paddle_checkout_attempt_history
+    WHERE transaction_id = NEW.transaction_id AND status = 'linked'
+  ) AS linked;
+
+  IF linked_owner_count <> 1 OR NOT matching_linked_owner THEN
+    RAISE EXCEPTION 'Paddle lifetime entitlement requires one matching linked lifetime checkout owner'
+      USING ERRCODE = '23514';
+  END IF;
+
+  IF EXISTS (
+    SELECT 1
+    FROM paddle_transaction_events AS event
+    JOIN paddle_webhook_events AS webhook ON webhook.event_id = event.event_id
+    WHERE event.transaction_id = NEW.transaction_id
+      AND (
+        event.status <> 'completed'
+        OR webhook.event_type <> 'transaction.completed'
+        OR (event.user_id IS NOT NULL AND event.user_id <> current_user_id)
+        OR (event.plan IS NOT NULL AND event.plan <> 'lifetime')
+      )
+  ) THEN
+    RAISE EXCEPTION 'Paddle lifetime entitlement conflicts with retained provider transaction history'
+      USING ERRCODE = '23514';
+  END IF;
+  RETURN NULL;
+END;
+$legacy_lifetime_policy$;
+
 -- Preserve the old immutable provenance rows, but mark the old lifetime
 -- projection as superseded by the one-year maximum-duration policy.
 UPDATE paddle_lifetime_entitlements
