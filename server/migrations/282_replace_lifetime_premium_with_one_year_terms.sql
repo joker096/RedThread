@@ -107,17 +107,18 @@ ON CONFLICT (transaction_id) DO NOTHING;
 UPDATE users AS owner
 SET premium_lifetime = FALSE,
     premium_until = CASE
-      WHEN owner.premium_until IS NULL AND NOT EXISTS (
-        SELECT 1 FROM paddle_fixed_term_entitlements AS term
-        WHERE term.user_id = owner.id AND term.status = 'active'
-      ) THEN NULL
-      ELSE GREATEST(
-        COALESCE(owner.premium_until, '-infinity'::timestamptz),
-        COALESCE((
-          SELECT MAX(term.expires_at)
-          FROM paddle_fixed_term_entitlements AS term
-          WHERE term.user_id = owner.id AND term.status = 'active'
-        ), '-infinity'::timestamptz)
+      -- Preserve only a provider-confirmed active recurring billing period.
+      -- A stale projection from an expired/canceled subscription must never
+      -- extend a converted lifetime purchase beyond its fixed-term evidence.
+      WHEN owner.paddle_subscription_id IS NOT NULL
+        AND lower(COALESCE(owner.paddle_subscription_status, '')) IN ('active', 'trialing')
+        THEN owner.premium_until
+      ELSE (
+        SELECT MAX(term.expires_at)
+        FROM paddle_fixed_term_entitlements AS term
+        WHERE term.user_id = owner.id
+          AND term.status = 'active'
+          AND term.expires_at > statement_timestamp()
       )
     END,
     updated_at = statement_timestamp()
