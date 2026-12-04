@@ -8,7 +8,7 @@ CREATE TABLE identity_verification_erasure_session_receipts (
     CHECK (status IN ('requested', 'provider_accepted', 'absence_verified')),
   provider_response_received BOOLEAN NOT NULL DEFAULT FALSE,
   face_retention_outcome TEXT
-    CHECK (face_retention_outcome IS NULL OR face_retention_outcome IN ('deleted', 'none')),
+    CHECK (face_retention_outcome IS NULL OR face_retention_outcome IN ('deleted', 'none', 'ineligible_no_vendor_user')),
   biometric_template_uuid_is_null BOOLEAN,
   biometric_template_expires_at_is_null BOOLEAN,
   deleted_child_verifications INTEGER
@@ -23,13 +23,13 @@ CREATE TABLE identity_verification_erasure_session_receipts (
       absence_verified_at IS NULL)
     OR
     (status = 'provider_accepted' AND provider_response_received = TRUE AND
-      face_retention_outcome IN ('deleted', 'none') AND
+      face_retention_outcome IN ('deleted', 'none', 'ineligible_no_vendor_user') AND
       biometric_template_uuid_is_null IS TRUE AND biometric_template_expires_at_is_null IS TRUE AND
       deleted_child_verifications IS NOT NULL AND absence_verified_at IS NULL)
     OR
     (status = 'absence_verified' AND provider_response_received = TRUE
       AND absence_verified_at IS NOT NULL
-      AND face_retention_outcome IN ('deleted', 'none')
+      AND face_retention_outcome IN ('deleted', 'none', 'ineligible_no_vendor_user')
       AND biometric_template_uuid_is_null IS TRUE
       AND biometric_template_expires_at_is_null IS TRUE
       AND deleted_child_verifications IS NOT NULL)
