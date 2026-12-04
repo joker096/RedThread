@@ -58,6 +58,55 @@ async function updateJob(pool, job, sql, values = []) {
   return result.rowCount === 1;
 }
 
+async function deleteAndRecordDiditSession(pool, job, sessionId, { env, fetchImpl }) {
+  const receipt = await deleteDiditSessionForErasure({
+    sessionId,
+    instructionId: job.instruction_id,
+    idempotencyKey: `${job.instruction_id}:session:${sessionId}`,
+    env,
+    fetchImpl
+  });
+  if (receipt.alreadyAbsent === true) {
+    throw Object.assign(new Error('didit_erasure_session_absent_without_template_receipt'), {
+      code: 'didit_erasure_session_absent_without_template_receipt',
+      requiresReview: true
+    });
+  }
+  if (!['deleted', 'none'].includes(receipt.faceRetentionOutcome) ||
+      receipt.biometricTemplateUuidIsNull !== true ||
+      receipt.biometricTemplateExpiresAtIsNull !== true) {
+    throw Object.assign(new Error('didit_erasure_template_retention_unconfirmed'), {
+      code: 'didit_erasure_template_retention_unconfirmed',
+      requiresReview: true
+    });
+  }
+  const stored = await pool.query(
+    `UPDATE identity_verification_erasure_session_receipts
+        SET status = 'provider_accepted',
+            provider_response_received = TRUE,
+            face_retention_outcome = $3,
+            biometric_template_uuid_is_null = $4,
+            biometric_template_expires_at_is_null = $5,
+            deleted_child_verifications = $6
+      WHERE vendor_data = $1 AND session_id = $2
+        AND status = 'requested' AND provider_response_received = FALSE`,
+    [job.vendor_data, sessionId, receipt.faceRetentionOutcome,
+      receipt.biometricTemplateUuidIsNull, receipt.biometricTemplateExpiresAtIsNull,
+      receipt.deletedChildVerifications ?? 0]
+  );
+  if (stored.rowCount !== 1) {
+    const existing = await pool.query(
+      `SELECT status, provider_response_received
+         FROM identity_verification_erasure_session_receipts
+        WHERE vendor_data = $1 AND session_id = $2`,
+      [job.vendor_data, sessionId]
+    );
+    if (existing.rows[0]?.provider_response_received !== true) {
+      throw new Error('didit_erasure_session_receipt_persistence_conflict');
+    }
+  }
+}
+
 async function processClaimedJob(pool, job, {
   env = process.env,
   fetchImpl = globalThis.fetch,
@@ -107,10 +156,29 @@ async function processClaimedJob(pool, job, {
       return deferred ? 'continued' : 'lease_lost';
     }
 
+    // Retry any session deletion whose provider response was lost before
+    // its receipt was committed. Reuse the exact idempotency key so Didit can
+    // replay the original no-template-retained response.
+    const outstanding = await pool.query(
+      `SELECT session_id
+         FROM identity_verification_erasure_session_receipts
+        WHERE vendor_data = $1 AND instruction_id = $2
+          AND status = 'requested' AND provider_response_received = FALSE
+        ORDER BY created_at, session_id
+        LIMIT $3`,
+      [job.vendor_data, job.instruction_id, sessionBatchSize]
+    );
+    const retriedSessionIds = new Set();
+    for (const row of outstanding.rows) {
+      await deleteAndRecordDiditSession(pool, job, row.session_id, { env, fetchImpl });
+      retriedSessionIds.add(row.session_id);
+    }
+
     const sessions = await listDiditSessionsForErasure({
       vendorData: job.vendor_data, env, fetchImpl
     });
     for (const sessionId of sessions.slice(0, sessionBatchSize)) {
+      if (retriedSessionIds.has(sessionId)) continue;
       await pool.query(
         `INSERT INTO identity_verification_erasure_session_receipts
            (vendor_data, session_id, instruction_id, status)
@@ -118,29 +186,7 @@ async function processClaimedJob(pool, job, {
          ON CONFLICT (vendor_data, session_id) DO NOTHING`,
         [job.vendor_data, sessionId, job.instruction_id]
       );
-      const receipt = await deleteDiditSessionForErasure({
-        sessionId,
-        instructionId: job.instruction_id,
-        idempotencyKey: `${job.instruction_id}:session:${sessionId}`,
-        env,
-        fetchImpl
-      });
-      await pool.query(
-        `UPDATE identity_verification_erasure_session_receipts
-            SET status = 'provider_accepted',
-                provider_response_received = TRUE,
-                face_retention_outcome = $3,
-                biometric_template_uuid_is_null = $4,
-                biometric_template_expires_at_is_null = $5,
-                already_absent = $6,
-                deleted_child_verifications = $7
-          WHERE vendor_data = $1 AND session_id = $2
-            AND status = 'requested'`,
-        [job.vendor_data, sessionId, receipt.faceRetentionOutcome ?? null,
-          receipt.biometricTemplateUuidIsNull ?? null,
-          receipt.biometricTemplateExpiresAtIsNull ?? null,
-          receipt.alreadyAbsent === true, receipt.deletedChildVerifications ?? 0]
-      );
+      await deleteAndRecordDiditSession(pool, job, sessionId, { env, fetchImpl });
     }
 
     const remaining = await listDiditSessionsForErasure({
@@ -151,6 +197,7 @@ async function processClaimedJob(pool, job, {
           SET status = 'absence_verified', absence_verified_at = statement_timestamp()
         WHERE vendor_data = $1 AND instruction_id = $2
           AND status <> 'absence_verified'
+          AND provider_response_received = TRUE
           AND NOT (session_id = ANY($3::uuid[]))`,
       [job.vendor_data, job.instruction_id, remaining]
     );
@@ -165,12 +212,26 @@ async function processClaimedJob(pool, job, {
                    WHERE receipt.vendor_data = $1
                      AND receipt.instruction_id = $3
                      AND receipt.provider_response_received = TRUE
-                     AND receipt.already_absent = FALSE
                 ),
                 updated_at = statement_timestamp()
           WHERE vendor_data = $1 AND status = 'processing' AND lease_token = $2`,
         [job.instruction_id]);
       return stored ? 'continued' : 'lease_lost';
+    }
+
+    const unverifiedReceipts = await pool.query(
+      `SELECT EXISTS (
+         SELECT 1 FROM identity_verification_erasure_session_receipts
+          WHERE vendor_data = $1 AND instruction_id = $2
+            AND status <> 'absence_verified'
+       ) AS pending`,
+      [job.vendor_data, job.instruction_id]
+    );
+    if (unverifiedReceipts.rows[0]?.pending === true) {
+      throw Object.assign(new Error('didit_erasure_session_template_receipt_missing'), {
+        code: 'didit_erasure_session_template_receipt_missing',
+        requiresReview: true
+      });
     }
 
     const userDeletion = await deleteDiditUserForErasure({
@@ -208,7 +269,6 @@ async function processClaimedJob(pool, job, {
                  WHERE receipt.vendor_data = $1
                    AND receipt.instruction_id = $3
                    AND receipt.provider_response_received = TRUE
-                   AND receipt.already_absent = FALSE
               ),
               last_error_code = NULL, updated_at = statement_timestamp()
         WHERE vendor_data = $1 AND status = 'processing' AND lease_token = $2`,
