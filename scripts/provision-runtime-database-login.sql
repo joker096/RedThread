@@ -75,6 +75,8 @@ SELECT CASE
           AND NOT has_table_privilege('vow_app_runtime_login',
                 'public.identity_verification_session_reservations', 'DELETE')
           AND NOT has_table_privilege('vow_app_runtime_login',
+                'public.identity_verification_erasure_jobs', 'DELETE')
+          AND NOT has_table_privilege('vow_app_runtime_login',
                 'public.identity_verification_session_reservations', 'TRUNCATE')
           AND has_column_privilege('vow_app_runtime_login',
                 'public.identity_verification_session_reservations', 'status', 'UPDATE')
