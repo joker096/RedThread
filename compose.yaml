@@ -333,6 +333,11 @@ services:
       - -c
       - |
         while :; do
+          if [ -z "$DATABASE_URL" ]; then
+            echo "VOW_DIDIT_ERASURE_DATABASE_URL is not provisioned; Didit erasure remains fail-closed."
+            sleep 300
+            continue
+          fi
           node server/process-didit-erasure.js || echo "Didit erasure worker failed; retrying on the next 30-second cycle."
           sleep 30
         done
