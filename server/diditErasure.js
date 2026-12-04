@@ -170,7 +170,7 @@ export async function deleteDiditSessionForErasure({
     throw new DiditErasureError('didit_erasure_delete_response_invalid', { retryable: true });
   }
   if (body?.session_id !== sessionId ||
-      !['deleted', 'none'].includes(body?.face_retention_outcome) ||
+      !['deleted', 'none', 'ineligible_no_vendor_user'].includes(body?.face_retention_outcome) ||
       !Object.prototype.hasOwnProperty.call(body, 'biometric_template_uuid') ||
       body.biometric_template_uuid !== null ||
       !Object.prototype.hasOwnProperty.call(body, 'biometric_template_expires_at') ||
