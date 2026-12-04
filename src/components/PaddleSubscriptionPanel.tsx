@@ -14,7 +14,7 @@ export function isCurrentPaddleSessionAction(actionEpoch: number, currentEpoch: 
   return Number.isSafeInteger(actionEpoch) && Number.isSafeInteger(currentEpoch) && actionEpoch === currentEpoch;
 }
 
-const PLAN_LABELS: Record<Plan['id'], { title: string; description: string }> = {
+const PLAN_LABELS: Record<PendingPlanId, { title: string; description: string }> = {
   '1month': { title: 'Premium на 1 месяц', description: 'Месячный доступ' },
   '3months': { title: 'Premium на 3 месяца', description: 'Доступ на квартал' },
   '12months': { title: 'Premium на 12 месяцев', description: 'Разовый платёж, без автопродления' },
@@ -79,7 +79,7 @@ export const PaddleSubscriptionPanel: React.FC<{ email: string }> = ({ email }) 
         ]);
         const [next, status] = await Promise.all([
           response.json() as Promise<PaddleConfig>,
-          statusResponse.json() as Promise<{ premiumActive?: boolean; premiumUntil?: string | null; billingManageable?: boolean; billingNeedsAttention?: boolean; pendingCheckoutStatus?: string | null; pendingCheckoutPlan?: Plan['id'] | null }>
+          statusResponse.json() as Promise<{ premiumActive?: boolean; premiumUntil?: string | null; billingManageable?: boolean; billingNeedsAttention?: boolean; pendingCheckoutStatus?: string | null; pendingCheckoutPlan?: PendingPlanId | null }>
         ]);
         if (!response.ok || !statusResponse.ok) throw new Error('paddle_status_unavailable');
         if (cancelled || !isCurrentPaddleSessionAction(loadEpoch, sessionEpoch.current)) return;
