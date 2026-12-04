@@ -197,7 +197,7 @@ CREATE OR REPLACE FUNCTION public.reopen_identity_verification_erasure_job_for_l
 LANGUAGE plpgsql
 SECURITY DEFINER
 SET search_path = pg_catalog, public
-AS $
+AS $late_session$
 BEGIN
   IF NOT pg_has_role(session_user, 'vow_app_runtime', 'member')
      AND NOT pg_has_role(session_user, 'vow_privacy_recovery_requeue_executor', 'member')
@@ -227,7 +227,7 @@ BEGIN
      );
   RETURN FOUND;
 END;
-$;
+$late_session$;
 ALTER FUNCTION public.reopen_identity_verification_erasure_job_for_late_session(UUID)
   OWNER TO vow_privacy_recovery_requeue_executor;
 REVOKE ALL ON FUNCTION public.reopen_identity_verification_erasure_job_for_late_session(UUID) FROM PUBLIC;
