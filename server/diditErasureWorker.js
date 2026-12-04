@@ -8,6 +8,7 @@ import {
 export const DIDIT_ERASURE_LEASE_MS = 300_000;
 export const DIDIT_ERASURE_BACKOFF_CAP_ATTEMPT = 20;
 export const DIDIT_ERASURE_SESSION_BATCH_SIZE = 5;
+export const DIDIT_ERASURE_CREATE_RESERVATION_GRACE_MS = 60_000;
 
 export function diditErasureRetryDelayMs(attempt) {
   if (!Number.isSafeInteger(attempt) || attempt < 1 || attempt > DIDIT_ERASURE_BACKOFF_CAP_ATTEMPT) {
@@ -76,6 +77,28 @@ async function processClaimedJob(pool, job, {
       [job.vendor_data, job.lease_token]
     );
     if (!current.rowCount) return 'lease_lost';
+
+    // A Didit create call runs outside the DB transaction after persisting a
+    // reservation. Give fresh reservations time to finish before the remote
+    // User is deleted; ambiguous older reservations are still reconciled by
+    // vendor_data after this bounded grace period.
+    const recentReservation = await client.query(
+      `SELECT EXISTS (
+         SELECT 1 FROM identity_verification_session_reservations
+          WHERE user_id = $1 AND status = 'reserved'
+            AND created_at > statement_timestamp() - ($2::int * INTERVAL '1 millisecond')
+       ) AS pending_create`,
+      [job.vendor_data, DIDIT_ERASURE_CREATE_RESERVATION_GRACE_MS]
+    );
+    if (recentReservation.rows[0]?.pending_create === true) {
+      const deferred = await updateJob(pool, job,
+        `UPDATE identity_verification_erasure_jobs
+            SET status = 'queued', lease_token = NULL, lease_expires_at = NULL,
+                next_attempt_at = statement_timestamp() + INTERVAL '15 seconds',
+                updated_at = statement_timestamp()
+          WHERE vendor_data = $1 AND status = 'processing' AND lease_token = $2`);
+      return deferred ? 'continued' : 'lease_lost';
+    }
 
     const sessions = await listDiditSessionsForErasure({
       vendorData: job.vendor_data, env, fetchImpl
