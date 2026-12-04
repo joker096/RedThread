@@ -175,6 +175,9 @@ test('Didit worker deletes a created reservation locator even when provider list
           rows: locatorCalls === 1 ? [{ provider_session_id: sessionId }] : []
         };
       }
+      if (sql.includes('SELECT deletion_generation, status, provider_response_received')) {
+        return { rowCount: 0, rows: [] };
+      }
       if (sql.includes('SELECT status, provider_response_received')) {
         return { rowCount: 1, rows: [{
           status: 'requested',
