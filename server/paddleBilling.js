@@ -26,7 +26,11 @@ function isValidPaddleTimestamp(value) {
   return Number.isFinite(Date.parse(value));
 }
 
-export function normalizePaddleEvent(event) {
+export function isPaddleFixedTermPurchaseTimestamp(value, now = Date.now()) {
+  return isValidPaddleTimestamp(value) && Date.parse(value) <= now + 5 * 60 * 1000;
+}
+
+function normalizePaddleEvent(event) {
   if (!event || typeof event !== 'object') return null;
   const eventId = event.eventId || event.event_id;
   const eventType = event.eventType || event.event_type;
@@ -1268,8 +1272,10 @@ export async function processPaddleEvent(pool, rawEvent) {
       // server-created checkout attempt first. Also accept a webhook that races
       // the checkout HTTP response while the attempt is still in "creating".
       const transactionPlanMatches =
-        (customData.plan === '12months' && includesFixedTermPrice && transactionPlan === '12months') ||
-        (customData.plan === 'lifetime' && includesLifetimePrice && transactionPlan === 'lifetime') ||
+        (customData.plan === '12months' && includesFixedTermPrice && transactionPlan === '12months' &&
+          isPaddleFixedTermPurchaseTimestamp(occurredAt)) ||
+        (customData.plan === 'lifetime' && includesLifetimePrice && transactionPlan === 'lifetime' &&
+          isPaddleFixedTermPurchaseTimestamp(occurredAt)) ||
         (customData.plan === '1month' && includesRecurringPrice && transactionPlan === '1month') ||
         (customData.plan === '3months' && includesRecurringPrice && transactionPlan === '3months');
       // Contradictory owner aliases are ambiguous identity evidence. Do not
@@ -1380,7 +1386,7 @@ export async function processPaddleEvent(pool, rawEvent) {
             `INSERT INTO paddle_fixed_term_entitlements
                (transaction_id, user_id, plan, starts_at, expires_at, status)
              VALUES ($1, $2, $3, $4::timestamptz,
-                     $4::timestamptz + INTERVAL '1 year', 'active')
+                     LEAST($4::timestamptz + INTERVAL '1 year', statement_timestamp() + INTERVAL '1 year'), 'active')
              ON CONFLICT (transaction_id) DO NOTHING
              RETURNING expires_at`,
             [data.id, customUserId, customData.plan, occurredAt]
