@@ -105,7 +105,7 @@ test('Didit erasure jobs and provider receipts survive without a users foreign k
     await client.query(
       `UPDATE identity_verification_erasure_jobs
           SET status = 'completed', lease_token = NULL, lease_expires_at = NULL,
-              completed_at = statement_timestamp(), sessions_deleted = 1
+              completed_at = statement_timestamp(), sessions_deleted = 2
         WHERE vendor_data = $1`,
       [vendorData]
     );
