@@ -136,6 +136,25 @@ if [[ "$activity_ready" -ne 1 ]]; then
   exit 1
 fi
 
+# Foreground Activity alone only proves that Android launched the native shell.
+# Capacitor's splash screen can still cover a WebView that has not rendered yet.
+# Allow the native splash auto-hide and the bundled React app to finish startup,
+# then verify the process and foreground Activity again before collecting evidence.
+echo "Waiting for Capacitor splash dismissal and WebView first render"
+sleep 15
+app_pid="$(adb shell pidof com.vow.app | tr -d '\r')"
+if [[ -z "$app_pid" ]]; then
+  echo "Vow process exited before the WebView startup check" >&2
+  adb shell dumpsys activity activities >&2 || true
+  exit 1
+fi
+activity_state="$(adb shell dumpsys activity activities 2>&1 || true)"
+if ! grep -E 'ResumedActivity|topResumedActivity|mResumedActivity' <<< "$activity_state" | grep -Fq com.vow.app; then
+  echo "Vow left the foreground before the WebView startup check" >&2
+  printf '%s\n' "$activity_state" >&2
+  exit 1
+fi
+
 capture_logcat
 if grep -A 8 -E 'FATAL EXCEPTION|Fatal signal' "$LOG_FILE" | grep -F com.vow.app; then
   echo "Vow crashed on Android Emulator" >&2
