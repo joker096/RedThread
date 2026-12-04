@@ -1,8 +1,15 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
-import { normalizePaddleEvent, isPaddleSubscriptionEntitled, isPremiumEntitlementActive, isPremiumCheckoutBlocked } from './paddleBilling.js';
+import { normalizePaddleEvent, isPaddleSubscriptionEntitled, isPremiumEntitlementActive, isPremiumCheckoutBlocked, isPaddleFixedTermPurchaseTimestamp } from './paddleBilling.js';
 import './financialModerationEvidence.integration.test.js';
+
+test('fixed-term provider timestamps cannot start more than five minutes in the future', () => {
+  const now = Date.parse('2026-12-04T12:00:00.000Z');
+  assert.equal(isPaddleFixedTermPurchaseTimestamp('2026-12-04T12:05:00Z', now), true);
+  assert.equal(isPaddleFixedTermPurchaseTimestamp('2026-12-04T12:05:01Z', now), false);
+  assert.equal(isPaddleFixedTermPurchaseTimestamp('not-a-timestamp', now), false);
+});
 
 test('normalizes Paddle webhook snake_case and SDK camelCase envelopes', () => {
   assert.deepEqual(normalizePaddleEvent({ event_id: 'evt_1', event_type: 'subscription.updated', data: {} }), {
