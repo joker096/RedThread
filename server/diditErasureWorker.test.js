@@ -152,6 +152,92 @@ test('Didit erasure deletes every listed session, verifies absence, then deletes
 });
 
 
+test('Didit worker deletes a created reservation locator even when provider listing lags', async () => {
+  const vendorData = '123e4567-e89b-42d3-a456-426614174050';
+  const sessionId = '123e4567-e89b-42d3-a456-426614174051';
+  const job = {
+    vendor_data: vendorData,
+    instruction_id: `vow-account-erasure:${vendorData}:g1`,
+    attempts: 1,
+    deletion_generation: 1,
+    lease_token: '123e4567-e89b-42d3-a456-426614174052'
+  };
+  let locatorCalls = 0;
+  let deleteCalls = 0;
+  let listCalls = 0;
+  const pool = {
+    async query(sql, values) {
+      if (sql.includes('WITH candidate AS')) return { rowCount: 1, rows: [job] };
+      if (sql.includes('didit_erasure_created_session_locators')) {
+        locatorCalls += 1;
+        return {
+          rowCount: locatorCalls === 1 ? 1 : 0,
+          rows: locatorCalls === 1 ? [{ provider_session_id: sessionId }] : []
+        };
+      }
+      if (sql.includes('SELECT status, provider_response_received')) {
+        return { rowCount: 1, rows: [{
+          status: 'requested',
+          provider_response_received: false,
+          face_retention_outcome: null,
+          biometric_template_uuid_is_null: null,
+          biometric_template_expires_at_is_null: null
+        }] };
+      }
+      if (sql.includes('identity_verification_erasure_session_receipts')) return { rowCount: 1, rows: [] };
+      if (sql.includes('identity_verification_erasure_user_receipts')) return { rowCount: 1, rows: [] };
+      if (sql.includes("SET status = 'completed'")) return { rowCount: 1, rows: [] };
+      throw new Error('unexpected locator-backed worker query');
+    },
+    async connect() {
+      return {
+        async query(sql) {
+          if (sql.includes('pg_advisory_lock') || sql.includes('pg_advisory_unlock')) return { rowCount: 1, rows: [] };
+          if (sql.includes('SELECT 1 FROM identity_verification_erasure_jobs')) return { rowCount: 1, rows: [{ '?column?': 1 }] };
+          if (sql.includes('didit_erasure_reservation_gate')) return { rowCount: 1, rows: [{ pending_count: 0, has_recent_pending: false }] };
+          throw new Error('unexpected locator-backed worker connection query');
+        },
+        release() {}
+      };
+    }
+  };
+  const fetchImpl = async (_url, options) => {
+    if (options.method === 'GET') {
+      listCalls += 1;
+      return { ok: true, json: async () => ({ results: [], next: null }) };
+    }
+    if (options.method === 'DELETE') {
+      deleteCalls += 1;
+      assert.ok(new URL(_url).pathname.endsWith(`/v3/session/${sessionId}/delete/`));
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          session_id: sessionId,
+          face_retention_outcome: 'deleted',
+          biometric_template_uuid: null,
+          biometric_template_expires_at: null,
+          deleted_child_verifications: 0
+        })
+      };
+    }
+    if (options.method === 'POST') return { ok: true, status: 200, json: async () => ({ deleted: 1 }) };
+    throw new Error('unexpected locator-backed provider call');
+  };
+  const result = await processDiditErasureJobs({
+    pool,
+    limit: 1,
+    env: { DIDIT_ENVIRONMENT: 'sandbox', DIDIT_SANDBOX_KEY_CONFIRMED: 'true', DIDIT_API_KEY: 'test-key' },
+    fetchImpl
+  });
+  assert.deepEqual(result, {
+    claimed: 1, completed: 1, continued: 0, deferred: 0, review: 0, leaseLost: 0
+  });
+  assert.equal(locatorCalls, 2);
+  assert.equal(deleteCalls, 1);
+  assert.equal(listCalls, 3);
+});
+
 test('Didit worker does not repeat session DELETE after its no-template receipt is durable', async () => {
   const vendorData = '123e4567-e89b-42d3-a456-426614174030';
   const sessionId = '123e4567-e89b-42d3-a456-426614174031';
