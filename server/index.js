@@ -242,7 +242,7 @@ app.post('/api/paddle/checkout', validateRequestOrigin, requireSession, async (r
   const plans = {
     '1month': process.env.PADDLE_PRICE_ID_1MONTH,
     '3months': process.env.PADDLE_PRICE_ID_3MONTHS,
-    lifetime: process.env.PADDLE_PRICE_ID_LIFETIME
+    '12months': process.env.PADDLE_PRICE_ID_12MONTHS
   };
   const priceId = plans[plan];
   if (!priceId || !/^pri_[A-Za-z0-9]+$/.test(priceId)) return res.status(503).json({ error: 'paddle_price_not_configured' });
@@ -689,7 +689,7 @@ app.get('/api/paddle/config', requireSession, (req, res) => {
   const plans = [
     { id: '1month', priceId: process.env.PADDLE_PRICE_ID_1MONTH || null, billing: 'month' },
     { id: '3months', priceId: process.env.PADDLE_PRICE_ID_3MONTHS || null, billing: 'quarter' },
-    { id: 'lifetime', priceId: process.env.PADDLE_PRICE_ID_LIFETIME || null, billing: 'one-time' }
+    { id: '12months', priceId: process.env.PADDLE_PRICE_ID_12MONTHS || null, billing: 'one-time' }
   ].filter(plan => plan.priceId && /^pri_[A-Za-z0-9]+$/.test(plan.priceId));
   return res.json({ configured: Boolean(process.env.PADDLE_API_KEY && process.env.PADDLE_WEBHOOK_SECRET && process.env.PADDLE_CLIENT_TOKEN && plans.length), environment: 'sandbox', clientToken: process.env.PADDLE_CLIENT_TOKEN, plans });
 });
@@ -2122,7 +2122,7 @@ app.delete('/api/account', validateRequestOrigin, requireSession, async (req, re
           // A completed recurring transaction is not safe to delete around until
           // subscription.created has linked its exact provider subscription ID.
           // A stale prior subscription ID must not make this check pass.
-          if (checkoutAttempt.plan !== 'lifetime') {
+          if (!['lifetime', '12months'].includes(checkoutAttempt.plan)) {
             return res.status(409).json({ error: 'paddle_checkout_processing' });
           }
         } else {
@@ -2137,11 +2137,11 @@ app.delete('/api/account', validateRequestOrigin, requireSession, async (req, re
         console.error('Paddle checkout cancellation before account deletion failed:', error?.message || 'unknown error');
         return res.status(502).json({ error: 'paddle_checkout_cancellation_failed' });
       }
-    } else if (checkoutAttempt?.status === 'completed' && checkoutAttempt.plan !== 'lifetime') {
+    } else if (checkoutAttempt?.status === 'completed' && !['lifetime', '12months'].includes(checkoutAttempt.plan)) {
       // completed means transaction confirmed, but the subscription lifecycle
       // webhook has not yet durably linked the new subscription to this account.
       return res.status(409).json({ error: 'paddle_checkout_processing' });
-    } else if (checkoutAttempt?.status === 'linked' && checkoutAttempt.plan !== 'lifetime' && !subscriptionId) {
+    } else if (checkoutAttempt?.status === 'linked' && !['lifetime', '12months'].includes(checkoutAttempt.plan) && !subscriptionId) {
       return res.status(409).json({ error: 'paddle_subscription_reconciliation_required' });
     }
 
@@ -2440,12 +2440,12 @@ app.get('/api/billing/status', requireSession, async (req, res) => {
     const now = Date.now();
     const isTrialActive = user.gender === 'female' && trialEndsAt && trialEndsAt.getTime() > now;
     const hasTimedPremium = premiumUntil && premiumUntil.getTime() > now;
-    const hasPremium = Boolean(user.premium_lifetime || hasTimedPremium);
+    const hasPremium = Boolean(hasTimedPremium);
     const paddlePlans = process.env.PADDLE_ENVIRONMENT === 'sandbox' && process.env.PADDLE_CLIENT_TOKEN?.startsWith('test_')
       ? [
           ...(process.env.PADDLE_PRICE_ID_1MONTH ? ['1month'] : []),
           ...(process.env.PADDLE_PRICE_ID_3MONTHS ? ['3months'] : []),
-          ...(process.env.PADDLE_PRICE_ID_LIFETIME ? ['lifetime'] : [])
+          ...(process.env.PADDLE_PRICE_ID_12MONTHS ? ['12months'] : [])
         ]
       : [];
     const paymentConfigured = Boolean(
@@ -2460,8 +2460,8 @@ app.get('/api/billing/status', requireSession, async (req, res) => {
       : 'Paddle Sandbox is not fully configured. No payment will be collected until its sandbox credentials and price IDs are configured.';
     return res.json({
       gender: user.gender, trialEndsAt: trialEndsAt?.toISOString() || null,
-      premiumUntil: user.premium_lifetime ? null : premiumUntil?.toISOString() || null,
-      premiumLifetime: Boolean(user.premium_lifetime),
+      premiumUntil: premiumUntil?.toISOString() || null,
+      premiumLifetime: false,
       access: user.gender !== 'female' || isTrialActive || hasPremium ? 'full' : 'premium_required',
       trialActive: Boolean(isTrialActive), premiumActive: hasPremium,
       billingManageable: Boolean(user.paddle_customer_id),
