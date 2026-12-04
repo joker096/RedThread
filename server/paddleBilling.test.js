@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
-import { normalizePaddleEvent, isPaddleSubscriptionEntitled, isPremiumEntitlementActive, isPremiumCheckoutBlocked, isPaddleFixedTermPurchaseTimestamp, getPaddlePrice } from './paddleBilling.js';
+import { normalizePaddleEvent, isPaddleSubscriptionEntitled, isPremiumEntitlementActive, isPremiumCheckoutBlocked, isPaddleFixedTermPurchaseTimestamp, isUnresolvedTimedPremiumWithoutProvider, getPaddlePrice } from './paddleBilling.js';
 import './financialModerationEvidence.integration.test.js';
 
 test('annual Paddle price must be verified as a one-time price before checkout', async () => {
@@ -64,6 +64,32 @@ test('normalizes Paddle webhook snake_case and SDK camelCase envelopes', () => {
   assert.equal(normalizePaddleEvent({ event_type: 'subscription.updated' }), null);
 });
 
+
+test('account deletion permits verified nonrenewing terms but blocks unknown timed Premium', () => {
+  const now = Date.parse('2026-12-04T12:00:00Z');
+  const futureTerm = '2027-11-05T12:00:00Z';
+  assert.equal(isUnresolvedTimedPremiumWithoutProvider({
+    premiumUntil: futureTerm,
+    hasActiveFixedTermEntitlement: true,
+    now
+  }), false, 'a provider-backed one-time term has no renewal to reconcile');
+  assert.equal(isUnresolvedTimedPremiumWithoutProvider({
+    premiumUntil: futureTerm,
+    hasActiveFixedTermEntitlement: false,
+    now
+  }), true, 'an unexplained future entitlement without a provider ID must remain blocked');
+  assert.equal(isUnresolvedTimedPremiumWithoutProvider({
+    premiumUntil: futureTerm,
+    hasActiveFixedTermEntitlement: false,
+    subscriptionId: 'sub_canceled',
+    now
+  }), false, 'a known subscription identity is handled by the separate cancellation/status guard');
+  assert.equal(isUnresolvedTimedPremiumWithoutProvider({
+    premiumUntil: 'invalid-date',
+    hasActiveFixedTermEntitlement: false,
+    now
+  }), true, 'corrupt timed entitlement data must fail closed');
+});
 
 test('active Premium and corrupt entitlement data block duplicate checkout', () => {
   const now = Date.parse('2026-10-30T18:00:00Z');
