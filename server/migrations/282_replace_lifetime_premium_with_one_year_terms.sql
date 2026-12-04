@@ -121,7 +121,11 @@ SET premium_lifetime = FALSE,
       )
     END,
     updated_at = statement_timestamp()
-WHERE owner.premium_lifetime IS TRUE;
+WHERE owner.premium_lifetime IS TRUE
+   OR EXISTS (
+     SELECT 1 FROM paddle_fixed_term_entitlements AS term
+     WHERE term.user_id = owner.id AND term.status = 'active'
+   );
 
 -- Preserve the old immutable provenance rows, but mark the old lifetime
 -- projection as superseded by the one-year maximum-duration policy.
