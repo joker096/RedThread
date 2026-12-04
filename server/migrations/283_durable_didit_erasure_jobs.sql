@@ -7,7 +7,7 @@ CREATE TABLE identity_verification_erasure_jobs (
     CHECK (length(instruction_id) BETWEEN 1 AND 255),
   status TEXT NOT NULL DEFAULT 'queued'
     CHECK (status IN ('queued', 'processing', 'completed', 'review')),
-  attempts INTEGER NOT NULL DEFAULT 0 CHECK (attempts BETWEEN 0 AND 1000),
+  attempts INTEGER NOT NULL DEFAULT 0 CHECK (attempts >= 0),
   next_attempt_at TIMESTAMPTZ NOT NULL DEFAULT statement_timestamp(),
   lease_token UUID,
   lease_expires_at TIMESTAMPTZ,
