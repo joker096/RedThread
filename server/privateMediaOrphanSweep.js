@@ -53,8 +53,15 @@ async function sweepKind(pool, {
   const pattern = photo ? PHOTO_NAME : VOICE_NAME;
   for (const entry of entries) {
     const match = pattern.exec(entry.name);
-    if (!match || !entry.isFile()) continue;
+    if (!match) continue;
     summary.scanned += 1;
+    // A generated-looking symlink, directory, socket, or other non-regular
+    // entry is not a clean orphan. Surface it as an unresolved filesystem
+    // object so the scheduler cannot report a successful sweep while it stays.
+    if (!entry.isFile()) {
+      summary.failures += 1;
+      continue;
+    }
     const target = photo
       ? resolvePrivatePhotoPath(path.join(root, entry.name), root)
       : resolvePrivateVoiceIntroPath(path.join(root, entry.name), root);
