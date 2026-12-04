@@ -14,6 +14,17 @@ ALTER TABLE public.privacy_recovery_operator_requeue_audit
   ADD CONSTRAINT privacy_recovery_operator_requeue_audit_to_attempts_check
   CHECK (to_attempts >= 0);
 
+ALTER TABLE public.privacy_recovery_operator_requeue_audit
+  ADD COLUMN from_generation INTEGER,
+  ADD COLUMN to_generation INTEGER;
+ALTER TABLE public.privacy_recovery_operator_requeue_audit
+  ADD CONSTRAINT privacy_recovery_operator_requeue_audit_generation_check
+  CHECK (
+    (target_type = 'didit_erasure' AND from_generation > 0 AND to_generation = from_generation + 1)
+    OR
+    (target_type <> 'didit_erasure' AND from_generation IS NULL AND to_generation IS NULL)
+  );
+
 CREATE OR REPLACE FUNCTION public.guard_identity_verification_erasure_job()
 RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER
 SET search_path = pg_catalog, public
@@ -43,12 +54,15 @@ BEGIN
          AND a.to_status = NEW.status
          AND a.from_attempts = OLD.attempts
          AND a.to_attempts = NEW.attempts
+         AND a.from_generation = OLD.deletion_generation
+         AND a.to_generation = NEW.deletion_generation
          AND a.actor = session_user
     ) THEN
       RAISE EXCEPTION 'Didit erasure review requeue requires same-transaction operator audit'
         USING ERRCODE = '42501';
     END IF;
-    IF NEW.attempts <> 0 OR NEW.lease_token IS NOT NULL OR NEW.lease_expires_at IS NOT NULL
+    IF NEW.attempts <> OLD.attempts OR NEW.deletion_generation <> OLD.deletion_generation + 1
+       OR NEW.lease_token IS NOT NULL OR NEW.lease_expires_at IS NOT NULL
        OR NEW.completed_at IS NOT NULL OR NEW.last_error_code IS NOT NULL
        OR NEW.vendor_data IS DISTINCT FROM OLD.vendor_data
        OR NEW.instruction_id IS DISTINCT FROM OLD.instruction_id THEN
@@ -69,7 +83,7 @@ CREATE OR REPLACE FUNCTION public.requeue_identity_verification_erasure_job(
 RETURNS UUID LANGUAGE plpgsql SECURITY DEFINER
 SET search_path = pg_catalog, public
 AS $requeue$
-DECLARE v_status TEXT; v_attempts INTEGER;
+DECLARE v_status TEXT; v_attempts INTEGER; v_generation INTEGER;
 BEGIN
   IF NOT pg_has_role(session_user, 'vow_privacy_recovery_operator', 'member')
      OR EXISTS (SELECT 1 FROM pg_roles WHERE rolname = session_user AND rolsuper)
@@ -91,7 +105,7 @@ BEGIN
   END IF;
 
   PERFORM pg_advisory_xact_lock(hashtext('gift-safety-user:' || p_vendor_data::text));
-  SELECT status, attempts INTO v_status, v_attempts
+  SELECT status, attempts, deletion_generation INTO v_status, v_attempts, v_generation
     FROM public.identity_verification_erasure_jobs
    WHERE vendor_data = p_vendor_data
    FOR UPDATE;
@@ -102,12 +116,13 @@ BEGIN
 
   INSERT INTO public.privacy_recovery_operator_requeue_audit
     (target_type,target_id,from_status,to_status,from_attempts,to_attempts,
-     actor,ticket_ref,reason)
+     from_generation,to_generation,actor,ticket_ref,reason)
   VALUES ('didit_erasure',p_vendor_data,'review','queued',v_attempts,v_attempts,
-          session_user,p_ticket_ref,btrim(p_reason));
+          v_generation,v_generation + 1,session_user,p_ticket_ref,btrim(p_reason));
 
   UPDATE public.identity_verification_erasure_jobs
-     SET status='queued', next_attempt_at=statement_timestamp(),
+     SET status='queued', deletion_generation = v_generation + 1,
+         next_attempt_at=statement_timestamp(),
          lease_token=NULL, lease_expires_at=NULL, completed_at=NULL,
          last_error_code=NULL, updated_at=statement_timestamp()
    WHERE vendor_data=p_vendor_data AND status='review';
