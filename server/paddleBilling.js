@@ -1256,10 +1256,6 @@ export async function processPaddleEvent(pool, rawEvent) {
       const includesFixedTermPrice = Boolean(fixedTermPriceId) && transactionItems.some(item =>
         (item?.priceId || item?.price_id || item?.price?.id) === fixedTermPriceId
       );
-      const lifetimePriceId = customData.plan === 'lifetime' ? process.env.PADDLE_PRICE_ID_LIFETIME : null;
-      const includesLifetimePrice = Boolean(lifetimePriceId) && transactionItems.some(item =>
-        (item?.priceId || item?.price_id || item?.price?.id) === lifetimePriceId
-      );
       const expectedRecurringPriceId = customData.plan === '1month'
         ? process.env.PADDLE_PRICE_ID_1MONTH
         : customData.plan === '3months' ? process.env.PADDLE_PRICE_ID_3MONTHS : null;
