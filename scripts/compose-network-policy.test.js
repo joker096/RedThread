@@ -29,6 +29,20 @@ test('Docker database network is isolated from the public web proxy container', 
   assert.deepEqual(networksFor('female-profile-exposure-retention'), ['backend']);
   assert.deepEqual(networksFor('account-reuse-retention'), ['backend']);
   assert.deepEqual(networksFor('privacy-recovery-outbox'), ['backend', 'egress']);
+  assert.deepEqual(networksFor('didit-erasure'), ['backend', 'egress']);
+  const diditErasureWorker = serviceBlock('didit-erasure');
+  assert.match(diditErasureWorker, /cap_drop: \\[ALL\\]/);
+  assert.match(diditErasureWorker, /no-new-privileges:true/);
+  assert.match(diditErasureWorker, /read_only: true/);
+  assert.match(diditErasureWorker, /DIDIT_ENVIRONMENT/);
+  assert.match(diditErasureWorker, /DIDIT_API_KEY/);
+  assert.match(diditErasureWorker, /DIDIT_ERASURE_BATCH_SIZE/);
+  assert.match(diditErasureWorker, /process-didit-erasure.js/);
+  assert.match(diditErasureWorker, /sleep 30/);
+  assert.match(diditErasureWorker, /migrate:\\n        condition: service_completed_successfully/);
+  assert.doesNotMatch(diditErasureWorker, /^    ports:/m);
+  assert.doesNotMatch(diditErasureWorker, /profiles:/,
+    'Didit privacy erasure must run in the default deployment, not an optional profile');
   assert.deepEqual(networksFor('private-media-orphan-sweep'), ['backend']);
   const mediaOrphanWorker = serviceBlock('private-media-orphan-sweep');
   assert.match(mediaOrphanWorker, /cap_drop: \[ALL\]/);
@@ -129,7 +143,7 @@ test('Docker database network is isolated from the public web proxy container', 
 
   const admissionServices = [
     'migrate', 'ad-event-retention', 'female-profile-exposure-retention',
-    'account-reuse-retention', 'privacy-recovery-outbox', 'private-media-orphan-sweep',
+    'account-reuse-retention', 'privacy-recovery-outbox', 'didit-erasure', 'private-media-orphan-sweep',
     'gift-address-draft-purge', 'gift-request-expiry', 'identity-l3-worker',
     'identity-l3-purge-worker', 'identity-l3-expiry', 'private-photo-purge',
     'private-voice-intro-purge', 'voice-intro-migration', 'api'
