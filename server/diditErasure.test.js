@@ -115,6 +115,7 @@ test('Didit session deletion always requests privacy_erasure and validates the p
           session_id: sessionA,
           face_retention_outcome: 'deleted',
           biometric_template_uuid: null,
+          biometric_template_expires_at: null,
           deleted_child_verifications: 0
         })
       };
@@ -131,6 +132,27 @@ test('Didit session deletion always requests privacy_erasure and validates the p
     alreadyAbsent: false, sessionId: sessionA,
     faceRetentionOutcome: 'deleted', deletedChildVerifications: 0
   });
+});
+
+test('Didit session deletion rejects a receipt with an inconsistent biometric expiry', async () => {
+  await assert.rejects(
+    deleteDiditSessionForErasure({
+      sessionId: sessionA, instructionId: 'ticket-expiry',
+      idempotencyKey: 'key-expiry', env,
+      fetchImpl: async () => ({
+        ok: true, status: 200,
+        json: async () => ({
+          session_id: sessionA,
+          face_retention_outcome: 'deleted',
+          biometric_template_uuid: null,
+          biometric_template_expires_at: '2027-01-01T00:00:00Z',
+          deleted_child_verifications: 0
+        })
+      })
+    }),
+    error => error instanceof DiditErasureError &&
+      error.code === 'didit_erasure_delete_receipt_invalid'
+  );
 });
 
 test('Didit session deletion rejects any retained biometric outcome', async () => {
