@@ -19,6 +19,8 @@ GRANT USAGE ON SCHEMA public TO vow_didit_erasure_worker;
 -- or rewrite retry/receipt state. Only the isolated provider worker may advance it.
 REVOKE UPDATE ON public.identity_verification_erasure_jobs FROM vow_app_runtime;
 GRANT SELECT, INSERT ON public.identity_verification_erasure_jobs TO vow_app_runtime;
+GRANT UPDATE (status, completed_at, next_attempt_at, last_error_code, updated_at)
+  ON public.identity_verification_erasure_jobs TO vow_app_runtime;
 GRANT SELECT, UPDATE ON public.identity_verification_erasure_jobs TO vow_didit_erasure_worker;
 
 REVOKE ALL ON public.identity_verification_erasure_session_receipts FROM vow_app_runtime;
@@ -57,6 +59,20 @@ BEGIN
      OR NEW.created_at IS DISTINCT FROM OLD.created_at THEN
     RAISE EXCEPTION 'Didit erasure job identity is immutable'
       USING ERRCODE = '55000';
+  END IF;
+  IF pg_has_role(session_user, 'vow_app_runtime', 'member') THEN
+    IF OLD.status = 'completed' AND NEW.status = 'queued'
+       AND NEW.last_error_code = 'didit_session_created_during_erasure'
+       AND NEW.completed_at IS NULL
+       AND NEW.lease_token IS NULL AND NEW.lease_expires_at IS NULL
+       AND NEW.attempts = OLD.attempts
+       AND NEW.sessions_deleted = OLD.sessions_deleted
+       AND NEW.instruction_id = OLD.instruction_id
+       AND NEW.vendor_data = OLD.vendor_data THEN
+      RETURN NEW;
+    END IF;
+    RAISE EXCEPTION 'API runtime may only reopen a completed Didit erasure for a late session creation'
+      USING ERRCODE = '42501';
   END IF;
   IF OLD.status = 'completed' AND NEW.status = 'queued' THEN
     IF NEW.last_error_code IS DISTINCT FROM 'didit_session_created_during_erasure'
@@ -120,57 +136,6 @@ DROP TRIGGER IF EXISTS identity_verification_erasure_jobs_guard
 CREATE TRIGGER identity_verification_erasure_jobs_guard
   BEFORE INSERT OR UPDATE OR DELETE ON public.identity_verification_erasure_jobs
   FOR EACH ROW EXECUTE FUNCTION public.guard_identity_verification_erasure_job();
-
-CREATE OR REPLACE FUNCTION public.reopen_didit_erasure_job_for_late_session(
-  p_vendor_data UUID
-)
-RETURNS BOOLEAN LANGUAGE plpgsql SECURITY DEFINER
-SET search_path = pg_catalog, public
-AS $reopen$
-DECLARE v_status TEXT;
-BEGIN
-  IF NOT pg_has_role(session_user, 'vow_app_runtime', 'member')
-     OR EXISTS (SELECT 1 FROM pg_roles WHERE rolname = session_user AND rolsuper)
-     OR EXISTS (
-       SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
-        WHERE n.nspname = 'public'
-          AND c.relname = 'identity_verification_erasure_jobs'
-          AND pg_has_role(session_user, c.relowner, 'MEMBER')
-     ) THEN
-    RAISE EXCEPTION 'Didit late-session reopen requires the API runtime login'
-      USING ERRCODE = '42501';
-  END IF;
-  IF p_vendor_data IS NULL THEN
-    RAISE EXCEPTION 'Didit late-session reopen requires vendor_data'
-      USING ERRCODE = '22023';
-  END IF;
-  PERFORM pg_advisory_xact_lock(hashtext('gift-safety-user:' || p_vendor_data::text));
-  SELECT status INTO v_status
-    FROM public.identity_verification_erasure_jobs
-   WHERE vendor_data = p_vendor_data
-   FOR UPDATE;
-  IF NOT FOUND OR v_status <> 'completed' THEN
-    RETURN FALSE;
-  END IF;
-  -- The caller invokes this only after Didit returned a successful new session.
-  -- Reopen even if account deletion raced and removed the local reservation row.
-  UPDATE public.identity_verification_erasure_jobs
-     SET status = 'queued', completed_at = NULL, lease_token = NULL,
-         lease_expires_at = NULL, next_attempt_at = statement_timestamp(),
-         last_error_code = 'didit_session_created_during_erasure',
-         updated_at = statement_timestamp()
-   WHERE vendor_data = p_vendor_data AND status = 'completed';
-  RETURN FOUND;
-END;
-$reopen$;
-
-GRANT SELECT ON public.identity_verification_session_reservations
-  TO vow_privacy_recovery_requeue_executor;
-GRANT EXECUTE ON FUNCTION public.reopen_didit_erasure_job_for_late_session(UUID)
-  TO vow_app_runtime;
-REVOKE ALL ON FUNCTION public.reopen_didit_erasure_job_for_late_session(UUID) FROM PUBLIC;
-ALTER FUNCTION public.reopen_didit_erasure_job_for_late_session(UUID)
-  OWNER TO vow_privacy_recovery_requeue_executor;
 
 COMMENT ON ROLE vow_didit_erasure_worker IS
   'Dedicated non-login privilege group for the isolated Didit erasure worker; never grant to the general API runtime.';
