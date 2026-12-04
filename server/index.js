@@ -3563,7 +3563,7 @@ app.post('/api/identity/didit/session', validateRequestOrigin, requireSession, p
       }
       if (!account.rowCount) return 'inactive';
       const reserved = await client.query(
-        "UPDATE identity_verification_session_reservations SET provider_session_id = $2, status = 'created' WHERE id = $1 AND user_id = $3 AND environment = $4 AND status = 'reserved' RETURNING id",
+        "UPDATE identity_verification_session_reservations SET provider_session_id = $2, status = 'created', provider_confirmed_at = statement_timestamp() WHERE id = $1 AND user_id = $3 AND environment = $4 AND status = 'reserved' RETURNING id",
         [reservation.id, session.sessionId, req.authUser.id, session.environment]
       );
       if (!reserved.rowCount) return 'reservation_lost';
