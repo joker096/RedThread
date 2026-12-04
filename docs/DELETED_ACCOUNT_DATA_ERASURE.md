@@ -70,6 +70,18 @@ The always-on `didit-erasure` Compose worker shares the per-account advisory loc
 
 A successful Didit response is not an erasure certificate. Keep the durable `instruction_id` and the local receipt ledger for provider audit correlation. Didit documents that session deletion does **not** delete the parent User, that deleting the User does **not** delete sessions, and that independently managed blocklist entries survive session deletion. Vow does not call Didit's Lists API or create its own blocklist entries; entries added manually in the Didit Console remain a separate operator-controlled fraud/safety decision and are not silently removed by account deletion. A finalized regulatory report is a provider-side hold and must enter review rather than being bypassed.
 
+A job in `review` cannot be changed directly by the application runtime. After the provider hold or other permanent cause has been resolved, a dedicated non-owner member of `vow_privacy_recovery_operator` must requeue it through the audited database function, supplying a ticket and a reason of at least 12 characters:
+
+```sql
+SELECT public.requeue_identity_verification_erasure_job(
+  '<vendor_data UUID>',
+  'PRIV-1234',
+  'Didit confirmed the regulatory hold was released'
+);
+```
+
+The function acquires the same per-account advisory lock, appends an immutable row to `privacy_recovery_operator_requeue_audit`, and resets only retry state. The runtime login cannot execute this function or fabricate the audit. Never requeue a regulatory hold until Didit has confirmed it is cleared.
+
 ## Provider verification documents
 
 Provider verification rows contain private object-storage keys, not document bytes. Deleting a document row before confirming external-object deletion would lose the only locator needed to purge the file. Direct DELETE and TRUNCATE (including cascading TRUNCATE of provider rows) are therefore blocked. Updates that change `private_storage_key` or `provider_id`, or transfer a provider account to another user while documents remain attached, are also blocked; ordinary review metadata updates remain allowed. This prevents replacing the only locator or reassigning ownership while the old external object has no purge obligation. The repository does not yet provide a durable provider-document purge queue, storage adapter, worker, or physical-deletion completion receipt. Provider documents and their owning provider/user rows must remain until that workflow is implemented and verified; do not bypass the guard or claim provider-document erasure is complete. The authenticated account-deletion endpoint now checks for attached provider documents before any external Paddle cancellation and checks again inside the ACK-gated deletion transaction while holding the account row lock. It returns `409 provider_verification_document_purge_unavailable` and leaves the account undeleted until the physical-purge workflow exists; the check does not expose the storage key. The second check prevents a provider/document insertion from racing the destructive transaction. Provider creation, provider ownership changes and document insertion also acquire the same `gift-safety-user:<user UUID>` PostgreSQL advisory lock used by account deletion, then verify that the account is still active under a row lock. This closes the interval between the initial preflight and Paddle cancellation: a concurrent writer waits for deletion to commit its pending state, then fails closed instead of attaching a new document after preflight.
