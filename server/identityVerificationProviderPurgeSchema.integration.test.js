@@ -55,6 +55,40 @@ test('Didit erasure jobs and provider receipts survive without a users foreign k
         WHERE vendor_data = $1 AND session_id = $2`,
       [vendorData, sessionId]
     );
+    const noUserSessionId = randomUUID();
+    await client.query(
+      `INSERT INTO identity_verification_erasure_session_receipts
+         (vendor_data, session_id, instruction_id, deletion_generation, status)
+       VALUES ($1, $2, $3, 1, 'requested')`,
+      [vendorData, noUserSessionId, instructionId]
+    );
+    await client.query(
+      `UPDATE identity_verification_erasure_session_receipts
+          SET status = 'provider_accepted', provider_response_received = TRUE,
+              face_retention_outcome = 'ineligible_no_vendor_user',
+              biometric_template_uuid_is_null = TRUE,
+              biometric_template_expires_at_is_null = TRUE,
+              deleted_child_verifications = 0
+        WHERE vendor_data = $1 AND deletion_generation = 1 AND session_id = $2`,
+      [vendorData, noUserSessionId]
+    );
+    await client.query(
+      `UPDATE identity_verification_erasure_session_receipts
+          SET status = 'absence_verified', absence_verified_at = statement_timestamp()
+        WHERE vendor_data = $1 AND deletion_generation = 1 AND session_id = $2`,
+      [vendorData, noUserSessionId]
+    );
+    const noUserReceipt = await client.query(
+      `SELECT face_retention_outcome, status
+         FROM identity_verification_erasure_session_receipts
+        WHERE vendor_data = $1 AND deletion_generation = 1 AND session_id = $2`,
+      [vendorData, noUserSessionId]
+    );
+    assert.deepEqual(noUserReceipt.rows[0], {
+      face_retention_outcome: 'ineligible_no_vendor_user',
+      status: 'absence_verified'
+    });
+
     await client.query(
       `INSERT INTO identity_verification_erasure_user_receipts
          (vendor_data, attempt, instruction_id, deletion_generation, provider_deleted_count)
