@@ -233,7 +233,7 @@ app.post('/api/paddle/checkout', validateRequestOrigin, requireSession, async (r
   }
   if (req.authUser.gender !== 'female') return res.status(403).json({ error: 'premium_checkout_not_available' });
 
-  const { isPremiumCheckoutBlocked } = await import('./paddleBilling.js');
+  const { isPremiumCheckoutBlocked, getPaddlePrice } = await import('./paddleBilling.js');
   if (isPremiumCheckoutBlocked(req.authUser)) {
     return res.status(409).json({ error: 'premium_already_active' });
   }
@@ -246,6 +246,21 @@ app.post('/api/paddle/checkout', validateRequestOrigin, requireSession, async (r
   };
   const priceId = plans[plan];
   if (!priceId || !/^pri_[A-Za-z0-9]+$/.test(priceId)) return res.status(503).json({ error: 'paddle_price_not_configured' });
+  if (plan === '12months') {
+    try {
+      const providerPrice = await getPaddlePrice({
+        apiKey: process.env.PADDLE_API_KEY,
+        environment: process.env.PADDLE_ENVIRONMENT,
+        priceId
+      });
+      if (providerPrice.billingCycle !== null) {
+        return res.status(503).json({ error: 'paddle_12month_price_must_be_one_time' });
+      }
+    } catch (error) {
+      console.error('Paddle annual price verification failed:', error?.message || 'unknown_error');
+      return res.status(503).json({ error: 'paddle_12month_price_not_verified' });
+    }
+  }
 
   let client;
   let attemptStarted = false;
