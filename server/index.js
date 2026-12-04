@@ -43,6 +43,7 @@ import { buildUserDataExport } from './userDataExport.js';
 import { screenProfilePrivate, screenTextPrivate } from './privacyScreening.js';
 import { withPooledTransaction, rollbackPooledTransaction } from './withPooledTransaction.js';
 import { isUnresolvedTimedPremiumWithoutProvider } from './paddleBilling.js';
+import { recordDiditSessionDuringErasure } from './diditErasureReservation.js';
 import { normalizeMatchMessageHistoryOptions, matchMessageHistoryOrder, toChronologicalMessageHistory } from './matchMessageHistory.js';
 import { FEMALE_FREE_DAILY_PROFILE_LIMIT, canCreateFemaleFreeMatch, hasFemalePremiumAccess, remainingFemaleDailyProfiles } from './femaleFreeTierPolicy.js';
 import rateLimit from 'express-rate-limit';
@@ -3552,13 +3553,15 @@ app.post('/api/identity/didit/session', validateRequestOrigin, requireSession, p
         [req.authUser.id]
       );
       if (erasureJob.rowCount) {
-        // A provider session may have been created after the erasure worker's
-        // last listing. Reopen a completed job before returning so the worker
-        // will delete this late session; never persist it as a live account link.
-        await client.query(
-          'SELECT public.reopen_identity_verification_erasure_job_for_late_session($1)',
-          [req.authUser.id]
-        );
+        // The provider create call may have completed after account erasure
+        // started. Preserve its opaque session locator before reopening a
+        // completed erasure generation; never restore a live identity link.
+        await recordDiditSessionDuringErasure(client, {
+          reservationId: reservation.id,
+          userId: req.authUser.id,
+          environment: session.environment,
+          sessionId: session.sessionId
+        });
         return 'erasure_pending';
       }
       if (!account.rowCount) return 'inactive';
