@@ -76,6 +76,9 @@ test('Didit erasure deletes every listed session, verifies absence, then deletes
           if (sql.includes('SELECT 1 FROM identity_verification_erasure_jobs')) {
             return { rowCount: 1, rows: [{ '?column?': 1 }] };
           }
+          if (sql.includes('identity_verification_session_reservations')) {
+            return { rowCount: 1, rows: [{ pending_create: false }] };
+          }
           throw new Error('unexpected worker connection query');
         },
         release() {}
