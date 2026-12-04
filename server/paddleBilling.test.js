@@ -433,6 +433,72 @@ test('converts a legacy lifetime checkout into a verified one-year fixed term', 
   }
 });
 
+test('grants a verified 12-month one-time purchase as a fixed-term entitlement', async () => {
+  const { processPaddleEvent } = await import('./paddleBilling.js');
+  const originalPriceId = process.env.PADDLE_PRICE_ID_12MONTHS;
+  process.env.PADDLE_PRICE_ID_12MONTHS = 'pri_12months_test';
+  const queries = [];
+  const client = {
+    async query(sql, params) {
+      queries.push({ sql: String(sql), params });
+      if (String(sql).includes('INSERT INTO paddle_webhook_events')) return { rowCount: 1, rows: [{ event_id: 'evt_12months' }] };
+      if (String(sql).includes('INSERT INTO paddle_fixed_term_entitlements')) {
+        return { rowCount: 1, rows: [{ expires_at: '2027-11-05T12:00:00.000Z' }] };
+      }
+      return { rowCount: 1, rows: [] };
+    },
+    release() {}
+  };
+  try {
+    const pool = { async connect() { return client; } };
+    const result = await processPaddleEvent(pool, {
+      eventId: 'evt_12months',
+      eventType: 'transaction.completed',
+      occurredAt: '2026-11-05T12:00:00Z',
+      data: {
+        id: 'txn_0123456789abcdef01234567',
+        customData: { userId: '00000000-0000-4000-8000-000000000001', plan: '12months', checkoutAttemptId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa' },
+        items: [{ price: { id: 'pri_12months_test' } }]
+      }
+    });
+    assert.equal(result.handled, true);
+    const update = queries.find(query => query.sql.includes('INSERT INTO paddle_fixed_term_entitlements'));
+    assert.ok(update, 'expected the annual purchase to become a fixed-term entitlement');
+    assert.deepEqual(update.params, [
+      'txn_0123456789abcdef01234567',
+      '00000000-0000-4000-8000-000000000001',
+      '12months',
+      '2026-11-05T12:00:00Z'
+    ]);
+    assert.match(update.sql, /INTERVAL '1 year'/, '12-month purchases must expire within one year');
+    const attemptClaim = queries.find(query =>
+      query.sql.includes('SET transaction_id = $1, status = \'completed\'') &&
+      query.sql.includes('status IN (\'creating\', \'pending\', \'completed\', \'reconciliation_required\')')
+    );
+    assert.ok(attemptClaim, 'expected the verified transaction to claim a durable checkout attempt');
+    assert.deepEqual(attemptClaim.params, [
+      'txn_0123456789abcdef01234567',
+      '00000000-0000-4000-8000-000000000001',
+      '12months',
+      'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'
+    ]);
+    const attemptUpdate = queries.find(query =>
+      query.sql.includes('WHERE transaction_id = $1 AND user_id = $3')
+    );
+    assert.ok(attemptUpdate, 'expected the completed 12-month checkout attempt to be settled');
+    assert.deepEqual(attemptUpdate.params, [
+      'txn_0123456789abcdef01234567',
+      'linked',
+      '00000000-0000-4000-8000-000000000001',
+      'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'
+    ]);
+  } finally {
+    if (originalPriceId === undefined) delete process.env.PADDLE_PRICE_ID_12MONTHS;
+    else process.env.PADDLE_PRICE_ID_12MONTHS = originalPriceId;
+  }
+});
+
+
 test('does not grant lifetime Premium when no matching durable checkout attempt exists', async () => {
   const { processPaddleEvent } = await import('./paddleBilling.js');
   const originalPriceId = process.env.PADDLE_PRICE_ID_LIFETIME;
