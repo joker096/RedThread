@@ -100,11 +100,20 @@ ON CONFLICT (transaction_id) DO NOTHING;
 -- term can continue granting access, and only until its original one-year end.
 UPDATE users AS owner
 SET premium_lifetime = FALSE,
-    premium_until = (
-      SELECT MAX(term.expires_at)
-      FROM paddle_fixed_term_entitlements AS term
-      WHERE term.user_id = owner.id AND term.status = 'active'
-    ),
+    premium_until = CASE
+      WHEN owner.premium_until IS NULL AND NOT EXISTS (
+        SELECT 1 FROM paddle_fixed_term_entitlements AS term
+        WHERE term.user_id = owner.id AND term.status = 'active'
+      ) THEN NULL
+      ELSE GREATEST(
+        COALESCE(owner.premium_until, '-infinity'::timestamptz),
+        COALESCE((
+          SELECT MAX(term.expires_at)
+          FROM paddle_fixed_term_entitlements AS term
+          WHERE term.user_id = owner.id AND term.status = 'active'
+        ), '-infinity'::timestamptz)
+      )
+    END,
     updated_at = statement_timestamp()
 WHERE owner.premium_lifetime IS TRUE;
 
