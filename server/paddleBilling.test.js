@@ -91,6 +91,14 @@ test('account deletion permits verified nonrenewing terms but blocks unknown tim
   }), true, 'corrupt timed entitlement data must fail closed');
 });
 
+test('account deletion checks fixed-term provenance before and after the ACK boundary', async () => {
+  const api = await readFile(new URL('./index.js', import.meta.url), 'utf8');
+  assert.equal((api.match(/AS has_active_fixed_term_entitlement/g) || []).length, 2,
+    'fixed-term provenance must be checked during preflight and again in the destructive transaction');
+  assert.equal((api.match(/isUnresolvedTimedPremiumWithoutProvider\\(/g) || []).length, 2,
+    'both deletion checks must use the same fail-closed Premium rule');
+});
+
 test('active Premium and corrupt entitlement data block duplicate checkout', () => {
   const now = Date.parse('2026-10-30T18:00:00Z');
   assert.equal(isPremiumEntitlementActive({ premium_lifetime: true }, now), false, 'legacy lifetime flags no longer grant access');
