@@ -7,10 +7,12 @@ This integration is intentionally locked to Paddle Sandbox. It does not switch p
 Copy these into the server's secret environment (never commit actual values):
 
 - `PADDLE_ENVIRONMENT=sandbox`
-- `PADDLE_API_KEY`: sandbox API key with permissions to create/update transactions (`transaction.write`), read transactions for safe retry/cancellation checks (`transaction.read`), create Customer Portal sessions (`customer_portal_session.write`), and immediately cancel subscriptions during account deletion (`subscription.write`).
+- `PADDLE_API_KEY`: sandbox API key with permissions to create/update transactions (`transaction.write`), read transactions for safe retry/cancellation checks (`transaction.read`), read configured prices to verify the annual SKU is non-recurring (`price.read`), create Customer Portal sessions (`customer_portal_session.write`), and immediately cancel subscriptions during account deletion (`subscription.write`).
 - `PADDLE_WEBHOOK_SECRET`: signing secret from a sandbox notification destination pointing to `https://YOUR_PUBLIC_SANDBOX_HOST/api/paddle/webhook`.
 - `PADDLE_CLIENT_TOKEN`: sandbox client-side token beginning with `test_`.
 - `PADDLE_PRICE_ID_1MONTH`, `PADDLE_PRICE_ID_3MONTHS`, and `PADDLE_PRICE_ID_12MONTHS`: sandbox price IDs beginning with `pri_`.
+
+Do not create or configure a new lifetime price. Existing deployments may retain `PADDLE_PRICE_ID_LIFETIME` only for delayed legacy webhook reconciliation; it is not exposed by checkout or the client catalogue.
 
 The server refuses checkout unless `PADDLE_ENVIRONMENT=sandbox` and the client token begins with `test_`. Server API calls use `https://sandbox-api.paddle.com` only. Do not add the API key or webhook secret to client-side variables.
 
