@@ -3555,11 +3555,11 @@ app.post('/api/identity/didit/session', validateRequestOrigin, requireSession, p
         // A provider session may have been created after the erasure worker's
         // last listing. Reopen a completed job before returning so the worker
         // will delete this late session; never persist it as a live account link.
-        const reopened = await client.query(
-          'SELECT public.reopen_identity_verification_erasure_job_for_late_session($1) AS reopened',
+        await client.query(
+          'SELECT public.reopen_identity_verification_erasure_job_for_late_session($1)',
           [req.authUser.id]
         );
-        return reopened.rows[0]?.reopened === true ? 'erasure_pending' : 'erasure_pending';
+        return 'erasure_pending';
       }
       if (!account.rowCount) return 'inactive';
       const reserved = await client.query(
