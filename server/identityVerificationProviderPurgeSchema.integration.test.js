@@ -219,6 +219,7 @@ test('Didit erasure jobs and provider receipts survive without a users foreign k
     await client.query(
       `UPDATE identity_verification_erasure_jobs
           SET status = 'review', lease_token = NULL, lease_expires_at = NULL,
+              sessions_deleted = 5,
               last_error_code = 'didit_session_creation_reservation_ambiguous'
         WHERE vendor_data = $1`,
       [ambiguousVendorData]
@@ -252,20 +253,22 @@ test('Didit erasure jobs and provider receipts survive without a users foreign k
               deletion_generation = 2,
               next_attempt_at = statement_timestamp(),
               completed_at = NULL,
+              sessions_deleted = 0,
               last_error_code = NULL,
               updated_at = statement_timestamp()
         WHERE vendor_data = $1`,
       [ambiguousVendorData, `vow-account-erasure:${ambiguousVendorData}:g2`]
     );
     const reconciledJob = await client.query(
-      `SELECT status, deletion_generation, instruction_id
+      `SELECT status, deletion_generation, instruction_id, sessions_deleted
          FROM identity_verification_erasure_jobs WHERE vendor_data = $1`,
       [ambiguousVendorData]
     );
     assert.deepEqual(reconciledJob.rows[0], {
       status: 'queued',
       deletion_generation: 2,
-      instruction_id: `vow-account-erasure:${ambiguousVendorData}:g2`
+      instruction_id: `vow-account-erasure:${ambiguousVendorData}:g2`,
+      sessions_deleted: 0
     });
 
     const operatorFunction = await client.query(
