@@ -3569,9 +3569,16 @@ test('duplicate completion cannot restore a revoked 12-month entitlement', async
       }
     });
     assert.equal(result.handled, true);
-    assert.equal(queries.some(query =>
-      query.sql.includes('UPDATE users SET') && query.sql.includes('premium_until =')
-    ), false, 'a revoked fixed term must not regrant Premium');
+    const premiumProjection = queries.find(query =>
+      query.sql.includes('UPDATE users SET') && query.sql.includes('premium_until = (')
+    );
+    assert.ok(premiumProjection,
+      'a duplicate for a revoked term must rebuild the projection instead of preserving a stale date');
+    assert.ok(premiumProjection.sql.includes('SELECT MAX(expires_at)'));
+    assert.ok(premiumProjection.sql.includes("status = 'active'"));
+    assert.ok(premiumProjection.sql.includes('expires_at > statement_timestamp()'));
+    assert.doesNotMatch(premiumProjection.sql, /GREATEST/);
+    assert.deepEqual(premiumProjection.params, ['00000000-0000-4000-8000-000000000001']);
     const settled = queries.find(query =>
       query.sql.includes('WHERE transaction_id = $1 AND user_id = $3')
     );
