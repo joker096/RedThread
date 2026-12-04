@@ -141,6 +141,12 @@ BEGIN
        WHERE reservation.user_id = NEW.vendor_data
          AND reservation.status = 'reserved'
          AND reservation.created_at > statement_timestamp() - INTERVAL '60 seconds'
+    ) OR NEW.sessions_deleted <> (
+      SELECT COUNT(*)::int
+        FROM public.identity_verification_erasure_session_receipts receipt
+       WHERE receipt.vendor_data = NEW.vendor_data
+         AND receipt.instruction_id = NEW.instruction_id
+         AND receipt.provider_response_received = TRUE
     ) THEN
       RAISE EXCEPTION 'Didit erasure cannot complete without provider receipts and verified session absence'
         USING ERRCODE = '55000';
