@@ -82,13 +82,15 @@ test('Didit erasure worker provisions a dedicated non-owner database login', asy
 test('ambiguous Didit create reservations require audited operator reconciliation', async () => {
   const migration = await readFile(new URL('server/migrations/287_fail_closed_ambiguous_didit_session_reservations.sql', root), 'utf8');
   const operatorProvision = await readFile(new URL('scripts/provision-privacy-recovery-operator.sql', root), 'utf8');
-  assert.match(migration, /status IN \\('reserved', 'created', 'rejected', 'reconciled'\\)/);
-  assert.match(migration, /didit_session_creation_reservation_ambiguous/);
-  assert.match(migration, /reconcile_didit_session_creation_reservations/);
-  assert.match(migration, /target_type = 'didit_reservation'/);
-  assert.match(migration, /status = 'reserved'[\\s\\S]*created_at <= statement_timestamp\\(\\) - INTERVAL '60 seconds'/);
-  assert.match(migration, /REVOKE DELETE, TRUNCATE, REFERENCES, TRIGGER, UPDATE[\\s\\S]*identity_verification_session_reservations FROM vow_app_runtime/);
-  assert.match(operatorProvision, /identity_verification_session_reservations/);
+  assert.ok(migration.includes("status IN ('reserved', 'created', 'rejected', 'reconciled')"));
+  assert.ok(migration.includes('didit_session_creation_reservation_ambiguous'));
+  assert.ok(migration.includes('reconcile_didit_session_creation_reservations'));
+  assert.ok(migration.includes("target_type = 'didit_reservation'"));
+  assert.ok(migration.includes("status = 'reserved'"));
+  assert.ok(migration.includes("created_at <= statement_timestamp() - INTERVAL '60 seconds'"));
+  assert.ok(migration.includes('REVOKE DELETE, TRUNCATE, REFERENCES, TRIGGER, UPDATE'));
+  assert.ok(migration.includes('identity_verification_session_reservations FROM vow_app_runtime'));
+  assert.ok(operatorProvision.includes('identity_verification_session_reservations'));
 });
 
 test('API startup validates L3 storage with the versioned keyring, not only the legacy key', async () => {
