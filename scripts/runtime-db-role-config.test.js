@@ -297,10 +297,27 @@ test('migrated runtime role is DML-only and receives default privileges', {
               count(*) FILTER (WHERE has_table_privilege('vow_app_runtime', c.oid, 'TRUNCATE')) AS truncate_grants
          FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
         WHERE n.nspname = 'public' AND c.relkind IN ('r','p','v','f')
-          AND c.relname NOT IN ('privacy_recovery_operator_requeue_audit', 'paddle_fixed_term_entitlements')`
+          AND c.relname NOT IN ('privacy_recovery_operator_requeue_audit', 'paddle_fixed_term_entitlements', 'identity_verification_session_reservations')`
     );
     assert.equal(Number(tablePrivileges.rows[0].missing_dml), 0);
     assert.equal(Number(tablePrivileges.rows[0].truncate_grants), 0);
+    const reservationPrivileges = await client.query(
+      `SELECT
+         has_table_privilege('vow_app_runtime', 'public.identity_verification_session_reservations', 'DELETE') AS can_delete,
+         has_table_privilege('vow_app_runtime', 'public.identity_verification_session_reservations', 'TRUNCATE') AS can_truncate,
+         has_column_privilege('vow_app_runtime', 'public.identity_verification_session_reservations', 'status', 'UPDATE') AS can_record_outcome,
+         has_column_privilege('vow_app_runtime', 'public.identity_verification_session_reservations', 'provider_session_id', 'UPDATE') AS can_record_session,
+         has_column_privilege('vow_app_runtime', 'public.identity_verification_session_reservations', 'resolved_at', 'UPDATE') AS can_record_resolution,
+         has_column_privilege('vow_app_runtime', 'public.identity_verification_session_reservations', 'user_id', 'UPDATE') AS can_reassign_owner`
+    );
+    assert.deepEqual(reservationPrivileges.rows[0], {
+      can_delete: false,
+      can_truncate: false,
+      can_record_outcome: true,
+      can_record_session: true,
+      can_record_resolution: true,
+      can_reassign_owner: false
+    });
     const auditAccess = await client.query(
       `SELECT
          has_table_privilege('vow_app_runtime', 'public.privacy_recovery_operator_requeue_audit', 'SELECT') AS group_select,
