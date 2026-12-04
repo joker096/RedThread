@@ -210,6 +210,7 @@ BEGIN
          instruction_id = 'vow-account-erasure:' || vendor_data::text || ':g' || (deletion_generation + 1)::text,
          deletion_generation = deletion_generation + 1,
          completed_at = NULL,
+         sessions_deleted = 0,
          next_attempt_at = statement_timestamp(),
          last_error_code = 'didit_session_created_during_erasure',
          updated_at = statement_timestamp()
