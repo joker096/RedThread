@@ -207,13 +207,9 @@ SECURITY DEFINER
 SET search_path = pg_catalog, public
 AS $late_session$
 BEGIN
-  IF NOT pg_has_role(session_user, 'vow_app_runtime', 'member')
-     AND NOT pg_has_role(session_user, 'vow_privacy_recovery_requeue_executor', 'member')
-     AND NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = session_user AND rolsuper) THEN
-    RAISE EXCEPTION 'account deletion API role required to reopen Didit erasure'
-      USING ERRCODE = '42501';
-  END IF;
-
+  -- EXECUTE is revoked from PUBLIC and granted only to vow_app_runtime.
+  -- The SECURITY DEFINER owner is the narrowly scoped requeue executor;
+  -- the function ACL, not session_user membership, is the caller boundary.
   UPDATE public.identity_verification_erasure_jobs AS job
      SET status = 'queued',
          instruction_id = 'vow-account-erasure:' || job.vendor_data::text || ':g' || (job.deletion_generation + 1)::text,
