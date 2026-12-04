@@ -213,6 +213,30 @@ test('orphan sweep refuses hardlinked objects because unlinking one name cannot 
   }
 });
 
+test('orphan sweep reports UUID-shaped symlinks and directories as failures', async () => {
+  const f = await fixture();
+  try {
+    const external = path.join(f.base, 'external-photo-target.jpg');
+    const photoLink = path.join(f.photoRoot, photoId + '.jpg');
+    const voiceDirectory = path.join(f.voiceRoot, voiceId + '.enc');
+    await writeFile(external, 'must not be followed');
+    await symlink(external, photoLink);
+    await mkdir(voiceDirectory);
+
+    const result = await sweepPrivateMediaOrphans(makePool(), {
+      photoStorageRoot: f.photoRoot,
+      voiceIntroStorageRoot: f.voiceRoot
+    });
+
+    assert.deepEqual(result, { scanned: 2, deleted: 0, skipped: 0, failures: 2 });
+    await access(photoLink);
+    await access(external);
+    await access(voiceDirectory);
+  } finally {
+    await rm(f.base, { recursive: true, force: true });
+  }
+});
+
 test('orphan sweep fails closed on database errors and symlinked roots', async () => {
   const f = await fixture();
   try {
