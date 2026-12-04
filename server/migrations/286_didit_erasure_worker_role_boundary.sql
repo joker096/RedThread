@@ -63,7 +63,12 @@ CREATE OR REPLACE FUNCTION public.guard_identity_verification_erasure_job()
 RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER
 SET search_path = pg_catalog, public
 AS $guard$
+DECLARE
+  v_owner oid;
 BEGIN
+  SELECT relowner INTO v_owner
+    FROM pg_class
+   WHERE oid = 'public.identity_verification_erasure_jobs'::regclass;
   IF TG_OP = 'INSERT' THEN
     IF NEW.status <> 'queued' OR NEW.attempts <> 0 OR NEW.deletion_generation <> 1
        OR NEW.instruction_id IS DISTINCT FROM ('vow-account-erasure:' || NEW.vendor_data::text || ':g1')
@@ -85,7 +90,8 @@ BEGIN
       USING ERRCODE = '55000';
   END IF;
   IF pg_has_role(session_user, 'vow_app_runtime', 'member')
-     OR pg_has_role(session_user, 'vow_privacy_recovery_requeue_executor', 'member') OR EXISTS (
+     OR pg_has_role(session_user, 'vow_privacy_recovery_requeue_executor', 'member')
+     OR pg_has_role(session_user, v_owner, 'member') OR EXISTS (
        SELECT 1 FROM pg_roles WHERE rolname = session_user AND rolsuper
      ) THEN
     IF OLD.status = 'completed' AND NEW.status = 'queued'
