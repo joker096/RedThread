@@ -528,6 +528,9 @@ test('an absent Didit session without its privacy-erasure receipt requires opera
       if (sql.includes('SELECT session_id') && sql.includes('identity_verification_erasure_session_receipts')) {
         return { rowCount: 1, rows: [{ session_id: sessionId }] };
       }
+      if (sql.includes('SELECT deletion_generation, status, provider_response_received')) {
+        return { rowCount: 0, rows: [] };
+      }
       if (sql.includes('SELECT status, provider_response_received')) {
         return { rowCount: 1, rows: [{
           status: 'requested',
