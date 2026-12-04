@@ -16,7 +16,7 @@ test('PR workflow concurrency cancels obsolete SHA runs without coupling separat
   ];
   for (const [path, prefix] of workflows) {
     const source = await readFile(new URL(path, root), 'utf8');
-    const concurrency = source.split('concurrency:\\n')[1]?.split('\\njobs:')[0] || '';
+    const concurrency = source.split('concurrency:\n')[1]?.split('\njobs:')[0] || '';
     assert.ok(concurrency.includes(`group: ${prefix}`), path + ' must define its own concurrency group');
     assert.ok(concurrency.includes('github.event.pull_request.number || github.ref'),
       path + ' must serialize runs by PR so a newer HEAD cancels obsolete queued/running checks');
