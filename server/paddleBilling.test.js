@@ -3379,6 +3379,8 @@ test('Premium policy migration converts legacy lifetime purchases to immutable o
   assert.match(migration, /SET premium_lifetime = FALSE/);
   assert.match(migration, /revoke_reason = 'max_duration_policy'/);
   assert.match(migration, /paddle_fixed_term_entitlements_owner_evidence_guard/);
+  assert.match(migration, /REVOKE DELETE, TRUNCATE, REFERENCES, TRIGGER/,
+    'the runtime role must not be able to delete or weaken fixed-term evidence');
 });
 
 test('Paddle checkout exposes a non-renewing 12-month plan and rejects lifetime purchases', async () => {
