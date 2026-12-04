@@ -78,7 +78,6 @@ BEGIN
       USING ERRCODE = '55000';
   END IF;
   IF NEW.vendor_data IS DISTINCT FROM OLD.vendor_data
-     OR NEW.instruction_id IS DISTINCT FROM OLD.instruction_id
      OR NEW.created_at IS DISTINCT FROM OLD.created_at THEN
     RAISE EXCEPTION 'Didit erasure job identity is immutable'
       USING ERRCODE = '55000';
@@ -91,7 +90,7 @@ BEGIN
        AND NEW.attempts = OLD.attempts
        AND NEW.deletion_generation = OLD.deletion_generation + 1
        AND NEW.sessions_deleted = OLD.sessions_deleted
-       AND NEW.instruction_id = OLD.instruction_id
+       AND NEW.instruction_id = 'vow-account-erasure:' || NEW.vendor_data::text || ':g' || NEW.deletion_generation::text
        AND NEW.vendor_data = OLD.vendor_data THEN
       RETURN NEW;
     END IF;
@@ -100,6 +99,7 @@ BEGIN
   END IF;
   IF OLD.status = 'completed' AND NEW.status = 'queued' THEN
     IF NEW.last_error_code IS DISTINCT FROM 'didit_session_created_during_erasure'
+       OR NEW.instruction_id IS DISTINCT FROM ('vow-account-erasure:' || NEW.vendor_data::text || ':g' || NEW.deletion_generation::text)
        OR NEW.deletion_generation <> OLD.deletion_generation + 1
        OR NEW.completed_at IS NOT NULL OR NEW.lease_token IS NOT NULL
        OR NEW.lease_expires_at IS NOT NULL THEN
@@ -125,6 +125,7 @@ BEGIN
         USING ERRCODE = '42501';
     END IF;
     IF NEW.attempts <> OLD.attempts OR NEW.deletion_generation <> OLD.deletion_generation + 1
+       OR NEW.instruction_id IS DISTINCT FROM ('vow-account-erasure:' || NEW.vendor_data::text || ':g' || NEW.deletion_generation::text)
        OR NEW.lease_token IS NOT NULL OR NEW.lease_expires_at IS NOT NULL
        OR NEW.completed_at IS NOT NULL OR NEW.last_error_code IS NOT NULL THEN
       RAISE EXCEPTION 'Didit erasure operator requeue state is invalid'
@@ -132,6 +133,15 @@ BEGIN
     END IF;
   ELSIF OLD.status = 'review' AND NEW.status <> 'review' THEN
     RAISE EXCEPTION 'Didit erasure review requires an audited operator requeue'
+      USING ERRCODE = '55000';
+  END IF;
+  IF NEW.instruction_id IS DISTINCT FROM OLD.instruction_id
+     AND NOT (
+       OLD.status IN ('completed', 'review') AND NEW.status = 'queued'
+       AND NEW.deletion_generation = OLD.deletion_generation + 1
+       AND NEW.instruction_id = 'vow-account-erasure:' || NEW.vendor_data::text || ':g' || NEW.deletion_generation::text
+     ) THEN
+    RAISE EXCEPTION 'Didit instruction ID may change only on a guarded generation advance'
       USING ERRCODE = '55000';
   END IF;
   IF NEW.deletion_generation <> OLD.deletion_generation
