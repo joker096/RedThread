@@ -79,7 +79,7 @@ test('Didit erasure deletes every listed session, verifies absence, then deletes
           if (sql.includes('SELECT 1 FROM identity_verification_erasure_jobs')) {
             return { rowCount: 1, rows: [{ '?column?': 1 }] };
           }
-          if (sql.includes('identity_verification_session_reservations')) {
+          if (sql.includes('didit_erasure_reservation_gate')) {
             return { rowCount: 1, rows: [{ pending_create: false }] };
           }
           throw new Error('unexpected worker connection query');
@@ -165,7 +165,7 @@ test('Didit erasure defers while a fresh provider-session creation reservation i
           if (sql.includes('SELECT 1 FROM identity_verification_erasure_jobs')) {
             return { rowCount: 1, rows: [{ '?column?': 1 }] };
           }
-          if (sql.includes('identity_verification_session_reservations')) {
+          if (sql.includes('didit_erasure_reservation_gate')) {
             return { rowCount: 1, rows: [{ pending_create: true }] };
           }
           throw new Error('unexpected worker connection query');
