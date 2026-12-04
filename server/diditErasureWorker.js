@@ -47,7 +47,7 @@ async function claimDiditErasureJob(pool, leaseMs) {
             last_error_code = NULL
        FROM candidate
       WHERE job.vendor_data = candidate.vendor_data
-     RETURNING job.vendor_data, job.instruction_id, job.attempts, job.lease_token`,
+     RETURNING job.vendor_data, job.instruction_id, job.attempts, job.deletion_generation, job.lease_token`,
     [leaseToken, leaseMs]
   );
   return result.rows[0] || null;
@@ -62,7 +62,7 @@ async function deleteAndRecordDiditSession(pool, job, sessionId, { env, fetchImp
   const receipt = await deleteDiditSessionForErasure({
     sessionId,
     instructionId: job.instruction_id,
-    idempotencyKey: `${job.instruction_id}:session:${sessionId}`,
+    idempotencyKey: `${job.instruction_id}:generation:${job.deletion_generation}:session:${sessionId}`,
     env,
     fetchImpl
   });
@@ -88,9 +88,9 @@ async function deleteAndRecordDiditSession(pool, job, sessionId, { env, fetchImp
             biometric_template_uuid_is_null = $4,
             biometric_template_expires_at_is_null = $5,
             deleted_child_verifications = $6
-      WHERE vendor_data = $1 AND session_id = $2
+      WHERE vendor_data = $1 AND deletion_generation = $2 AND session_id = $3
         AND status = 'requested' AND provider_response_received = FALSE`,
-    [job.vendor_data, sessionId, receipt.faceRetentionOutcome,
+    [job.vendor_data, job.deletion_generation, sessionId, receipt.faceRetentionOutcome,
       receipt.biometricTemplateUuidIsNull, receipt.biometricTemplateExpiresAtIsNull,
       receipt.deletedChildVerifications ?? 0]
   );
@@ -98,8 +98,8 @@ async function deleteAndRecordDiditSession(pool, job, sessionId, { env, fetchImp
     const existing = await pool.query(
       `SELECT status, provider_response_received
          FROM identity_verification_erasure_session_receipts
-        WHERE vendor_data = $1 AND session_id = $2`,
-      [job.vendor_data, sessionId]
+        WHERE vendor_data = $1 AND deletion_generation = $2 AND session_id = $3`,
+      [job.vendor_data, job.deletion_generation, sessionId]
     );
     if (existing.rows[0]?.provider_response_received !== true) {
       throw new Error('didit_erasure_session_receipt_persistence_conflict');
@@ -162,11 +162,11 @@ async function processClaimedJob(pool, job, {
     const outstanding = await pool.query(
       `SELECT session_id
          FROM identity_verification_erasure_session_receipts
-        WHERE vendor_data = $1 AND instruction_id = $2
+        WHERE vendor_data = $1 AND instruction_id = $2 AND deletion_generation = $3
           AND status = 'requested' AND provider_response_received = FALSE
         ORDER BY created_at, session_id
-        LIMIT $3`,
-      [job.vendor_data, job.instruction_id, sessionBatchSize + 1]
+        LIMIT $4`,
+      [job.vendor_data, job.instruction_id, job.deletion_generation, sessionBatchSize + 1]
     );
     const outstandingMore = outstanding.rows.length > sessionBatchSize;
     const retriedSessionIds = new Set();
@@ -184,11 +184,12 @@ async function processClaimedJob(pool, job, {
                     FROM identity_verification_erasure_session_receipts receipt
                    WHERE receipt.vendor_data = $1
                      AND receipt.instruction_id = $3
+                     AND receipt.deletion_generation = $4
                      AND receipt.provider_response_received = TRUE
                 ),
                 updated_at = statement_timestamp()
           WHERE vendor_data = $1 AND status = 'processing' AND lease_token = $2`,
-        [job.instruction_id]);
+        [job.instruction_id, job.deletion_generation]);
       return stored ? 'continued' : 'lease_lost';
     }
 
@@ -199,10 +200,10 @@ async function processClaimedJob(pool, job, {
       if (retriedSessionIds.has(sessionId)) continue;
       await pool.query(
         `INSERT INTO identity_verification_erasure_session_receipts
-           (vendor_data, session_id, instruction_id, status)
-         VALUES ($1, $2, $3, 'requested')
-         ON CONFLICT (vendor_data, session_id) DO NOTHING`,
-        [job.vendor_data, sessionId, job.instruction_id]
+           (vendor_data, session_id, instruction_id, deletion_generation, status)
+         VALUES ($1, $2, $3, $4, 'requested')
+         ON CONFLICT (vendor_data, deletion_generation, session_id) DO NOTHING`,
+        [job.vendor_data, sessionId, job.instruction_id, job.deletion_generation]
       );
       await deleteAndRecordDiditSession(pool, job, sessionId, { env, fetchImpl });
     }
@@ -213,11 +214,11 @@ async function processClaimedJob(pool, job, {
     await pool.query(
       `UPDATE identity_verification_erasure_session_receipts
           SET status = 'absence_verified', absence_verified_at = statement_timestamp()
-        WHERE vendor_data = $1 AND instruction_id = $2
+        WHERE vendor_data = $1 AND instruction_id = $2 AND deletion_generation = $3
           AND status <> 'absence_verified'
           AND provider_response_received = TRUE
-          AND NOT (session_id = ANY($3::uuid[]))`,
-      [job.vendor_data, job.instruction_id, remaining]
+          AND NOT (session_id = ANY($4::uuid[]))`,
+      [job.vendor_data, job.instruction_id, job.deletion_generation, remaining]
     );
     if (remaining.length) {
       const stored = await updateJob(pool, job,
@@ -240,10 +241,10 @@ async function processClaimedJob(pool, job, {
     const unverifiedReceipts = await pool.query(
       `SELECT EXISTS (
          SELECT 1 FROM identity_verification_erasure_session_receipts
-          WHERE vendor_data = $1 AND instruction_id = $2
+          WHERE vendor_data = $1 AND instruction_id = $2 AND deletion_generation = $3
             AND status <> 'absence_verified'
        ) AS pending`,
-      [job.vendor_data, job.instruction_id]
+      [job.vendor_data, job.instruction_id, job.deletion_generation]
     );
     if (unverifiedReceipts.rows[0]?.pending === true) {
       throw Object.assign(new Error('didit_erasure_session_template_receipt_missing'), {
@@ -254,16 +255,16 @@ async function processClaimedJob(pool, job, {
 
     const userDeletion = await deleteDiditUserForErasure({
       vendorData: job.vendor_data,
-      idempotencyKey: `${job.instruction_id}:user`,
+      idempotencyKey: `${job.instruction_id}:generation:${job.deletion_generation}:user`,
       env,
       fetchImpl
     });
     await pool.query(
       `INSERT INTO identity_verification_erasure_user_receipts
-         (vendor_data, attempt, instruction_id, provider_deleted_count)
-       VALUES ($1, $2, $3, $4)
+         (vendor_data, attempt, instruction_id, deletion_generation, provider_deleted_count)
+       VALUES ($1, $2, $3, $4, $5)
        ON CONFLICT (vendor_data, attempt) DO NOTHING`,
-      [job.vendor_data, job.attempts, job.instruction_id, userDeletion.deleted]
+      [job.vendor_data, job.attempts, job.instruction_id, job.deletion_generation, userDeletion.deleted]
     );
 
     // Re-list after the User deletion call. A late in-flight session creation
