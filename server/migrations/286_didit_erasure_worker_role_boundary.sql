@@ -134,6 +134,14 @@ BEGIN
     RAISE EXCEPTION 'Didit erasure review requires an audited operator requeue'
       USING ERRCODE = '55000';
   END IF;
+  IF NEW.deletion_generation <> OLD.deletion_generation
+     AND NOT (
+       OLD.status IN ('completed', 'review') AND NEW.status = 'queued'
+       AND NEW.deletion_generation = OLD.deletion_generation + 1
+     ) THEN
+    RAISE EXCEPTION 'Didit deletion generation may advance only on a guarded reopen'
+      USING ERRCODE = '55000';
+  END IF;
   IF NEW.status = 'completed' AND OLD.status <> 'completed' THEN
     IF NOT EXISTS (
       SELECT 1 FROM public.identity_verification_erasure_user_receipts receipt
