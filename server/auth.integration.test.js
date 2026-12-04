@@ -4200,7 +4200,7 @@ test('auth API supports registration, session lookup, logout and login', {
     );
     assert.equal(diditJob.rows[0]?.status, 'queued');
     assert.equal(diditJob.rows[0]?.instruction_id,
-      `vow-account-erasure:${diditPendingDeletionUser.user.id}`);
+      `vow-account-erasure:${diditPendingDeletionUser.user.id}:g1`);
 
     // Simulate the isolated worker's successful provider receipts without
     // making a live Didit request; the job trigger enforces the same receipt
