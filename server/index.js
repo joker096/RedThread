@@ -2168,7 +2168,7 @@ app.delete('/api/account', validateRequestOrigin, requireSession, async (req, re
       }
     } else if (!subscriptionId && (
       (subscriptionStatus && !['canceled', 'completed'].includes(subscriptionStatus)) ||
-      (billingState?.premium_lifetime !== true && unresolvedTimedPremium)
+      unresolvedTimedPremium
     )) {
       // An unresolved provider status or timed Premium without its provider ID
       // cannot be safely canceled; never delete the account and leave renewal behind.
