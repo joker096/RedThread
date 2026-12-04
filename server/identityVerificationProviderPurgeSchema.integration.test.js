@@ -106,7 +106,7 @@ test('Didit erasure jobs and provider receipts survive without a users foreign k
     await client.query('RELEASE SAVEPOINT didit_job_delete_guard');
 
     const reviewVendorData = randomUUID();
-    const reviewInstructionId = 'vow-review-fixture:' + randomUUID();
+    const reviewInstructionId = `vow-account-erasure:${reviewVendorData}:g1`;
     await client.query(
       `INSERT INTO identity_verification_erasure_jobs (vendor_data, instruction_id)
        VALUES ($1, $2)`,
