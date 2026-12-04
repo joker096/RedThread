@@ -1,0 +1,197 @@
+import { randomUUID } from 'node:crypto';
+import {
+  listDiditSessionsForErasure,
+  deleteDiditSessionForErasure,
+  deleteDiditUserForErasure
+} from './diditErasure.js';
+
+export const DIDIT_ERASURE_LEASE_MS = 300_000;
+export const DIDIT_ERASURE_MAX_ATTEMPTS = 20;
+export const DIDIT_ERASURE_SESSION_BATCH_SIZE = 5;
+
+export function diditErasureRetryDelayMs(attempt) {
+  if (!Number.isSafeInteger(attempt) || attempt < 1 || attempt > DIDIT_ERASURE_MAX_ATTEMPTS) {
+    throw new RangeError('Didit erasure attempt is outside the supported range');
+  }
+  return Math.min(60 * 60_000, 30_000 * (2 ** Math.min(attempt - 1, 7)));
+}
+
+function safeErrorCode(error) {
+  const code = typeof error?.code === 'string' ? error.code : error?.message;
+  return typeof code === 'string' && /^[a-z0-9_]{1,96}$/.test(code)
+    ? code
+    : 'didit_erasure_provider_operation_failed';
+}
+
+async function claimDiditErasureJob(pool, leaseMs) {
+  const leaseToken = randomUUID();
+  const result = await pool.query(
+    `WITH candidate AS (
+       SELECT vendor_data
+         FROM identity_verification_erasure_jobs
+        WHERE (
+          (status = 'queued' AND next_attempt_at <= statement_timestamp())
+          OR (status = 'processing' AND lease_expires_at <= statement_timestamp())
+        )
+        ORDER BY next_attempt_at, created_at, vendor_data
+        LIMIT 1
+        FOR UPDATE SKIP LOCKED
+     )
+     UPDATE identity_verification_erasure_jobs AS job
+        SET status = 'processing',
+            attempts = job.attempts + 1,
+            lease_token = $1,
+            lease_expires_at = statement_timestamp() + ($2::int * INTERVAL '1 millisecond'),
+            updated_at = statement_timestamp(),
+            last_error_code = NULL
+       FROM candidate
+      WHERE job.vendor_data = candidate.vendor_data
+     RETURNING job.vendor_data, job.instruction_id, job.attempts, job.lease_token`,
+    [leaseToken, leaseMs]
+  );
+  return result.rows[0] || null;
+}
+
+async function updateJob(pool, job, sql, values = []) {
+  const result = await pool.query(sql, [job.vendor_data, job.lease_token, ...values]);
+  return result.rowCount === 1;
+}
+
+async function processClaimedJob(pool, job, {
+  env = process.env,
+  fetchImpl = globalThis.fetch,
+  sessionBatchSize = DIDIT_ERASURE_SESSION_BATCH_SIZE
+} = {}) {
+  const client = await pool.connect();
+  let lockAcquired = false;
+  let discardClient = false;
+  const lockKey = `gift-safety-user:${job.vendor_data}`;
+  try {
+    lockAcquired = true;
+    await client.query('SELECT pg_advisory_lock(hashtext($1))', [lockKey]);
+    const current = await client.query(
+      `SELECT 1 FROM identity_verification_erasure_jobs
+        WHERE vendor_data = $1 AND status = 'processing' AND lease_token = $2
+          AND lease_expires_at > statement_timestamp()`,
+      [job.vendor_data, job.lease_token]
+    );
+    if (!current.rowCount) return 'lease_lost';
+
+    const sessions = await listDiditSessionsForErasure({
+      vendorData: job.vendor_data, env, fetchImpl
+    });
+    let deletedNow = 0;
+    for (const sessionId of sessions.slice(0, sessionBatchSize)) {
+      await deleteDiditSessionForErasure({
+        sessionId,
+        instructionId: job.instruction_id,
+        idempotencyKey: `${job.instruction_id}:session:${sessionId}`,
+        env,
+        fetchImpl
+      });
+      deletedNow += 1;
+    }
+
+    const remaining = await listDiditSessionsForErasure({
+      vendorData: job.vendor_data, env, fetchImpl
+    });
+    if (remaining.length) {
+      const stored = await updateJob(pool, job,
+        `UPDATE identity_verification_erasure_jobs
+            SET status = 'queued', lease_token = NULL, lease_expires_at = NULL,
+                next_attempt_at = statement_timestamp(),
+                sessions_deleted = sessions_deleted + $3,
+                updated_at = statement_timestamp()
+          WHERE vendor_data = $1 AND status = 'processing' AND lease_token = $2`,
+        [deletedNow]);
+      return stored ? 'continued' : 'lease_lost';
+    }
+
+    await deleteDiditUserForErasure({
+      vendorData: job.vendor_data,
+      idempotencyKey: `${job.instruction_id}:user`,
+      env,
+      fetchImpl
+    });
+
+    // Re-list after the User deletion call. A late in-flight session creation
+    // is caught by the shared account advisory lock and will reopen this job.
+    const afterUserDelete = await listDiditSessionsForErasure({
+      vendorData: job.vendor_data, env, fetchImpl
+    });
+    if (afterUserDelete.length) {
+      throw Object.assign(new Error('didit_erasure_sessions_reappeared'), {
+        code: 'didit_erasure_sessions_reappeared'
+      });
+    }
+
+    const completed = await updateJob(pool, job,
+      `UPDATE identity_verification_erasure_jobs
+          SET status = 'completed', lease_token = NULL, lease_expires_at = NULL,
+              next_attempt_at = statement_timestamp(), completed_at = statement_timestamp(),
+              sessions_deleted = sessions_deleted + $3,
+              last_error_code = NULL, updated_at = statement_timestamp()
+        WHERE vendor_data = $1 AND status = 'processing' AND lease_token = $2`,
+      [deletedNow]);
+    return completed ? 'completed' : 'lease_lost';
+  } catch (error) {
+    const attempts = Number(job.attempts) || 1;
+    const needsReview = error?.requiresReview === true || attempts >= DIDIT_ERASURE_MAX_ATTEMPTS;
+    const delay = diditErasureRetryDelayMs(Math.min(attempts, DIDIT_ERASURE_MAX_ATTEMPTS));
+    const code = safeErrorCode(error);
+    try {
+      await updateJob(pool, job,
+        `UPDATE identity_verification_erasure_jobs
+            SET status = $3, lease_token = NULL, lease_expires_at = NULL,
+                next_attempt_at = statement_timestamp() + ($4::int * INTERVAL '1 millisecond'),
+                last_error_code = $5, updated_at = statement_timestamp()
+          WHERE vendor_data = $1 AND status = 'processing' AND lease_token = $2`,
+        [needsReview ? 'review' : 'queued', delay, code]);
+    } catch {
+      // Leave the lease to expire if the failure receipt cannot be persisted.
+    }
+    return needsReview ? 'review' : 'deferred';
+  } finally {
+    if (lockAcquired) {
+      try {
+        await client.query('SELECT pg_advisory_unlock(hashtext($1))', [lockKey]);
+      } catch {
+        discardClient = true;
+      }
+    }
+    client.release(discardClient ? new Error('didit_erasure_worker_lock_release_failed') : undefined);
+  }
+}
+
+/**
+ * Durable, idempotent Didit erasure. It never deletes local account pointers;
+ * account deletion retries only after this job reaches completed.
+ */
+export async function processDiditErasureJobs({
+  pool,
+  limit = 10,
+  leaseMs = DIDIT_ERASURE_LEASE_MS,
+  sessionBatchSize = DIDIT_ERASURE_SESSION_BATCH_SIZE,
+  env = process.env,
+  fetchImpl = globalThis.fetch
+} = {}) {
+  if (!pool || typeof pool.query !== 'function' || typeof pool.connect !== 'function' ||
+      !Number.isSafeInteger(limit) || limit < 1 || limit > 100 ||
+      !Number.isSafeInteger(leaseMs) || leaseMs < 60_000 || leaseMs > 15 * 60_000 ||
+      !Number.isSafeInteger(sessionBatchSize) || sessionBatchSize < 1 || sessionBatchSize > 25) {
+    throw new TypeError('Didit erasure worker options are invalid');
+  }
+  const summary = { claimed: 0, completed: 0, continued: 0, deferred: 0, review: 0, leaseLost: 0 };
+  for (let index = 0; index < limit; index += 1) {
+    const job = await claimDiditErasureJob(pool, leaseMs);
+    if (!job) break;
+    summary.claimed += 1;
+    const outcome = await processClaimedJob(pool, job, { env, fetchImpl, sessionBatchSize });
+    if (outcome === 'completed') summary.completed += 1;
+    else if (outcome === 'continued') summary.continued += 1;
+    else if (outcome === 'review') summary.review += 1;
+    else if (outcome === 'lease_lost') summary.leaseLost += 1;
+    else summary.deferred += 1;
+  }
+  return summary;
+}
