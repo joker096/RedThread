@@ -246,7 +246,10 @@ test('Didit erasure defers while a fresh provider-session creation reservation i
     async query(sql, values) {
       poolCalls.push({ sql, values });
       if (sql.includes('WITH candidate AS')) return { rowCount: 1, rows: [job] };
-      if (sql.includes("SET status = 'queued'")) return { rowCount: 1, rows: [] };
+      if (sql.includes('SET status = $3')) {
+        assert.deepEqual(values.slice(2), ['queued', 15_000]);
+        return { rowCount: 1, rows: [] };
+      }
       throw new Error('unexpected pool query');
     },
     async connect() {
@@ -259,7 +262,7 @@ test('Didit erasure defers while a fresh provider-session creation reservation i
             return { rowCount: 1, rows: [{ '?column?': 1 }] };
           }
           if (sql.includes('didit_erasure_reservation_gate')) {
-            return { rowCount: 1, rows: [{ pending_create: true }] };
+            return { rowCount: 1, rows: [{ pending_count: 1, has_recent_pending: true }] };
           }
           throw new Error('unexpected worker connection query');
         },
@@ -278,6 +281,54 @@ test('Didit erasure defers while a fresh provider-session creation reservation i
   assert.ok(poolCalls.some(call => call.sql.includes("SET status = 'queued'")));
 });
 
+
+test('Didit worker moves stale ambiguous create reservations to review without deleting the User', async () => {
+  const vendorData = '123e4567-e89b-42d3-a456-426614174040';
+  const job = {
+    vendor_data: vendorData,
+    instruction_id: `vow-account-erasure:${vendorData}:g1`,
+    attempts: 4,
+    deletion_generation: 1,
+    lease_token: '123e4567-e89b-42d3-a456-426614174041'
+  };
+  const poolCalls = [];
+  const pool = {
+    async query(sql, values) {
+      poolCalls.push({ sql, values });
+      if (sql.includes('WITH candidate AS')) return { rowCount: 1, rows: [job] };
+      if (sql.includes('SET status = $3')) {
+        assert.deepEqual(values.slice(2), ['review', false]);
+        assert.match(sql, /didit_session_creation_reservation_ambiguous/);
+        return { rowCount: 1, rows: [] };
+      }
+      throw new Error('unexpected stale-reservation query');
+    },
+    async connect() {
+      return {
+        async query(sql) {
+          if (sql.includes('pg_advisory_lock') || sql.includes('pg_advisory_unlock')) return { rowCount: 1, rows: [] };
+          if (sql.includes('SELECT 1 FROM identity_verification_erasure_jobs')) return { rowCount: 1, rows: [{ '?column?': 1 }] };
+          if (sql.includes('didit_erasure_reservation_gate')) {
+            return { rowCount: 1, rows: [{ pending_count: 1, has_recent_pending: false }] };
+          }
+          throw new Error('unexpected stale-reservation connection query');
+        },
+        release() {}
+      };
+    }
+  };
+  let providerCalls = 0;
+  const result = await processDiditErasureJobs({
+    pool,
+    limit: 1,
+    env: { DIDIT_ENVIRONMENT: 'sandbox', DIDIT_SANDBOX_KEY_CONFIRMED: 'true', DIDIT_API_KEY: 'test-key' },
+    fetchImpl: async () => { providerCalls += 1; throw new Error('provider must not be called before reservation reconciliation'); }
+  });
+  assert.deepEqual(result, {
+    claimed: 1, completed: 0, continued: 0, deferred: 0, review: 1, leaseLost: 0
+  });
+  assert.equal(providerCalls, 0);
+});
 
 test('an absent Didit session without its privacy-erasure receipt requires operator review', async () => {
   const vendorData = '123e4567-e89b-42d3-a456-426614174020';
