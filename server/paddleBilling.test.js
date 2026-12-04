@@ -531,6 +531,14 @@ test('grants a verified 12-month one-time purchase as a fixed-term entitlement',
       '2026-11-05T12:00:00Z'
     ]);
     assert.match(update.sql, /INTERVAL '1 year'/, '12-month purchases must expire within one year');
+    const premiumProjection = queries.find(query =>
+      query.sql.includes('UPDATE users SET') && query.sql.includes('premium_until = (')
+    );
+    assert.ok(premiumProjection, 'expected the access projection to be recomputed from fixed-term evidence');
+    assert.match(premiumProjection.sql, /SELECT MAX\\(expires_at\\)[\\s\\S]*FROM paddle_fixed_term_entitlements/);
+    assert.match(premiumProjection.sql, /expires_at > statement_timestamp\\(\\)/);
+    assert.doesNotMatch(premiumProjection.sql, /GREATEST/);
+    assert.deepEqual(premiumProjection.params, ['00000000-0000-4000-8000-000000000001']);
     const attemptClaim = queries.find(query =>
       query.sql.includes('SET transaction_id = $1, status = \'completed\'') &&
       query.sql.includes('status IN (\'creating\', \'pending\', \'completed\', \'reconciliation_required\')')
