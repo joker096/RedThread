@@ -108,7 +108,7 @@ async function processClaimedJob(pool, job, {
         [job.vendor_data, sessionId, receipt.faceRetentionOutcome ?? null,
           receipt.alreadyAbsent === true, receipt.deletedChildVerifications ?? 0]
       );
-      deletedNow += 1;
+      if (!receipt.alreadyAbsent) deletedNow += 1;
     }
 
     const remaining = await listDiditSessionsForErasure({
