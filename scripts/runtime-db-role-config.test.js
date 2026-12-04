@@ -81,6 +81,7 @@ test('Didit erasure worker provisions a dedicated non-owner database login', asy
 
 test('ambiguous Didit create reservations require audited operator reconciliation', async () => {
   const migration = await readFile(new URL('server/migrations/287_fail_closed_ambiguous_didit_session_reservations.sql', root), 'utf8');
+  const confirmationMigration = await readFile(new URL('server/migrations/288_grant_didit_reservation_confirmation.sql', root), 'utf8');
   const operatorProvision = await readFile(new URL('scripts/provision-privacy-recovery-operator.sql', root), 'utf8');
   const requeueMigration = await readFile(new URL('server/migrations/285_didit_erasure_operator_requeue.sql', root), 'utf8');
   assert.ok(migration.includes("status IN ('reserved', 'created', 'rejected', 'reconciled')"));
@@ -93,6 +94,10 @@ test('ambiguous Didit create reservations require audited operator reconciliatio
   assert.ok(migration.includes('identity_verification_session_reservations FROM vow_app_runtime'));
   assert.ok(migration.includes('vow_app_runtime_login is not provisioned yet'));
   assert.ok(migration.includes("has_column_privilege(login_oid, 'public.identity_verification_session_reservations', 'status', 'UPDATE')"));
+  assert.ok(confirmationMigration.includes('GRANT UPDATE (provider_confirmed_at)'));
+  assert.ok(confirmationMigration.includes("'provider_confirmed_at', 'UPDATE'"));
+  assert.ok(confirmationMigration.includes('NEW.provider_confirmed_at < OLD.created_at'));
+  assert.ok(confirmationMigration.includes('NEW.provider_confirmed_at > statement_timestamp()'));
   assert.ok(operatorProvision.includes('identity_verification_session_reservations'));
   assert.ok(operatorProvision.includes('reconcile_didit_session_creation_reservations'));
   assert.ok(operatorProvision.includes('requeue_identity_verification_erasure_job'));
@@ -107,6 +112,7 @@ test('ambiguous Didit create reservations require audited operator reconciliatio
   assert.ok(runtimeLoginProvision.includes("'public.identity_verification_session_reservations', 'user_id', 'UPDATE'"));
   assert.ok(runtimeLoginProvision.includes("'public.identity_verification_session_reservations', 'id', 'UPDATE'"));
   assert.ok(runtimeLoginProvision.includes("'public.identity_verification_session_reservations', 'created_at', 'UPDATE'"));
+  assert.ok(runtimeLoginProvision.includes("'public.identity_verification_session_reservations', 'provider_confirmed_at', 'UPDATE'"));
 });
 
 test('API startup validates L3 storage with the versioned keyring, not only the legacy key', async () => {
@@ -324,6 +330,7 @@ test('migrated runtime role is DML-only and receives default privileges', {
          has_column_privilege('vow_app_runtime', 'public.identity_verification_session_reservations', 'status', 'UPDATE') AS can_record_outcome,
          has_column_privilege('vow_app_runtime', 'public.identity_verification_session_reservations', 'provider_session_id', 'UPDATE') AS can_record_session,
          has_column_privilege('vow_app_runtime', 'public.identity_verification_session_reservations', 'resolved_at', 'UPDATE') AS can_record_resolution,
+         has_column_privilege('vow_app_runtime', 'public.identity_verification_session_reservations', 'provider_confirmed_at', 'UPDATE') AS can_record_confirmation,
          has_column_privilege('vow_app_runtime', 'public.identity_verification_session_reservations', 'user_id', 'UPDATE') AS can_reassign_owner,
          has_column_privilege('vow_app_runtime', 'public.identity_verification_session_reservations', 'id', 'UPDATE') AS can_rewrite_id,
          has_column_privilege('vow_app_runtime', 'public.identity_verification_session_reservations', 'created_at', 'UPDATE') AS can_rewrite_created_at`
@@ -334,6 +341,7 @@ test('migrated runtime role is DML-only and receives default privileges', {
       can_record_outcome: true,
       can_record_session: true,
       can_record_resolution: true,
+      can_record_confirmation: true,
       can_reassign_owner: false,
       can_rewrite_id: false,
       can_rewrite_created_at: false
