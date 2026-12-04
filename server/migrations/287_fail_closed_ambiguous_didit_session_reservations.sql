@@ -249,6 +249,13 @@ BEGIN
 END;
 $completion_guard$;
 
+DROP TRIGGER IF EXISTS didit_erasure_completion_requires_resolved_reservations
+  ON public.identity_verification_erasure_jobs;
+CREATE TRIGGER didit_erasure_completion_requires_resolved_reservations
+  BEFORE UPDATE OF status ON public.identity_verification_erasure_jobs
+  FOR EACH ROW
+  EXECUTE FUNCTION public.guard_didit_erasure_completion_has_no_ambiguous_reservations();
+
 ALTER FUNCTION public.guard_didit_erasure_completion_has_no_ambiguous_reservations()
   OWNER TO vow_privacy_recovery_requeue_executor;
 REVOKE ALL ON FUNCTION public.guard_didit_erasure_completion_has_no_ambiguous_reservations()
@@ -256,12 +263,6 @@ REVOKE ALL ON FUNCTION public.guard_didit_erasure_completion_has_no_ambiguous_re
 REVOKE CREATE ON SCHEMA public FROM vow_privacy_recovery_requeue_executor;
 REVOKE vow_privacy_recovery_requeue_executor FROM CURRENT_USER;
 
-DROP TRIGGER IF EXISTS didit_erasure_completion_requires_resolved_reservations
-  ON public.identity_verification_erasure_jobs;
-CREATE TRIGGER didit_erasure_completion_requires_resolved_reservations
-  BEFORE UPDATE OF status ON public.identity_verification_erasure_jobs
-  FOR EACH ROW
-  EXECUTE FUNCTION public.guard_didit_erasure_completion_has_no_ambiguous_reservations();
 
 COMMENT ON FUNCTION public.reconcile_didit_session_creation_reservations(UUID,TEXT,TEXT) IS
   'Ticketed operator attestation that an ambiguous Didit create request has settled; resolves stale reservations and requeues the durable erasure saga so the worker enumerates vendor_data again.';
