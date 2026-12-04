@@ -31,7 +31,7 @@ test('Didit erasure jobs and provider receipts survive without a users foreign k
       client.query(
         `UPDATE identity_verification_erasure_session_receipts
             SET status = 'absence_verified', absence_verified_at = statement_timestamp()
-          WHERE vendor_data = $1 AND session_id = $2`,
+          WHERE vendor_data = $1 AND deletion_generation = 1 AND session_id = $2`,
         [vendorData, sessionId]
       ),
       error => error.code === '23514'
@@ -57,8 +57,8 @@ test('Didit erasure jobs and provider receipts survive without a users foreign k
     );
     await client.query(
       `INSERT INTO identity_verification_erasure_user_receipts
-         (vendor_data, attempt, instruction_id, provider_deleted_count)
-       VALUES ($1, 1, $2, 1)`,
+         (vendor_data, attempt, instruction_id, deletion_generation, provider_deleted_count)
+       VALUES ($1, 1, $2, 1, 1)`,
       [vendorData, instructionId]
     );
     await client.query(
