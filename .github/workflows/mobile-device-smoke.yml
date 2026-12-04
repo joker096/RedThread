@@ -165,6 +165,7 @@ jobs:
           name: android-emulator-logcat-${{ github.sha }}
           path: |
             android-emulator-logcat.txt
+            android-emulator-screen.png
           if-no-files-found: ignore
           retention-days: 7
 
