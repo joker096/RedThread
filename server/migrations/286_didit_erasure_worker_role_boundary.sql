@@ -40,7 +40,13 @@ REVOKE ALL ON public.identity_verification_erasure_session_receipts FROM vow_app
 REVOKE ALL ON public.identity_verification_erasure_user_receipts FROM vow_app_runtime;
 GRANT SELECT, INSERT, UPDATE ON public.identity_verification_erasure_session_receipts TO vow_didit_erasure_worker;
 GRANT SELECT, INSERT ON public.identity_verification_erasure_user_receipts TO vow_didit_erasure_worker;
-GRANT SELECT ON public.identity_verification_session_reservations TO vow_didit_erasure_worker;
+CREATE OR REPLACE VIEW public.didit_erasure_reservation_gate
+  WITH (security_barrier = true) AS
+  SELECT user_id, status, created_at
+    FROM public.identity_verification_session_reservations
+   WHERE status = 'reserved';
+GRANT SELECT ON public.didit_erasure_reservation_gate TO vow_didit_erasure_worker;
+REVOKE SELECT ON public.identity_verification_session_reservations FROM vow_didit_erasure_worker;
 
 REVOKE DELETE, TRUNCATE, REFERENCES, TRIGGER
   ON public.identity_verification_erasure_jobs,
