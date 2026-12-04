@@ -3407,3 +3407,54 @@ test('Paddle checkout exposes a non-renewing 12-month plan and rejects lifetime 
   assert.doesNotMatch(envExample, /PADDLE_PRICE_ID_LIFETIME=/,
     'the deprecated lifetime SKU must not be advertised for new configuration');
 });
+
+test('duplicate completion cannot restore a revoked 12-month entitlement', async () => {
+  const { processPaddleEvent } = await import('./paddleBilling.js');
+  const originalPriceId = process.env.PADDLE_PRICE_ID_12MONTHS;
+  process.env.PADDLE_PRICE_ID_12MONTHS = 'pri_12months_revoked_test';
+  const queries = [];
+  const client = {
+    async query(sql, params) {
+      const statement = String(sql);
+      queries.push({ sql: statement, params });
+      if (statement.includes('INSERT INTO paddle_webhook_events')) {
+        return { rowCount: 1, rows: [{ event_id: 'evt_12months_duplicate' }] };
+      }
+      if (statement.includes('INSERT INTO paddle_fixed_term_entitlements')) {
+        return { rowCount: 0, rows: [] };
+      }
+      if (statement.includes('SELECT expires_at, status FROM paddle_fixed_term_entitlements')) {
+        return { rowCount: 1, rows: [{ expires_at: '2027-11-05T12:00:00.000Z', status: 'revoked' }] };
+      }
+      return { rowCount: 1, rows: [] };
+    },
+    release() {}
+  };
+  try {
+    const result = await processPaddleEvent({ async connect() { return client; } }, {
+      eventId: 'evt_12months_duplicate',
+      eventType: 'transaction.completed',
+      occurredAt: '2026-11-05T12:00:00Z',
+      data: {
+        id: 'txn_0123456789abcdef01234567',
+        customData: {
+          userId: '00000000-0000-4000-8000-000000000001',
+          plan: '12months',
+          checkoutAttemptId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'
+        },
+        items: [{ price: { id: 'pri_12months_revoked_test' } }]
+      }
+    });
+    assert.equal(result.handled, true);
+    assert.equal(queries.some(query =>
+      query.sql.includes('UPDATE users SET') && query.sql.includes('premium_until =')
+    ), false, 'a revoked fixed term must not regrant Premium');
+    const settled = queries.find(query =>
+      query.sql.includes('WHERE transaction_id = $1 AND user_id = $3')
+    );
+    assert.equal(settled.params[1], 'reconciliation_required');
+  } finally {
+    if (originalPriceId === undefined) delete process.env.PADDLE_PRICE_ID_12MONTHS;
+    else process.env.PADDLE_PRICE_ID_12MONTHS = originalPriceId;
+  }
+});
