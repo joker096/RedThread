@@ -84,10 +84,10 @@ async function deleteAndRecordDiditSession(pool, job, sessionId, { env, fetchImp
     `UPDATE identity_verification_erasure_session_receipts
         SET status = 'provider_accepted',
             provider_response_received = TRUE,
-            face_retention_outcome = $3,
-            biometric_template_uuid_is_null = $4,
-            biometric_template_expires_at_is_null = $5,
-            deleted_child_verifications = $6
+            face_retention_outcome = $4,
+            biometric_template_uuid_is_null = $5,
+            biometric_template_expires_at_is_null = $6,
+            deleted_child_verifications = $7
       WHERE vendor_data = $1 AND deletion_generation = $2 AND session_id = $3
         AND status = 'requested' AND provider_response_received = FALSE`,
     [job.vendor_data, job.deletion_generation, sessionId, receipt.faceRetentionOutcome,
@@ -230,11 +230,12 @@ async function processClaimedJob(pool, job, {
                     FROM identity_verification_erasure_session_receipts receipt
                    WHERE receipt.vendor_data = $1
                      AND receipt.instruction_id = $3
+                     AND receipt.deletion_generation = $4
                      AND receipt.provider_response_received = TRUE
                 ),
                 updated_at = statement_timestamp()
           WHERE vendor_data = $1 AND status = 'processing' AND lease_token = $2`,
-        [job.instruction_id]);
+        [job.instruction_id, job.deletion_generation]);
       return stored ? 'continued' : 'lease_lost';
     }
 
