@@ -159,6 +159,8 @@ $reservation_login_boundary$;
 
 GRANT SELECT, UPDATE ON public.identity_verification_session_reservations
   TO vow_privacy_recovery_requeue_executor;
+GRANT SELECT ON public.identity_verification_erasure_session_receipts
+  TO vow_privacy_recovery_requeue_executor;
 
 -- The worker gets only the created provider session locators it must erase;
 -- it does not receive SELECT on the full reservation table.
