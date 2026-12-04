@@ -83,7 +83,8 @@ BEGIN
     RAISE EXCEPTION 'Didit erasure job identity is immutable'
       USING ERRCODE = '55000';
   END IF;
-  IF pg_has_role(session_user, 'vow_app_runtime', 'member') OR EXISTS (
+  IF pg_has_role(session_user, 'vow_app_runtime', 'member')
+     OR pg_has_role(session_user, 'vow_privacy_recovery_requeue_executor', 'member') OR EXISTS (
        SELECT 1 FROM pg_roles WHERE rolname = session_user AND rolsuper
      ) THEN
     IF OLD.status = 'completed' AND NEW.status = 'queued'
@@ -198,6 +199,7 @@ SET search_path = pg_catalog, public
 AS $
 BEGIN
   IF NOT pg_has_role(session_user, 'vow_app_runtime', 'member')
+     AND NOT pg_has_role(session_user, 'vow_privacy_recovery_requeue_executor', 'member')
      AND NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = session_user AND rolsuper) THEN
     RAISE EXCEPTION 'account deletion API role required to reopen Didit erasure'
       USING ERRCODE = '42501';
