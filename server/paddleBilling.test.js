@@ -9,28 +9,28 @@ test('annual Paddle price must be verified as a one-time price before checkout',
   const price = await getPaddlePrice({
     apiKey: 'sandbox_test_key',
     environment: 'sandbox',
-    priceId: 'pri_vow_annual',
+    priceId: 'pri_vowannual',
     fetchImpl: async (url, options) => {
       optionsSeen.push({ url, options });
       return {
         ok: true,
         async json() {
-          return { data: { id: 'pri_vow_annual', status: 'active', billing_cycle: null } };
+          return { data: { id: 'pri_vowannual', status: 'active', billing_cycle: null } };
         }
       };
     }
   });
-  assert.deepEqual(price, { id: 'pri_vow_annual', billingCycle: null });
-  assert.equal(optionsSeen[0].url, 'https://sandbox-api.paddle.com/prices/pri_vow_annual');
+  assert.deepEqual(price, { id: 'pri_vowannual', billingCycle: null });
+  assert.equal(optionsSeen[0].url, 'https://sandbox-api.paddle.com/prices/pri_vowannual');
   assert.equal(optionsSeen[0].options.redirect, 'error');
   const recurring = await getPaddlePrice({
     apiKey: 'sandbox_test_key',
     environment: 'sandbox',
-    priceId: 'pri_vow_recurring_annual',
+    priceId: 'pri_vowrecurringannual',
     fetchImpl: async () => ({
       ok: true,
       async json() {
-        return { data: { id: 'pri_vow_recurring_annual', status: 'active', billing_cycle: { interval: 'year', frequency: 1 } } };
+        return { data: { id: 'pri_vowrecurringannual', status: 'active', billing_cycle: { interval: 'year', frequency: 1 } } };
       }
     })
   });
@@ -39,11 +39,11 @@ test('annual Paddle price must be verified as a one-time price before checkout',
   await assert.rejects(getPaddlePrice({
     apiKey: 'sandbox_test_key',
     environment: 'sandbox',
-    priceId: 'pri_vow_archived',
+    priceId: 'pri_vowarchived',
     fetchImpl: async () => ({
       ok: true,
       async json() {
-        return { data: { id: 'pri_vow_archived', status: 'archived', billing_cycle: null } };
+        return { data: { id: 'pri_vowarchived', status: 'archived', billing_cycle: null } };
       }
     })
   }), /paddle_price_lookup_unconfirmed/);
