@@ -92,7 +92,7 @@ test('Didit erasure deletes every listed session, verifies absence, then deletes
             return { rowCount: 1, rows: [{ '?column?': 1 }] };
           }
           if (sql.includes('didit_erasure_reservation_gate')) {
-            return { rowCount: 1, rows: [{ pending_create: false }] };
+            return { rowCount: 1, rows: [{ pending_count: 0, has_recent_pending: false }] };
           }
           throw new Error('unexpected worker connection query');
         },
@@ -452,7 +452,7 @@ test('Didit erasure defers while a fresh provider-session creation reservation i
   assert.deepEqual(result, {
     claimed: 1, completed: 0, continued: 1, deferred: 0, review: 0, leaseLost: 0
   });
-  assert.ok(poolCalls.some(call => call.sql.includes("SET status = 'queued'")));
+  assert.ok(poolCalls.some(call => call.sql.includes('SET status = $3') && call.values[2] === 'queued' && call.values[3] === true));
 });
 
 
