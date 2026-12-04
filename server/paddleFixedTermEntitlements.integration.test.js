@@ -14,6 +14,7 @@ test('migration 282 never carries stale premium_until into a lifetime conversion
   assert.ok(migration.includes('WHEN owner.paddle_subscription_id IS NOT NULL'));
   assert.ok(migration.includes("AND lower(COALESCE(owner.paddle_subscription_status, '')) IN ('active', 'trialing')"));
   assert.ok(migration.includes('THEN owner.premium_until'));
+  assert.ok(migration.includes('OR owner.premium_until IS NOT NULL'));
   assert.ok(migration.includes('AND term.expires_at > statement_timestamp()'));
   assert.doesNotMatch(migration,
     /GREATEST\s*\(\s*COALESCE\s*\(\s*owner\.premium_until/);
