@@ -1,5 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+import { recordDiditSessionDuringErasure } from './diditErasureReservation.js';
 import {
   DiditErasureError,
   listDiditSessionsForErasure,
@@ -309,4 +311,77 @@ test('Didit erasure refuses unconfirmed or malformed configuration and identifie
     }),
     /invalid_didit_erasure_instruction_id/
   );
+});
+
+test('late Didit session is durably linked before reopening a completed erasure generation', async () => {
+  const reservationId = '123e4567-e89b-42d3-a456-426614174020';
+  const sessionId = '123e4567-e89b-42d3-a456-426614174021';
+  const calls = [];
+  const client = {
+    async query(sql, values) {
+      calls.push({ sql, values });
+      if (sql.includes('UPDATE identity_verification_session_reservations')) {
+        return { rowCount: 1, rows: [{ id: reservationId }] };
+      }
+      if (sql.includes('reopen_identity_verification_erasure_job_for_late_session')) {
+        return { rowCount: 1, rows: [{ reopen_identity_verification_erasure_job_for_late_session: true }] };
+      }
+      throw new Error('unexpected late-session persistence query');
+    }
+  };
+  assert.equal(await recordDiditSessionDuringErasure(client, {
+    reservationId, userId, environment: 'sandbox', sessionId
+  }), true);
+  assert.equal(calls.length, 2);
+  assert.match(calls[0].sql, /status = 'created'/);
+  assert.match(calls[0].sql, /provider_confirmed_at = statement_timestamp\(\)/);
+  assert.deepEqual(calls[0].values, [reservationId, sessionId, userId, 'sandbox']);
+  assert.match(calls[1].sql, /reopen_identity_verification_erasure_job_for_late_session/);
+  assert.deepEqual(calls[1].values, [userId]);
+});
+
+test('late Didit session persistence is idempotent and rejects a conflicting locator', async () => {
+  const reservationId = '123e4567-e89b-42d3-a456-426614174020';
+  const sessionId = '123e4567-e89b-42d3-a456-426614174021';
+  const otherSessionId = '123e4567-e89b-42d3-a456-426614174022';
+  let reopenCalls = 0;
+  const sameSessionClient = {
+    async query(sql) {
+      if (sql.includes('UPDATE identity_verification_session_reservations')) return { rowCount: 0, rows: [] };
+      if (sql.includes('SELECT status, provider_session_id')) {
+        return { rowCount: 1, rows: [{ status: 'created', provider_session_id: sessionId }] };
+      }
+      if (sql.includes('reopen_identity_verification_erasure_job_for_late_session')) {
+        reopenCalls += 1;
+        return { rowCount: 1, rows: [] };
+      }
+      throw new Error('unexpected idempotent late-session query');
+    }
+  };
+  assert.equal(await recordDiditSessionDuringErasure(sameSessionClient, {
+    reservationId, userId, environment: 'sandbox', sessionId
+  }), true);
+  assert.equal(reopenCalls, 1);
+
+  const conflictingClient = {
+    async query(sql) {
+      if (sql.includes('UPDATE identity_verification_session_reservations')) return { rowCount: 0, rows: [] };
+      if (sql.includes('SELECT status, provider_session_id')) {
+        return { rowCount: 1, rows: [{ status: 'created', provider_session_id: otherSessionId }] };
+      }
+      throw new Error('a conflicting locator must not reopen erasure');
+    }
+  };
+  assert.equal(await recordDiditSessionDuringErasure(conflictingClient, {
+    reservationId, userId, environment: 'sandbox', sessionId
+  }), false);
+});
+
+test('Didit account-creation race path records the late session before returning erasure pending', async () => {
+  const api = await readFile(new URL('./index.js', import.meta.url), 'utf8');
+  const branch = api.split('if (erasureJob.rowCount) {')[1]?.split("return 'erasure_pending';")[0] || '';
+  assert.match(branch, /recordDiditSessionDuringErasure\(client/);
+  assert.match(branch, /reservationId: reservation\.id/);
+  assert.match(branch, /sessionId: session\.sessionId/);
+  assert.doesNotMatch(branch, /INSERT INTO identity_verifications/);
 });
