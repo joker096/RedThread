@@ -83,7 +83,9 @@ BEGIN
     RAISE EXCEPTION 'Didit erasure job identity is immutable'
       USING ERRCODE = '55000';
   END IF;
-  IF pg_has_role(session_user, 'vow_app_runtime', 'member') THEN
+  IF pg_has_role(session_user, 'vow_app_runtime', 'member') OR EXISTS (
+       SELECT 1 FROM pg_roles WHERE rolname = session_user AND rolsuper
+     ) THEN
     IF OLD.status = 'completed' AND NEW.status = 'queued'
        AND NEW.last_error_code = 'didit_session_created_during_erasure'
        AND NEW.completed_at IS NULL
@@ -99,14 +101,8 @@ BEGIN
       USING ERRCODE = '42501';
   END IF;
   IF OLD.status = 'completed' AND NEW.status = 'queued' THEN
-    IF NEW.last_error_code IS DISTINCT FROM 'didit_session_created_during_erasure'
-       OR NEW.instruction_id IS DISTINCT FROM ('vow-account-erasure:' || NEW.vendor_data::text || ':g' || NEW.deletion_generation::text)
-       OR NEW.deletion_generation <> OLD.deletion_generation + 1
-       OR NEW.completed_at IS NOT NULL OR NEW.lease_token IS NOT NULL
-       OR NEW.lease_expires_at IS NOT NULL THEN
-      RAISE EXCEPTION 'completed Didit erasure may only reopen for a late session creation'
-        USING ERRCODE = '55000';
-    END IF;
+    RAISE EXCEPTION 'completed Didit erasure jobs may reopen only through the account-deletion API'
+      USING ERRCODE = '42501';
   END IF;
   IF OLD.status = 'review' AND NEW.status = 'queued' THEN
     IF NOT EXISTS (
@@ -192,6 +188,38 @@ DROP TRIGGER IF EXISTS identity_verification_erasure_jobs_guard
 CREATE TRIGGER identity_verification_erasure_jobs_guard
   BEFORE INSERT OR UPDATE OR DELETE ON public.identity_verification_erasure_jobs
   FOR EACH ROW EXECUTE FUNCTION public.guard_identity_verification_erasure_job();
+
+CREATE OR REPLACE FUNCTION public.reopen_identity_verification_erasure_job_for_late_session(
+  p_vendor_data UUID
+) RETURNS BOOLEAN
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = pg_catalog, public
+AS $
+BEGIN
+  IF NOT pg_has_role(session_user, 'vow_app_runtime', 'member')
+     AND NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = session_user AND rolsuper) THEN
+    RAISE EXCEPTION 'account deletion API role required to reopen Didit erasure'
+      USING ERRCODE = '42501';
+  END IF;
+
+  UPDATE public.identity_verification_erasure_jobs
+     SET status = 'queued',
+         instruction_id = 'vow-account-erasure:' || vendor_data::text || ':g' || (deletion_generation + 1)::text,
+         deletion_generation = deletion_generation + 1,
+         completed_at = NULL,
+         next_attempt_at = statement_timestamp(),
+         last_error_code = 'didit_session_created_during_erasure',
+         updated_at = statement_timestamp()
+   WHERE vendor_data = p_vendor_data AND status = 'completed';
+  RETURN FOUND;
+END;
+$;
+ALTER FUNCTION public.reopen_identity_verification_erasure_job_for_late_session(UUID)
+  OWNER TO vow_privacy_recovery_requeue_executor;
+REVOKE ALL ON FUNCTION public.reopen_identity_verification_erasure_job_for_late_session(UUID) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.reopen_identity_verification_erasure_job_for_late_session(UUID)
+  TO vow_app_runtime;
 
 COMMENT ON ROLE vow_didit_erasure_worker IS
   'Dedicated non-login privilege group for the isolated Didit erasure worker; never grant to the general API runtime.';
