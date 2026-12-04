@@ -82,19 +82,46 @@ async function processClaimedJob(pool, job, {
     });
     let deletedNow = 0;
     for (const sessionId of sessions.slice(0, sessionBatchSize)) {
-      await deleteDiditSessionForErasure({
+      await pool.query(
+        `INSERT INTO identity_verification_erasure_session_receipts
+           (vendor_data, session_id, instruction_id, status)
+         VALUES ($1, $2, $3, 'requested')
+         ON CONFLICT (vendor_data, session_id) DO NOTHING`,
+        [job.vendor_data, sessionId, job.instruction_id]
+      );
+      const receipt = await deleteDiditSessionForErasure({
         sessionId,
         instructionId: job.instruction_id,
         idempotencyKey: `${job.instruction_id}:session:${sessionId}`,
         env,
         fetchImpl
       });
+      await pool.query(
+        `UPDATE identity_verification_erasure_session_receipts
+            SET status = 'provider_accepted',
+                provider_response_received = TRUE,
+                face_retention_outcome = $3,
+                already_absent = $4,
+                deleted_child_verifications = $5
+          WHERE vendor_data = $1 AND session_id = $2
+            AND status = 'requested'`,
+        [job.vendor_data, sessionId, receipt.faceRetentionOutcome ?? null,
+          receipt.alreadyAbsent === true, receipt.deletedChildVerifications ?? 0]
+      );
       deletedNow += 1;
     }
 
     const remaining = await listDiditSessionsForErasure({
       vendorData: job.vendor_data, env, fetchImpl
     });
+    await pool.query(
+      `UPDATE identity_verification_erasure_session_receipts
+          SET status = 'absence_verified', absence_verified_at = statement_timestamp()
+        WHERE vendor_data = $1 AND instruction_id = $2
+          AND status <> 'absence_verified'
+          AND NOT (session_id = ANY($3::uuid[]))`,
+      [job.vendor_data, job.instruction_id, remaining]
+    );
     if (remaining.length) {
       const stored = await updateJob(pool, job,
         `UPDATE identity_verification_erasure_jobs
@@ -107,12 +134,19 @@ async function processClaimedJob(pool, job, {
       return stored ? 'continued' : 'lease_lost';
     }
 
-    await deleteDiditUserForErasure({
+    const userDeletion = await deleteDiditUserForErasure({
       vendorData: job.vendor_data,
       idempotencyKey: `${job.instruction_id}:user`,
       env,
       fetchImpl
     });
+    await pool.query(
+      `INSERT INTO identity_verification_erasure_user_receipts
+         (vendor_data, attempt, instruction_id, provider_deleted_count)
+       VALUES ($1, $2, $3, $4)
+       ON CONFLICT (vendor_data, attempt) DO NOTHING`,
+      [job.vendor_data, job.attempts, job.instruction_id, userDeletion.deleted]
+    );
 
     // Re-list after the User deletion call. A late in-flight session creation
     // is caught by the shared account advisory lock and will reopen this job.
