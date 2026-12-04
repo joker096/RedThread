@@ -316,8 +316,6 @@ BEGIN
               SELECT 1
                 FROM public.identity_verification_erasure_session_receipts receipt
                WHERE receipt.vendor_data = NEW.vendor_data
-                 AND receipt.instruction_id = NEW.instruction_id
-                 AND receipt.deletion_generation = NEW.deletion_generation
                  AND receipt.session_id = reservation.provider_session_id
                  AND receipt.status = 'absence_verified'
             )
