@@ -95,7 +95,7 @@ test('account deletion checks fixed-term provenance before and after the ACK bou
   const api = await readFile(new URL('./index.js', import.meta.url), 'utf8');
   assert.equal((api.match(/AS has_active_fixed_term_entitlement/g) || []).length, 2,
     'fixed-term provenance must be checked during preflight and again in the destructive transaction');
-  assert.equal((api.match(/isUnresolvedTimedPremiumWithoutProvider\\(/g) || []).length, 2,
+  assert.equal(api.split('isUnresolvedTimedPremiumWithoutProvider(').length - 1, 2,
     'both deletion checks must use the same fail-closed Premium rule');
 });
 
