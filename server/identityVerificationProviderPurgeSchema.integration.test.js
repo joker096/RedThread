@@ -22,9 +22,9 @@ test('Didit erasure jobs and provider receipts survive without a users foreign k
     );
     await client.query(
       `INSERT INTO identity_verification_erasure_session_receipts
-         (vendor_data, session_id, instruction_id, status)
-       VALUES ($1, $2, $3, 'requested')`,
-      [vendorData, sessionId, instructionId]
+         (vendor_data, session_id, instruction_id, deletion_generation, status)
+       VALUES ($1, $2, $3, $4, 'requested')`,
+      [vendorData, sessionId, instructionId, 1]
     );
     await client.query('SAVEPOINT didit_absence_without_receipt');
     await assert.rejects(
@@ -71,13 +71,14 @@ test('Didit erasure jobs and provider receipts survive without a users foreign k
     await client.query(
       `UPDATE identity_verification_erasure_jobs
           SET status = 'completed', lease_token = NULL, lease_expires_at = NULL,
-              completed_at = statement_timestamp()
+              completed_at = statement_timestamp(), sessions_deleted = 1
         WHERE vendor_data = $1`,
       [vendorData]
     );
     await client.query(
       `UPDATE identity_verification_erasure_jobs
-          SET status = 'queued', completed_at = NULL, next_attempt_at = statement_timestamp(),
+          SET status = 'queued', completed_at = NULL, deletion_generation = deletion_generation + 1,
+              next_attempt_at = statement_timestamp(),
               last_error_code = 'didit_session_created_during_erasure'
         WHERE vendor_data = $1`,
       [vendorData]
