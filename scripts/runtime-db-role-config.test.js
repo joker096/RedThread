@@ -319,7 +319,9 @@ test('migrated runtime role is DML-only and receives default privileges', {
          has_column_privilege('vow_app_runtime', 'public.identity_verification_session_reservations', 'status', 'UPDATE') AS can_record_outcome,
          has_column_privilege('vow_app_runtime', 'public.identity_verification_session_reservations', 'provider_session_id', 'UPDATE') AS can_record_session,
          has_column_privilege('vow_app_runtime', 'public.identity_verification_session_reservations', 'resolved_at', 'UPDATE') AS can_record_resolution,
-         has_column_privilege('vow_app_runtime', 'public.identity_verification_session_reservations', 'user_id', 'UPDATE') AS can_reassign_owner`
+         has_column_privilege('vow_app_runtime', 'public.identity_verification_session_reservations', 'user_id', 'UPDATE') AS can_reassign_owner,
+         has_column_privilege('vow_app_runtime', 'public.identity_verification_session_reservations', 'id', 'UPDATE') AS can_rewrite_id,
+         has_column_privilege('vow_app_runtime', 'public.identity_verification_session_reservations', 'created_at', 'UPDATE') AS can_rewrite_created_at`
     );
     assert.deepEqual(reservationPrivileges.rows[0], {
       can_delete: false,
@@ -327,7 +329,9 @@ test('migrated runtime role is DML-only and receives default privileges', {
       can_record_outcome: true,
       can_record_session: true,
       can_record_resolution: true,
-      can_reassign_owner: false
+      can_reassign_owner: false,
+      can_rewrite_id: false,
+      can_rewrite_created_at: false
     });
     const auditAccess = await client.query(
       `SELECT
