@@ -59,6 +59,35 @@ async function updateJob(pool, job, sql, values = []) {
 }
 
 async function deleteAndRecordDiditSession(pool, job, sessionId, { env, fetchImpl }) {
+  const prior = await pool.query(
+    `SELECT status, provider_response_received, face_retention_outcome,
+            biometric_template_uuid_is_null, biometric_template_expires_at_is_null
+       FROM identity_verification_erasure_session_receipts
+      WHERE vendor_data = $1 AND deletion_generation = $2 AND session_id = $3
+        AND instruction_id = $4`,
+    [job.vendor_data, job.deletion_generation, sessionId, job.instruction_id]
+  );
+  const storedReceipt = prior.rows[0];
+  if (!storedReceipt) {
+    throw Object.assign(new Error('didit_erasure_session_receipt_missing'), {
+      code: 'didit_erasure_session_receipt_missing',
+      requiresReview: true
+    });
+  }
+  if (storedReceipt.provider_response_received === true) {
+    if (storedReceipt.status === 'provider_accepted' &&
+        ['deleted', 'none', 'ineligible_no_vendor_user'].includes(storedReceipt.face_retention_outcome) &&
+        storedReceipt.biometric_template_uuid_is_null === true &&
+        storedReceipt.biometric_template_expires_at_is_null === true) {
+      // The provider response is already durably recorded. Do not issue a
+      // second DELETE merely because its list endpoint is temporarily stale.
+      return;
+    }
+    throw Object.assign(new Error('didit_erasure_session_receipt_state_invalid'), {
+      code: 'didit_erasure_session_receipt_state_invalid',
+      requiresReview: true
+    });
+  }
   const receipt = await deleteDiditSessionForErasure({
     sessionId,
     instructionId: job.instruction_id,
