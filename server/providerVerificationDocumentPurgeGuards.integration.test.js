@@ -316,7 +316,6 @@ test('provider ownership transfer rechecks document pointers after waiting for t
     await transferClient.query('ROLLBACK').catch(() => {});
     uploadClient.release();
     transferClient.release();
-    monitorClient.release();
     // The schema intentionally blocks deletion of committed provider-document
     // locators. CI owns a disposable PostgreSQL database, so only a superuser
     // test connection may disable triggers briefly to clean this unique fixture.
@@ -338,6 +337,7 @@ test('provider ownership transfer rechecks document pointers after waiting for t
         await monitorClient.query('SET session_replication_role = origin');
       }
     }
+    monitorClient.release();
     await pool.end();
   }
 });
