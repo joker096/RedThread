@@ -57,6 +57,14 @@ test('Didit erasure deletes every listed session, verifies absence, then deletes
     async query(sql) {
       calls.push(sql);
       if (sql.includes('WITH candidate AS')) return { rowCount: 1, rows: [job] };
+      if (sql.includes('identity_verification_erasure_session_receipts')) {
+        assert.ok(values?.length >= 2);
+        return { rowCount: 1, rows: [] };
+      }
+      if (sql.includes('identity_verification_erasure_user_receipts')) {
+        assert.deepEqual(values, [vendorData, 1, job.instruction_id, 1]);
+        return { rowCount: 1, rows: [] };
+      }
       if (sql.includes("SET status = 'completed'")) return { rowCount: 1, rows: [] };
       throw new Error('unexpected pool query');
     },
