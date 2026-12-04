@@ -173,6 +173,21 @@ REVOKE ALL ON public.didit_erasure_created_session_locators
   FROM PUBLIC, vow_app_runtime;
 GRANT SELECT ON public.didit_erasure_created_session_locators
   TO vow_didit_erasure_worker;
+
+DO $worker_view_runtime_boundary$
+DECLARE
+  login_oid oid;
+BEGIN
+  SELECT oid INTO login_oid
+    FROM pg_roles WHERE rolname = 'vow_app_runtime_login';
+  IF login_oid IS NOT NULL AND (
+       has_table_privilege(login_oid, 'public.didit_erasure_reservation_gate', 'SELECT')
+       OR has_table_privilege(login_oid, 'public.didit_erasure_created_session_locators', 'SELECT')
+     ) THEN
+    RAISE EXCEPTION 'vow_app_runtime_login must not read Didit worker-only reservation views';
+  END IF;
+END;
+$worker_view_runtime_boundary$;
 GRANT USAGE, CREATE ON SCHEMA public TO vow_privacy_recovery_requeue_executor;
 GRANT vow_privacy_recovery_requeue_executor TO CURRENT_USER;
 ALTER FUNCTION public.guard_identity_verification_session_reservation_lifecycle()
