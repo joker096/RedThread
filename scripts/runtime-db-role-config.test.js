@@ -435,7 +435,7 @@ test('Didit erasure worker receives a dedicated non-owner database login and can
   assert.match(migration, /new Didit erasure obligations must begin in queued state/);
   assert.match(migration, /API runtime may only reopen a completed Didit erasure for a late session creation/);
   const diditServiceStart = compose.indexOf('  didit-erasure:');
-  const diditServiceEnd = compose.indexOf('\\n  identity-l3-expiry:', diditServiceStart);
+  const diditServiceEnd = compose.indexOf(String.fromCharCode(10) + '  identity-l3-expiry:', diditServiceStart);
   const diditService = compose.slice(diditServiceStart, diditServiceEnd);
   assert.match(diditService, /VOW_DIDIT_ERASURE_DATABASE_URL/);
   assert.doesNotMatch(diditService, /VOW_RUNTIME_DATABASE_URL/);
