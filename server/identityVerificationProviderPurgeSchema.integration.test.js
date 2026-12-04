@@ -173,6 +173,101 @@ test('Didit erasure jobs and provider receipts survive without a users foreign k
     await client.query('ROLLBACK TO SAVEPOINT didit_review_requires_audit');
     await client.query('RELEASE SAVEPOINT didit_review_requires_audit');
 
+    const ambiguousVendorData = randomUUID();
+    const ambiguousReservationId = randomUUID();
+    const ambiguousInstruction = `vow-account-erasure:${ambiguousVendorData}:g1`;
+    await client.query(
+      'INSERT INTO users (id, email, status) VALUES ($1, $2, \'active\')',
+      [ambiguousVendorData, `didit-ambiguous-${ambiguousVendorData}@example.invalid`]
+    );
+    await client.query(
+      'INSERT INTO identity_verification_erasure_jobs (vendor_data, instruction_id) VALUES ($1, $2)',
+      [ambiguousVendorData, ambiguousInstruction]
+    );
+    await client.query(
+      `INSERT INTO identity_verification_session_reservations
+         (id, user_id, environment, status, created_at)
+       VALUES ($1, $2, 'sandbox', 'reserved', statement_timestamp() - INTERVAL '61 seconds')`,
+      [ambiguousReservationId, ambiguousVendorData]
+    );
+    await client.query(
+      `UPDATE identity_verification_erasure_jobs
+          SET status = 'processing', attempts = 1, lease_token = $2,
+              lease_expires_at = statement_timestamp() + INTERVAL '1 minute'
+        WHERE vendor_data = $1`,
+      [ambiguousVendorData, randomUUID()]
+    );
+    await client.query(
+      `INSERT INTO identity_verification_erasure_user_receipts
+         (vendor_data, attempt, instruction_id, deletion_generation, provider_deleted_count)
+       VALUES ($1, 1, $2, 1, 0)`,
+      [ambiguousVendorData, ambiguousInstruction]
+    );
+    await client.query('SAVEPOINT didit_ambiguous_reservation_blocks_completion');
+    await assert.rejects(
+      client.query(
+        `UPDATE identity_verification_erasure_jobs
+            SET status = 'completed', lease_token = NULL, lease_expires_at = NULL,
+                completed_at = statement_timestamp()
+          WHERE vendor_data = $1`,
+        [ambiguousVendorData]
+      ),
+      error => error.code === '55000'
+    );
+    await client.query('ROLLBACK TO SAVEPOINT didit_ambiguous_reservation_blocks_completion');
+    await client.query('RELEASE SAVEPOINT didit_ambiguous_reservation_blocks_completion');
+    await client.query(
+      `UPDATE identity_verification_erasure_jobs
+          SET status = 'review', lease_token = NULL, lease_expires_at = NULL,
+              last_error_code = 'didit_session_creation_reservation_ambiguous'
+        WHERE vendor_data = $1`,
+      [ambiguousVendorData]
+    );
+    await client.query(
+      `INSERT INTO privacy_recovery_operator_requeue_audit
+         (target_type, target_id, from_status, to_status, from_attempts, to_attempts,
+          actor, ticket_ref, reason)
+       VALUES ('didit_reservation', $1, 'reserved', 'reconciled', 0, 0,
+               session_user, 'PRIV-5678', 'Provider confirmed the pending create request settled')`,
+      [ambiguousReservationId]
+    );
+    await client.query(
+      `UPDATE identity_verification_session_reservations
+          SET status = 'reconciled', resolved_at = statement_timestamp()
+        WHERE id = $1`,
+      [ambiguousReservationId]
+    );
+    await client.query(
+      `INSERT INTO privacy_recovery_operator_requeue_audit
+         (target_type, target_id, from_status, to_status, from_attempts, to_attempts,
+          from_generation, to_generation, actor, ticket_ref, reason)
+       VALUES ('didit_erasure', $1, 'review', 'queued', 1, 1, 1, 2,
+               session_user, 'PRIV-5678', 'Provider confirmed the pending create request settled')`,
+      [ambiguousVendorData]
+    );
+    await client.query(
+      `UPDATE identity_verification_erasure_jobs
+          SET status = 'queued',
+              instruction_id = $2,
+              deletion_generation = 2,
+              next_attempt_at = statement_timestamp(),
+              completed_at = NULL,
+              last_error_code = NULL,
+              updated_at = statement_timestamp()
+        WHERE vendor_data = $1`,
+      [ambiguousVendorData, `vow-account-erasure:${ambiguousVendorData}:g2`]
+    );
+    const reconciledJob = await client.query(
+      `SELECT status, deletion_generation, instruction_id
+         FROM identity_verification_erasure_jobs WHERE vendor_data = $1`,
+      [ambiguousVendorData]
+    );
+    assert.deepEqual(reconciledJob.rows[0], {
+      status: 'queued',
+      deletion_generation: 2,
+      instruction_id: `vow-account-erasure:${ambiguousVendorData}:g2`
+    });
+
     const operatorFunction = await client.query(
       `SELECT to_regprocedure('public.requeue_identity_verification_erasure_job(uuid,text,text)') IS NOT NULL AS exists,
               has_function_privilege('vow_app_runtime',
