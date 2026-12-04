@@ -21,8 +21,8 @@ REVOKE UPDATE ON public.identity_verification_erasure_jobs FROM vow_app_runtime;
 GRANT SELECT, INSERT ON public.identity_verification_erasure_jobs TO vow_app_runtime;
 GRANT SELECT, UPDATE ON public.identity_verification_erasure_jobs TO vow_didit_erasure_worker;
 
-REVOKE INSERT, UPDATE ON public.identity_verification_erasure_session_receipts FROM vow_app_runtime;
-REVOKE INSERT, UPDATE ON public.identity_verification_erasure_user_receipts FROM vow_app_runtime;
+REVOKE ALL ON public.identity_verification_erasure_session_receipts FROM vow_app_runtime;
+REVOKE ALL ON public.identity_verification_erasure_user_receipts FROM vow_app_runtime;
 GRANT SELECT, INSERT, UPDATE ON public.identity_verification_erasure_session_receipts TO vow_didit_erasure_worker;
 GRANT SELECT, INSERT ON public.identity_verification_erasure_user_receipts TO vow_didit_erasure_worker;
 GRANT SELECT ON public.identity_verification_session_reservations TO vow_didit_erasure_worker;
@@ -59,7 +59,7 @@ BEGIN
       USING ERRCODE = '55000';
   END IF;
   IF OLD.status = 'completed' AND NEW.status = 'queued' THEN
-    IF NEW.last_error_code <> 'didit_session_created_during_erasure'
+    IF NEW.last_error_code IS DISTINCT FROM 'didit_session_created_during_erasure'
        OR NEW.completed_at IS NOT NULL OR NEW.lease_token IS NOT NULL
        OR NEW.lease_expires_at IS NOT NULL THEN
       RAISE EXCEPTION 'completed Didit erasure may only reopen for a late session creation'
