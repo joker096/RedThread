@@ -15,7 +15,7 @@ test('normalizes Paddle webhook snake_case and SDK camelCase envelopes', () => {
 
 test('active Premium and corrupt entitlement data block duplicate checkout', () => {
   const now = Date.parse('2026-10-30T18:00:00Z');
-  assert.equal(isPremiumEntitlementActive({ premium_lifetime: true }, now), true);
+  assert.equal(isPremiumEntitlementActive({ premium_lifetime: true }, now), false, 'legacy lifetime flags no longer grant access');
   assert.equal(isPremiumEntitlementActive({ premium_until: new Date('2026-11-01T00:00:00Z') }, now), true);
   assert.equal(isPremiumEntitlementActive({ premium_until: '2026-11-01T00:00:00Z' }, now), true);
   assert.equal(isPremiumEntitlementActive({ premium_until: '2026-10-01T00:00:00Z' }, now), false);
@@ -177,7 +177,7 @@ test('subscription updates compare source timestamps and do not bypass ordering 
   assert.equal(update.params[8], false, 'ordinary updates must not replace an established subscription ID');
   assert.equal(update.params[9], false, 'ordinary updates must not win equal-timestamp ties against a cancellation');
   assert.match(update.sql, /paddle_customer_id IS NULL OR paddle_customer_id = \$2/);
-  assert.match(update.sql, /premium_lifetime IS NOT TRUE/, 'subscription webhooks must not overwrite lifetime Premium');
+  assert.match(update.sql, /premium_lifetime = FALSE/, 'subscription webhooks must clear the legacy lifetime projection');
   assert.match(update.sql, /users\.status = 'active'/, 'subscription webhooks must not revive deleted accounts');
   assert.equal(update.params[7], '2026-10-24T20:00:00Z');
 });
@@ -368,7 +368,7 @@ test('subscription lifecycle only grants Premium for explicitly configured Vow r
   }
 });
 
-test('grants lifetime Premium only for a verified matching transaction price', async () => {
+test('converts a legacy lifetime checkout into a verified one-year fixed term', async () => {
   const { processPaddleEvent } = await import('./paddleBilling.js');
   const originalPriceId = process.env.PADDLE_PRICE_ID_LIFETIME;
   process.env.PADDLE_PRICE_ID_LIFETIME = 'pri_lifetime_test';
@@ -394,12 +394,15 @@ test('grants lifetime Premium only for a verified matching transaction price', a
       }
     });
     assert.equal(result.handled, true);
-    const update = queries.find(query => query.sql.includes('premium_lifetime = TRUE'));
-    assert.ok(update, 'expected the lifetime entitlement update');
-    assert.equal(update.params[2], 'pri_lifetime_test');
-    assert.match(update.sql, /users\.status = 'active'/, 'lifetime transactions must not revive deleted accounts');
-    assert.match(update.sql, /paddle_subscription_id IS NULL OR lower\(paddle_subscription_status\) IN \('canceled', 'completed'\)/,
-      'lifetime Premium must not detach an active subscription before cancellation/reconciliation');
+    const update = queries.find(query => query.sql.includes('INSERT INTO paddle_fixed_term_entitlements'));
+    assert.ok(update, 'expected the legacy purchase to become a fixed-term entitlement');
+    assert.deepEqual(update.params, [
+      'txn_0123456789abcdef01234567',
+      '00000000-0000-4000-8000-000000000001',
+      'lifetime',
+      '2026-11-05T12:00:00Z'
+    ]);
+    assert.match(update.sql, /INTERVAL '1 year'/, 'legacy lifetime transactions must expire within one year');
     const attemptClaim = queries.find(query =>
       query.sql.includes('SET transaction_id = $1, status = \'completed\'') &&
       query.sql.includes('status IN (\'creating\', \'pending\', \'completed\', \'reconciliation_required\')')
@@ -2788,14 +2791,14 @@ test('transaction.completed acquires the users table lock before transaction evi
       query.statement.includes('INSERT INTO paddle_transaction_events')
     );
     const userUpdateIndex = queries.findIndex(query =>
-      query.statement.includes('UPDATE users SET') && query.statement.includes('premium_lifetime = TRUE')
+      query.statement.includes('INSERT INTO paddle_fixed_term_entitlements')
     );
     assert.ok(usersTableLockIndex >= 0,
       'transaction.completed must acquire the users table lock before inserting provider evidence');
     assert.ok(ledgerIndex > usersTableLockIndex,
       'transaction evidence must follow the users table lock used by migration 183');
     assert.ok(userUpdateIndex > ledgerIndex,
-      'the completion handler still performs its entitlement update after durable transaction evidence');
+      'the fixed-term entitlement must be inserted after durable transaction evidence');
   } finally {
     if (originalLifetimePriceId === undefined) delete process.env.PADDLE_PRICE_ID_LIFETIME;
     else process.env.PADDLE_PRICE_ID_LIFETIME = originalLifetimePriceId;
