@@ -235,6 +235,10 @@ test('an absent Didit session without its privacy-erasure receipt requires opera
     limit: 1,
     env: { DIDIT_ENVIRONMENT: 'sandbox', DIDIT_API_KEY: 'test-key', DIDIT_SANDBOX_KEY_CONFIRMED: 'true' },
     fetchImpl: async (url, options) => {
+      if (options.method === 'POST') {
+        userDeleteCalled = true;
+        return { ok: true, status: 200, json: async () => ({ deleted: 1 }) };
+      }
       assert.equal(options.method, 'DELETE');
       assert.ok(new URL(url).pathname.endsWith(`/v3/session/${sessionId}/delete/`));
       return { ok: false, status: 404 };
