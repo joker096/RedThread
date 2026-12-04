@@ -31,6 +31,7 @@ test('export reads every event through a pinned watermark', async () => {
     const signedPath = 'GET\n' + parsed.pathname + parsed.search;
     const expected = createHmac('sha256', secret).update(timestamp + '.' + signedPath).digest('hex');
     assert.equal(options.headers['x-ledger-signature'], expected);
+    assert.equal(options.redirect, 'error', 'signed Ledger requests must never follow redirects to another origin');
     calls.push(parsed.search);
     if (calls.length === 1) return pageResponse([event(1)], 2, 1);
     assert.equal(parsed.searchParams.get('through'), '2');
