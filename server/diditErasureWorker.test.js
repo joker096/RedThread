@@ -184,3 +184,65 @@ test('Didit erasure defers while a fresh provider-session creation reservation i
   });
   assert.ok(poolCalls.some(call => call.sql.includes("SET status = 'queued'")));
 });
+
+
+test('an absent Didit session without its privacy-erasure receipt requires operator review', async () => {
+  const vendorData = '123e4567-e89b-42d3-a456-426614174020';
+  const sessionId = '123e4567-e89b-42d3-a456-426614174021';
+  const leaseToken = '123e4567-e89b-42d3-a456-426614174022';
+  const job = {
+    vendor_data: vendorData,
+    instruction_id: `vow-account-erasure:${vendorData}`,
+    attempts: 2,
+    lease_token: leaseToken
+  };
+  let userDeleteCalled = false;
+  const pool = {
+    async query(sql, values) {
+      if (sql.includes('WITH candidate AS')) return { rowCount: 1, rows: [job] };
+      if (sql.includes('SELECT session_id') && sql.includes('identity_verification_erasure_session_receipts')) {
+        return { rowCount: 1, rows: [{ session_id: sessionId }] };
+      }
+      if (sql.includes('SET status = $3')) {
+        assert.deepEqual(values, [
+          vendorData, leaseToken, 'review', diditErasureRetryDelayMs(2),
+          'didit_erasure_session_absent_without_template_receipt'
+        ]);
+        return { rowCount: 1, rows: [] };
+      }
+      throw new Error('unexpected Didit review query');
+    },
+    async connect() {
+      return {
+        async query(sql) {
+          if (sql.includes('pg_advisory_lock') || sql.includes('pg_advisory_unlock')) {
+            return { rowCount: 1, rows: [] };
+          }
+          if (sql.includes('SELECT 1 FROM identity_verification_erasure_jobs')) {
+            return { rowCount: 1, rows: [{ '?column?': 1 }] };
+          }
+          if (sql.includes('didit_erasure_reservation_gate')) {
+            return { rowCount: 1, rows: [{ pending_create: false }] };
+          }
+          throw new Error('unexpected Didit review connection query');
+        },
+        release() {}
+      };
+    }
+  };
+  const result = await processDiditErasureJobs({
+    pool,
+    limit: 1,
+    env: { DIDIT_ENVIRONMENT: 'sandbox', DIDIT_API_KEY: 'test-key', DIDIT_SANDBOX_KEY_CONFIRMED: 'true' },
+    fetchImpl: async (url, options) => {
+      assert.equal(options.method, 'DELETE');
+      assert.ok(new URL(url).pathname.endsWith(`/v3/session/${sessionId}/delete/`));
+      return { ok: false, status: 404 };
+    }
+  });
+  assert.deepEqual(result, {
+    claimed: 1, completed: 0, continued: 0, deferred: 0, review: 1, leaseLost: 0
+  });
+  assert.equal(userDeleteCalled, false,
+    'Didit User deletion must not run without a confirmed privacy_erasure receipt for every discovered session');
+});
