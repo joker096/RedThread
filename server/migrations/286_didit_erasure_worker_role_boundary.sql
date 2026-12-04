@@ -7,13 +7,26 @@ BEGIN
     SELECT 1 FROM pg_roles
      WHERE rolname = 'vow_didit_erasure_worker'
        AND (rolcanlogin OR rolsuper OR rolcreatedb OR rolcreaterole OR rolreplication OR rolbypassrls OR rolinherit)
+  ) OR EXISTS (
+    SELECT 1 FROM pg_auth_members
+     WHERE member = (SELECT oid FROM pg_roles WHERE rolname = 'vow_didit_erasure_worker')
+  ) OR EXISTS (
+    SELECT 1 FROM pg_class
+     WHERE relowner = (SELECT oid FROM pg_roles WHERE rolname = 'vow_didit_erasure_worker')
+  ) OR EXISTS (
+    SELECT 1 FROM pg_namespace
+     WHERE nspowner = (SELECT oid FROM pg_roles WHERE rolname = 'vow_didit_erasure_worker')
+  ) OR EXISTS (
+    SELECT 1 FROM pg_proc
+     WHERE proowner = (SELECT oid FROM pg_roles WHERE rolname = 'vow_didit_erasure_worker')
   ) THEN
-    RAISE EXCEPTION 'vow_didit_erasure_worker role has unsafe attributes';
+    RAISE EXCEPTION 'vow_didit_erasure_worker role has unsafe attributes, memberships or ownership';
   END IF;
 END;
 $role$;
 
 GRANT USAGE ON SCHEMA public TO vow_didit_erasure_worker;
+REVOKE CREATE ON SCHEMA public FROM vow_didit_erasure_worker;
 
 -- The API may enqueue and inspect an obligation, but cannot mark it complete
 -- or rewrite retry/receipt state. Only the isolated provider worker may advance it.
