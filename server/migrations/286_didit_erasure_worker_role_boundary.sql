@@ -94,7 +94,7 @@ BEGIN
        AND NEW.lease_token IS NULL AND NEW.lease_expires_at IS NULL
        AND NEW.attempts = OLD.attempts
        AND NEW.deletion_generation = OLD.deletion_generation + 1
-       AND NEW.sessions_deleted = OLD.sessions_deleted
+       AND NEW.sessions_deleted = 0
        AND NEW.instruction_id = 'vow-account-erasure:' || NEW.vendor_data::text || ':g' || NEW.deletion_generation::text
        AND NEW.vendor_data = OLD.vendor_data THEN
       RETURN NEW;
