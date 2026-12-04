@@ -4206,10 +4206,12 @@ test('auth API supports registration, session lookup, logout and login', {
     // making a live Didit request; the job trigger enforces the same receipt
     // and absence preconditions as the production worker.
     const diditLeaseToken = randomUUID();
+    const diditProviderSessionId = randomUUID();
     await giftTestDb.query(
       `UPDATE identity_verification_session_reservations
-          SET status = 'created' WHERE user_id = $1`,
-      [diditPendingDeletionUser.user.id]
+          SET status = 'created', provider_session_id = $2
+        WHERE user_id = $1`,
+      [diditPendingDeletionUser.user.id, diditProviderSessionId]
     );
     await giftTestDb.query(
       `UPDATE identity_verification_erasure_jobs
@@ -4238,6 +4240,16 @@ test('auth API supports registration, session lookup, logout and login', {
     });
     assert.equal(diditRetriedDelete.status, 204,
       'account deletion can finish only after the durable Didit erasure job is completed');
+    const retainedDiditReservation = await giftTestDb.query(
+      `SELECT status, provider_session_id
+         FROM identity_verification_session_reservations
+        WHERE user_id = $1`,
+      [diditPendingDeletionUser.user.id]
+    );
+    assert.deepEqual(retainedDiditReservation.rows[0], {
+      status: 'created',
+      provider_session_id: diditProviderSessionId
+    }, 'the account tombstone retains provider reservation evidence instead of deleting its locator');
 
     // Account deletion must not erase the only database reference to encrypted
     // identity video while the private-media purge has not been confirmed.
