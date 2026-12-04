@@ -80,7 +80,7 @@ SELECT public.requeue_identity_verification_erasure_job(
 );
 ```
 
-The function acquires the same per-account advisory lock, appends an immutable row to `privacy_recovery_operator_requeue_audit`, and resets only retry state. The runtime login cannot execute this function or fabricate the audit. Never requeue a regulatory hold until Didit has confirmed it is cleared.
+The function acquires the same per-account advisory lock, appends an immutable row to `privacy_recovery_operator_requeue_audit`, and requeues without resetting the monotonic attempt counter or changing provider identity/receipts. The runtime login cannot execute this function or fabricate the audit. Never requeue a regulatory hold until Didit has confirmed it is cleared.
 
 ## Provider verification documents
 
