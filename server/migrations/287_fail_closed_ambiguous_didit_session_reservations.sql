@@ -231,6 +231,8 @@ GRANT EXECUTE ON FUNCTION public.reconcile_didit_session_creation_reservations(U
 CREATE OR REPLACE FUNCTION public.guard_didit_erasure_completion_has_no_ambiguous_reservations()
 RETURNS trigger
 LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = pg_catalog, public
 AS $completion_guard$
 BEGIN
   IF NEW.status = 'completed' AND OLD.status <> 'completed'
@@ -246,6 +248,11 @@ BEGIN
   RETURN NEW;
 END;
 $completion_guard$;
+
+ALTER FUNCTION public.guard_didit_erasure_completion_has_no_ambiguous_reservations()
+  OWNER TO vow_privacy_recovery_requeue_executor;
+REVOKE ALL ON FUNCTION public.guard_didit_erasure_completion_has_no_ambiguous_reservations()
+  FROM PUBLIC;
 
 DROP TRIGGER IF EXISTS didit_erasure_completion_requires_resolved_reservations
   ON public.identity_verification_erasure_jobs;
