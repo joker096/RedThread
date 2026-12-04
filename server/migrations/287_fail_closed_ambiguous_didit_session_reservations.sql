@@ -130,11 +130,10 @@ GRANT UPDATE (status, provider_session_id, resolved_at)
 
 GRANT SELECT, UPDATE ON public.identity_verification_session_reservations
   TO vow_privacy_recovery_requeue_executor;
+GRANT USAGE, CREATE ON SCHEMA public TO vow_privacy_recovery_requeue_executor;
 ALTER FUNCTION public.guard_identity_verification_session_reservation_lifecycle()
   OWNER TO vow_privacy_recovery_requeue_executor;
 REVOKE ALL ON FUNCTION public.guard_identity_verification_session_reservation_lifecycle() FROM PUBLIC;
-REVOKE CREATE ON SCHEMA public FROM vow_privacy_recovery_requeue_executor;
-
 CREATE OR REPLACE FUNCTION public.reconcile_didit_session_creation_reservations(
   p_vendor_data UUID, p_ticket_ref TEXT, p_reason TEXT
 )
@@ -253,6 +252,7 @@ ALTER FUNCTION public.guard_didit_erasure_completion_has_no_ambiguous_reservatio
   OWNER TO vow_privacy_recovery_requeue_executor;
 REVOKE ALL ON FUNCTION public.guard_didit_erasure_completion_has_no_ambiguous_reservations()
   FROM PUBLIC;
+REVOKE CREATE ON SCHEMA public FROM vow_privacy_recovery_requeue_executor;
 
 DROP TRIGGER IF EXISTS didit_erasure_completion_requires_resolved_reservations
   ON public.identity_verification_erasure_jobs;
