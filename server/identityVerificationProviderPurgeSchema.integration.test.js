@@ -293,11 +293,19 @@ test('Didit erasure jobs and provider receipts survive without a users foreign k
 
     const knownCreatedSessionId = randomUUID();
     const generationTwoInstruction = `vow-account-erasure:${ambiguousVendorData}:g2`;
+    const knownCreatedReservationId = randomUUID();
     await client.query(
       `INSERT INTO identity_verification_session_reservations
-         (id, user_id, environment, status, provider_session_id)
-       VALUES ($1, $2, 'sandbox', 'created', $3)`,
-      [randomUUID(), ambiguousVendorData, knownCreatedSessionId]
+         (id, user_id, environment, status)
+       VALUES ($1, $2, 'sandbox', 'reserved')`,
+      [knownCreatedReservationId, ambiguousVendorData]
+    );
+    await client.query(
+      `UPDATE identity_verification_session_reservations
+          SET status = 'created', provider_session_id = $2,
+              provider_confirmed_at = statement_timestamp()
+        WHERE id = $1`,
+      [knownCreatedReservationId, knownCreatedSessionId]
     );
     await client.query(
       `UPDATE identity_verification_erasure_jobs
