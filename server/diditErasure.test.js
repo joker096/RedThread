@@ -130,7 +130,8 @@ test('Didit session deletion always requests privacy_erasure and validates the p
   assert.equal(request.options.headers['Idempotency-Key'], 'didit-session-erasure:' + sessionA);
   assert.deepEqual(result, {
     alreadyAbsent: false, sessionId: sessionA,
-    faceRetentionOutcome: 'deleted', deletedChildVerifications: 0
+    faceRetentionOutcome: 'deleted', biometricTemplateUuidIsNull: true,
+    biometricTemplateExpiresAtIsNull: true, deletedChildVerifications: 0
   });
 });
 
