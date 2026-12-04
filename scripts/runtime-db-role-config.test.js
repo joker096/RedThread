@@ -101,6 +101,7 @@ test('ambiguous Didit create reservations require audited operator reconciliatio
   const runtimeLoginProvision = await readFile(new URL('scripts/provision-runtime-database-login.sql', root), 'utf8');
   assert.ok(runtimeLoginProvision.includes("has_table_privilege('vow_app_runtime_login',"));
   assert.ok(runtimeLoginProvision.includes("'public.identity_verification_session_reservations', 'DELETE'"));
+  assert.ok(runtimeLoginProvision.includes("'public.identity_verification_erasure_jobs', 'DELETE'"));
   assert.ok(runtimeLoginProvision.includes("'public.identity_verification_session_reservations', 'user_id', 'UPDATE'"));
   assert.ok(runtimeLoginProvision.includes("'public.identity_verification_session_reservations', 'id', 'UPDATE'"));
   assert.ok(runtimeLoginProvision.includes("'public.identity_verification_session_reservations', 'created_at', 'UPDATE'"));
