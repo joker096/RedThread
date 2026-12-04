@@ -90,7 +90,13 @@ test('ambiguous Didit create reservations require audited operator reconciliatio
   assert.ok(migration.includes("created_at <= statement_timestamp() - INTERVAL '60 seconds'"));
   assert.ok(migration.includes('REVOKE DELETE, TRUNCATE, REFERENCES, TRIGGER, UPDATE'));
   assert.ok(migration.includes('identity_verification_session_reservations FROM vow_app_runtime'));
+  assert.ok(migration.includes('vow_app_runtime_login is not provisioned yet'));
+  assert.ok(migration.includes("has_column_privilege(login_oid, 'public.identity_verification_session_reservations', 'status', 'UPDATE')"));
   assert.ok(operatorProvision.includes('identity_verification_session_reservations'));
+  const runtimeLoginProvision = await readFile(new URL('scripts/provision-runtime-database-login.sql', root), 'utf8');
+  assert.ok(runtimeLoginProvision.includes("has_table_privilege('vow_app_runtime_login',"));
+  assert.ok(runtimeLoginProvision.includes("'public.identity_verification_session_reservations', 'DELETE'"));
+  assert.ok(runtimeLoginProvision.includes("'public.identity_verification_session_reservations', 'user_id', 'UPDATE'"));
 });
 
 test('API startup validates L3 storage with the versioned keyring, not only the legacy key', async () => {
