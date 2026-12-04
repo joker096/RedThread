@@ -141,6 +141,7 @@ test('Didit erasure jobs and provider receipts survive without a users foreign k
          has_table_privilege('vow_app_runtime', 'public.identity_verification_erasure_jobs', 'UPDATE') AS api_can_complete,
          has_column_privilege('vow_app_runtime', 'public.identity_verification_erasure_jobs', 'status', 'UPDATE') AS api_can_reopen_late_session,
          has_column_privilege('vow_app_runtime', 'public.identity_verification_erasure_jobs', 'deletion_generation', 'UPDATE') AS api_can_advance_generation,
+         has_column_privilege('vow_app_runtime', 'public.identity_verification_erasure_jobs', 'instruction_id', 'UPDATE') AS api_can_advance_instruction_id,
          has_column_privilege('vow_app_runtime', 'public.identity_verification_erasure_jobs', 'attempts', 'UPDATE') AS api_can_rewrite_attempts,
          has_table_privilege('vow_didit_erasure_worker', 'public.identity_verification_erasure_jobs', 'UPDATE') AS worker_can_advance,
          has_table_privilege('vow_app_runtime', 'public.identity_verification_erasure_session_receipts', 'INSERT') AS api_can_forge_session_receipt,
@@ -152,6 +153,7 @@ test('Didit erasure jobs and provider receipts survive without a users foreign k
     assert.equal(workerBoundary.rows[0]?.api_can_complete, false);
     assert.equal(workerBoundary.rows[0]?.api_can_reopen_late_session, true);
     assert.equal(workerBoundary.rows[0]?.api_can_advance_generation, true);
+    assert.equal(workerBoundary.rows[0]?.api_can_advance_instruction_id, true);
     assert.equal(workerBoundary.rows[0]?.api_can_rewrite_attempts, false);
     assert.equal(workerBoundary.rows[0]?.worker_can_advance, true);
     assert.equal(workerBoundary.rows[0]?.api_can_forge_session_receipt, false);
