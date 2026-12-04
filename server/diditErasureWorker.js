@@ -130,11 +130,15 @@ async function processClaimedJob(pool, job, {
             SET status = 'provider_accepted',
                 provider_response_received = TRUE,
                 face_retention_outcome = $3,
-                already_absent = $4,
-                deleted_child_verifications = $5
+                biometric_template_uuid_is_null = $4,
+                biometric_template_expires_at_is_null = $5,
+                already_absent = $6,
+                deleted_child_verifications = $7
           WHERE vendor_data = $1 AND session_id = $2
             AND status = 'requested'`,
         [job.vendor_data, sessionId, receipt.faceRetentionOutcome ?? null,
+          receipt.biometricTemplateUuidIsNull ?? null,
+          receipt.biometricTemplateExpiresAtIsNull ?? null,
           receipt.alreadyAbsent === true, receipt.deletedChildVerifications ?? 0]
       );
     }
