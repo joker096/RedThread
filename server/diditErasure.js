@@ -173,6 +173,8 @@ export async function deleteDiditSessionForErasure({
       !['deleted', 'none'].includes(body?.face_retention_outcome) ||
       !Object.prototype.hasOwnProperty.call(body, 'biometric_template_uuid') ||
       body.biometric_template_uuid !== null ||
+      !Object.prototype.hasOwnProperty.call(body, 'biometric_template_expires_at') ||
+      body.biometric_template_expires_at !== null ||
       (body?.deleted_child_verifications != null &&
         (!Number.isSafeInteger(body.deleted_child_verifications) || body.deleted_child_verifications < 0))) {
     throw new DiditErasureError('didit_erasure_delete_receipt_invalid');
