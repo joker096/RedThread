@@ -135,6 +135,29 @@ test('Didit session deletion always requests privacy_erasure and validates the p
   });
 });
 
+test('Didit privacy erasure accepts documented no-linked-User outcome only with null template evidence', async () => {
+  const result = await deleteDiditSessionForErasure({
+    sessionId: sessionA,
+    instructionId: 'ticket-no-linked-user',
+    idempotencyKey: 'key-no-linked-user',
+    env,
+    fetchImpl: async () => ({
+      ok: true,
+      status: 200,
+      json: async () => ({
+        session_id: sessionA,
+        face_retention_outcome: 'ineligible_no_vendor_user',
+        biometric_template_uuid: null,
+        biometric_template_expires_at: null,
+        deleted_child_verifications: 0
+      })
+    })
+  });
+  assert.equal(result.faceRetentionOutcome, 'ineligible_no_vendor_user');
+  assert.equal(result.biometricTemplateUuidIsNull, true);
+  assert.equal(result.biometricTemplateExpiresAtIsNull, true);
+});
+
 test('Didit session deletion rejects a receipt with an inconsistent biometric expiry', async () => {
   await assert.rejects(
     deleteDiditSessionForErasure({
