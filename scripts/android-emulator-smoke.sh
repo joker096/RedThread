@@ -4,6 +4,9 @@ set -Eeuo pipefail
 LOG_FILE="android-emulator-logcat.txt"
 capture_logcat() {
   adb logcat -d -t 5000 > "$LOG_FILE" 2>/dev/null || true
+  # Keep a visual artifact alongside logcat so a foreground Activity with a
+  # blank WebView cannot be mistaken for a successfully rendered application.
+  adb exec-out screencap -p > android-emulator-screen.png 2>/dev/null || true
 }
 finish() {
   local status=$?
