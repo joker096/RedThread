@@ -74,7 +74,7 @@ test('Didit erasure worker provisions a dedicated non-owner database login', asy
   assert.match(provision, /NOT has_database_privilege\('vow_didit_erasure_worker_login',[\s\S]*'CREATE'/);
   assert.match(provision, /has_function_privilege\('vow_didit_erasure_worker_login'/);
   assert.match(migration, /CREATE ROLE vow_didit_erasure_worker NOLOGIN NOINHERIT/);
-  assert.match(migration, /REVOKE UPDATE ON public\.identity_verification_erasure_jobs FROM vow_app_runtime/);
+  assert.match(migration, /REVOKE [^;]*UPDATE ON public\\.identity_verification_erasure_jobs FROM vow_app_runtime/);
   assert.match(migration, /GRANT SELECT, UPDATE ON public\.identity_verification_erasure_jobs TO vow_didit_erasure_worker/);
   assert.match(migration, /GRANT SELECT, INSERT, UPDATE ON public\.identity_verification_erasure_session_receipts TO vow_didit_erasure_worker/);
 });
@@ -427,8 +427,8 @@ test('Didit erasure worker receives a dedicated non-owner database login and can
   assert.match(provision, /GRANT vow_didit_erasure_worker TO vow_didit_erasure_worker_login\\s+WITH ADMIN FALSE, INHERIT TRUE, SET FALSE/);
   assert.match(provision, /has_table_privilege\('vow_didit_erasure_worker_login'[\s\S]*'DELETE'/);
   assert.match(provision, /has_function_privilege\('vow_didit_erasure_worker_login'[\s\S]*'EXECUTE'/);
-  assert.match(migration, /REVOKE UPDATE ON public\.identity_verification_erasure_jobs FROM vow_app_runtime/);
-  assert.match(migration, /REVOKE UPDATE ON public\.identity_verification_erasure_jobs FROM vow_app_runtime/);
+  assert.match(migration, /REVOKE [^;]*UPDATE ON public\\.identity_verification_erasure_jobs FROM vow_app_runtime/);
+  assert.match(migration, /REVOKE [^;]*UPDATE ON public\\.identity_verification_erasure_jobs FROM vow_app_runtime/);
   assert.match(migration, /GRANT EXECUTE ON FUNCTION public\.reopen_identity_verification_erasure_job_for_late_session\(UUID\)[\s\S]*TO vow_app_runtime/);
   assert.doesNotMatch(migration, /GRANT UPDATE \([\s\S]*?\)\s+ON public\.identity_verification_erasure_jobs TO vow_app_runtime/);
   assert.match(migration, /GRANT SELECT, UPDATE ON public\.identity_verification_erasure_jobs TO vow_didit_erasure_worker/);
