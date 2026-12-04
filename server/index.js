@@ -1120,7 +1120,7 @@ async function femaleExposurePolicyChangedAtCommit(client, user, snapshot) {
 
 function requirePaidFeatures(req, res, next) {
   // Men retain the current free access model. Safety, account settings, and reports are never paywalled.
-  if (req.authUser.gender !== 'female' || req.authUser.premium_lifetime === true) return next();
+  if (req.authUser.gender !== 'female') return next();
   const trialEndsAt = req.authUser.female_trial_ends_at ? new Date(req.authUser.female_trial_ends_at).getTime() : 0;
   const premiumUntil = req.authUser.premium_until ? new Date(req.authUser.premium_until).getTime() : 0;
   const now = Date.now();
@@ -2264,8 +2264,8 @@ app.delete('/api/account', validateRequestOrigin, requireSession, async (req, re
             WHERE user_id = $1
               AND (
                 status IN ('creating', 'pending', 'reconciliation_required')
-                OR (status = 'completed' AND plan <> 'lifetime')
-                OR (status = 'linked' AND plan <> 'lifetime' AND NOT EXISTS (
+                OR (status = 'completed' AND plan NOT IN ('lifetime', '12months'))
+                OR (status = 'linked' AND plan NOT IN ('lifetime', '12months') AND NOT EXISTS (
                   SELECT 1 FROM users u
                    WHERE u.id = $1 AND u.paddle_subscription_id IS NOT NULL
                 ))
@@ -2282,7 +2282,7 @@ app.delete('/api/account', validateRequestOrigin, requireSession, async (req, re
         if ((current.paddle_subscription_id &&
               !['canceled', 'completed'].includes(currentSubscriptionStatus)) ||
             (currentSubscriptionStatus && !['canceled', 'completed'].includes(currentSubscriptionStatus)) ||
-            (current.premium_lifetime !== true && currentPremiumUntil !== null &&
+            (currentPremiumUntil !== null &&
               (!Number.isFinite(currentPremiumUntil) || currentPremiumUntil > Date.now()))) {
           throw new Error('account_deletion_billing_state_changed_retry');
         }
@@ -2602,7 +2602,6 @@ app.get('/api/profiles/search', requireSession, async (req, res) => {
            AND issued.profile_user_id = p.user_id
            AND issued.exposure_date = $12::date
            AND quota_actor.status = 'active'
-           AND quota_actor.premium_lifetime IS NOT TRUE
            AND COALESCE(quota_actor.premium_until <= statement_timestamp(), TRUE)
            AND COALESCE(quota_actor.female_trial_ends_at <= statement_timestamp(), TRUE)
        ) THEN 0 ELSE 1 END,
@@ -7992,8 +7991,7 @@ app.post('/api/ads/events', validateRequestOrigin, requireSession, profileAction
       return res.status(401).json({ error: 'account_not_active' });
     }
     const user = account.rows[0];
-    const hasPremium = Boolean(user.premium_lifetime) ||
-      (user.premium_until && new Date(user.premium_until).getTime() > Date.now());
+    const hasPremium = Boolean(user.premium_until && new Date(user.premium_until).getTime() > Date.now());
     if (hasPremium) {
       await client.query('ROLLBACK');
       return res.status(403).json({ error: 'ads_disabled_for_premium' });
