@@ -109,6 +109,20 @@ test('Didit erasure jobs and provider receipts survive without a users foreign k
         WHERE vendor_data = $1`,
       [vendorData]
     );
+    const lateSessionReservationId = randomUUID();
+    await client.query(
+      `INSERT INTO identity_verification_session_reservations
+         (user_id, environment, status)
+       VALUES ($1, 'sandbox', 'reserved')`,
+      [vendorData]
+    );
+    await client.query(
+      `UPDATE identity_verification_session_reservations
+          SET status = 'created', provider_session_id = $2,
+              provider_confirmed_at = statement_timestamp()
+        WHERE user_id = $1 AND status = 'reserved'`,
+      [vendorData, lateSessionReservationId]
+    );
     const reopened = await client.query(
       'SELECT public.reopen_identity_verification_erasure_job_for_late_session($1) AS reopened',
       [vendorData]
