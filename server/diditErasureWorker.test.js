@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  DIDIT_ERASURE_MAX_ATTEMPTS,
+  DIDIT_ERASURE_BACKOFF_CAP_ATTEMPT,
   diditErasureRetryDelayMs,
   processDiditErasureJobs
 } from './diditErasureWorker.js';
@@ -9,7 +9,7 @@ import {
 test('Didit erasure retry delay is bounded exponential backoff', () => {
   assert.equal(diditErasureRetryDelayMs(1), 30_000);
   assert.equal(diditErasureRetryDelayMs(2), 60_000);
-  assert.equal(diditErasureRetryDelayMs(DIDIT_ERASURE_MAX_ATTEMPTS), 60 * 60_000);
+  assert.equal(diditErasureRetryDelayMs(DIDIT_ERASURE_BACKOFF_CAP_ATTEMPT), 60 * 60_000);
   assert.throws(() => diditErasureRetryDelayMs(0), /outside the supported range/);
 });
 
