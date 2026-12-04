@@ -26,6 +26,19 @@ test('Didit erasure jobs and provider receipts survive without a users foreign k
        VALUES ($1, $2, $3, 'requested')`,
       [vendorData, sessionId, instructionId]
     );
+    await client.query('SAVEPOINT didit_absence_without_receipt');
+    await assert.rejects(
+      client.query(
+        `UPDATE identity_verification_erasure_session_receipts
+            SET status = 'absence_verified', absence_verified_at = statement_timestamp()
+          WHERE vendor_data = $1 AND session_id = $2`,
+        [vendorData, sessionId]
+      ),
+      error => error.code === '23514'
+    );
+    await client.query('ROLLBACK TO SAVEPOINT didit_absence_without_receipt');
+    await client.query('RELEASE SAVEPOINT didit_absence_without_receipt');
+
     await client.query(
       `UPDATE identity_verification_erasure_session_receipts
           SET status = 'provider_accepted', provider_response_received = TRUE,
