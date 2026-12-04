@@ -61,7 +61,8 @@ async function updateJob(pool, job, sql, values = []) {
 async function deleteAndRecordDiditSession(pool, job, sessionId, { env, fetchImpl }) {
   const prior = await pool.query(
     `SELECT status, provider_response_received, face_retention_outcome,
-            biometric_template_uuid_is_null, biometric_template_expires_at_is_null
+            biometric_template_uuid_is_null, biometric_template_expires_at_is_null,
+            deleted_child_verifications
        FROM identity_verification_erasure_session_receipts
       WHERE vendor_data = $1 AND deletion_generation = $2 AND session_id = $3
         AND instruction_id = $4`,
@@ -87,6 +88,48 @@ async function deleteAndRecordDiditSession(pool, job, sessionId, { env, fetchImp
       code: 'didit_erasure_session_receipt_state_invalid',
       requiresReview: true
     });
+  }
+  const historicalReceipt = await pool.query(
+    `SELECT deletion_generation, status, provider_response_received, face_retention_outcome,
+            biometric_template_uuid_is_null, biometric_template_expires_at_is_null,
+            deleted_child_verifications
+       FROM identity_verification_erasure_session_receipts
+      WHERE vendor_data = $1 AND session_id = $2 AND deletion_generation <> $3
+      ORDER BY deletion_generation DESC
+      LIMIT 1`,
+    [job.vendor_data, sessionId, job.deletion_generation]
+  );
+  const historical = historicalReceipt.rows[0];
+  if (historical?.status === 'absence_verified') {
+    throw Object.assign(new Error('didit_erasure_session_reappeared_after_absence_verification'), {
+      code: 'didit_erasure_session_reappeared_after_absence_verification',
+      requiresReview: true
+    });
+  }
+  if (historical?.status === 'provider_accepted' &&
+      historical.provider_response_received === true &&
+      ['deleted', 'none', 'ineligible_no_vendor_user'].includes(historical.face_retention_outcome) &&
+      historical.biometric_template_uuid_is_null === true &&
+      historical.biometric_template_expires_at_is_null === true &&
+      Number.isInteger(historical.deleted_child_verifications)) {
+    const carried = await pool.query(
+      `UPDATE identity_verification_erasure_session_receipts
+          SET status = 'provider_accepted',
+              provider_response_received = TRUE,
+              face_retention_outcome = $4,
+              biometric_template_uuid_is_null = $5,
+              biometric_template_expires_at_is_null = $6,
+              deleted_child_verifications = $7
+        WHERE vendor_data = $1 AND deletion_generation = $2 AND session_id = $3
+          AND status = 'requested' AND provider_response_received = FALSE`,
+      [job.vendor_data, job.deletion_generation, sessionId, historical.face_retention_outcome,
+        historical.biometric_template_uuid_is_null, historical.biometric_template_expires_at_is_null,
+        historical.deleted_child_verifications]
+    );
+    if (carried.rowCount !== 1) throw new Error('didit_erasure_historical_receipt_carry_forward_conflict');
+    // Reuse the durable provider acceptance, then independently verify absence
+    // against the provider list for this generation without a duplicate DELETE.
+    return;
   }
   const receipt = await deleteDiditSessionForErasure({
     sessionId,
