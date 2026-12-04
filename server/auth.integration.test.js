@@ -4223,6 +4223,28 @@ test('auth API supports registration, session lookup, logout and login', {
       [diditPendingDeletionUser.user.id, diditLeaseToken]
     );
     await giftTestDb.query(
+      `INSERT INTO identity_verification_erasure_session_receipts
+         (vendor_data, session_id, instruction_id, deletion_generation, status)
+       VALUES ($1, $2, $3, 1, 'requested')`,
+      [diditPendingDeletionUser.user.id, diditProviderSessionId, diditJob.rows[0].instruction_id]
+    );
+    await giftTestDb.query(
+      `UPDATE identity_verification_erasure_session_receipts
+          SET status = 'provider_accepted', provider_response_received = TRUE,
+              face_retention_outcome = 'deleted',
+              biometric_template_uuid_is_null = TRUE,
+              biometric_template_expires_at_is_null = TRUE,
+              deleted_child_verifications = 0
+        WHERE vendor_data = $1 AND session_id = $2`,
+      [diditPendingDeletionUser.user.id, diditProviderSessionId]
+    );
+    await giftTestDb.query(
+      `UPDATE identity_verification_erasure_session_receipts
+          SET status = 'absence_verified', absence_verified_at = statement_timestamp()
+        WHERE vendor_data = $1 AND session_id = $2`,
+      [diditPendingDeletionUser.user.id, diditProviderSessionId]
+    );
+    await giftTestDb.query(
       `INSERT INTO identity_verification_erasure_user_receipts
          (vendor_data, attempt, instruction_id, deletion_generation, provider_deleted_count)
        VALUES ($1, 1, $2, 1, 0)`,
