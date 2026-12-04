@@ -36,6 +36,8 @@ test('Docker database network is isolated from the public web proxy container', 
   assert.match(diditErasureWorker, /read_only: true/);
   assert.match(diditErasureWorker, /DIDIT_ENVIRONMENT/);
   assert.match(diditErasureWorker, /DIDIT_API_KEY/);
+  assert.match(diditErasureWorker, /VOW_DIDIT_ERASURE_DATABASE_URL/);
+  assert.doesNotMatch(diditErasureWorker, /VOW_RUNTIME_DATABASE_URL/);
   assert.match(diditErasureWorker, /DIDIT_ERASURE_BATCH_SIZE/);
   assert.match(diditErasureWorker, /process-didit-erasure.js/);
   assert.match(diditErasureWorker, /sleep 30/);
