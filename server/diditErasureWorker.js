@@ -110,7 +110,6 @@ async function processClaimedJob(pool, job, {
     const sessions = await listDiditSessionsForErasure({
       vendorData: job.vendor_data, env, fetchImpl
     });
-    let deletedNow = 0;
     for (const sessionId of sessions.slice(0, sessionBatchSize)) {
       await pool.query(
         `INSERT INTO identity_verification_erasure_session_receipts
@@ -138,7 +137,6 @@ async function processClaimedJob(pool, job, {
         [job.vendor_data, sessionId, receipt.faceRetentionOutcome ?? null,
           receipt.alreadyAbsent === true, receipt.deletedChildVerifications ?? 0]
       );
-      if (!receipt.alreadyAbsent) deletedNow += 1;
     }
 
     const remaining = await listDiditSessionsForErasure({
@@ -157,10 +155,17 @@ async function processClaimedJob(pool, job, {
         `UPDATE identity_verification_erasure_jobs
             SET status = 'queued', lease_token = NULL, lease_expires_at = NULL,
                 next_attempt_at = statement_timestamp(),
-                sessions_deleted = sessions_deleted + $3,
+                sessions_deleted = (
+                  SELECT COUNT(*)::int
+                    FROM identity_verification_erasure_session_receipts receipt
+                   WHERE receipt.vendor_data = $1
+                     AND receipt.instruction_id = $3
+                     AND receipt.provider_response_received = TRUE
+                     AND receipt.already_absent = FALSE
+                ),
                 updated_at = statement_timestamp()
           WHERE vendor_data = $1 AND status = 'processing' AND lease_token = $2`,
-        [deletedNow]);
+        [job.instruction_id]);
       return stored ? 'continued' : 'lease_lost';
     }
 
@@ -193,10 +198,17 @@ async function processClaimedJob(pool, job, {
       `UPDATE identity_verification_erasure_jobs
           SET status = 'completed', lease_token = NULL, lease_expires_at = NULL,
               next_attempt_at = statement_timestamp(), completed_at = statement_timestamp(),
-              sessions_deleted = sessions_deleted + $3,
+              sessions_deleted = (
+                SELECT COUNT(*)::int
+                  FROM identity_verification_erasure_session_receipts receipt
+                 WHERE receipt.vendor_data = $1
+                   AND receipt.instruction_id = $3
+                   AND receipt.provider_response_received = TRUE
+                   AND receipt.already_absent = FALSE
+              ),
               last_error_code = NULL, updated_at = statement_timestamp()
         WHERE vendor_data = $1 AND status = 'processing' AND lease_token = $2`,
-      [deletedNow]);
+      [job.instruction_id]);
     return completed ? 'completed' : 'lease_lost';
   } catch (error) {
     const attempts = Number(job.attempts) || 1;
