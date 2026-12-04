@@ -317,3 +317,22 @@ test('migrated runtime role is DML-only and receives default privileges', {
     await client.end();
   }
 });
+
+
+test('Didit erasure worker receives a dedicated non-owner database login and cannot touch unrelated data', async () => {
+  const provision = await readFile(new URL('scripts/provision-didit-erasure-worker-login.sql', root), 'utf8');
+  const migration = await readFile(new URL('server/migrations/286_didit_erasure_worker_role_boundary.sql', root), 'utf8');
+  const compose = await readFile(new URL('compose.yaml', root), 'utf8');
+  assert.match(provision, /CREATE ROLE vow_didit_erasure_worker_login LOGIN INHERIT NOSUPERUSER/);
+  assert.match(provision, /GRANT vow_didit_erasure_worker TO vow_didit_erasure_worker_login WITH ADMIN FALSE, INHERIT TRUE, SET FALSE/);
+  assert.match(provision, /has_table_privilege\('vow_didit_erasure_worker_login'[\s\S]*'DELETE'/);
+  assert.match(provision, /has_function_privilege\('vow_didit_erasure_worker_login'[\s\S]*'EXECUTE'/);
+  assert.match(migration, /REVOKE UPDATE ON public\.identity_verification_erasure_jobs FROM vow_app_runtime/);
+  assert.match(migration, /GRANT UPDATE \(status, completed_at, next_attempt_at, last_error_code, updated_at\)/);
+  assert.match(migration, /GRANT SELECT, UPDATE ON public\.identity_verification_erasure_jobs TO vow_didit_erasure_worker/);
+  assert.match(migration, /new Didit erasure obligations must begin in queued state/);
+  assert.match(migration, /API runtime may only reopen a completed Didit erasure for a late session creation/);
+  const diditService = compose.split('  didit-erasure:\\n')[1]?.split('\\n  ')[0] || '';
+  assert.match(diditService, /VOW_DIDIT_ERASURE_DATABASE_URL/);
+  assert.doesNotMatch(diditService, /VOW_RUNTIME_DATABASE_URL/);
+});
