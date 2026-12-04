@@ -54,7 +54,7 @@ test('Didit erasure deletes every listed session, verifies absence, then deletes
   let listed = 0;
   const calls = [];
   const pool = {
-    async query(sql) {
+    async query(sql, values) {
       calls.push(sql);
       if (sql.includes('WITH candidate AS')) return { rowCount: 1, rows: [job] };
       if (sql.includes('identity_verification_erasure_session_receipts')) {
