@@ -105,16 +105,25 @@ test('Didit erasure jobs and provider receipts survive without a users foreign k
     await client.query('ROLLBACK TO SAVEPOINT didit_job_delete_guard');
     await client.query('RELEASE SAVEPOINT didit_job_delete_guard');
 
+    const reviewVendorData = randomUUID();
+    const reviewInstructionId = 'vow-review-fixture:' + randomUUID();
     await client.query(
-      `INSERT INTO identity_verification_erasure_jobs
-         (vendor_data, instruction_id, status, last_error_code)
-       VALUES ($1, $2, 'review', 'didit_erasure_regulatory_hold')`,
-      [randomUUID(), 'vow-review-fixture:' + randomUUID()]
+      `INSERT INTO identity_verification_erasure_jobs (vendor_data, instruction_id)
+       VALUES ($1, $2)`,
+      [reviewVendorData, reviewInstructionId]
     );
-    const reviewVendorData = (await client.query(
+    await client.query(
+      `UPDATE identity_verification_erasure_jobs
+          SET status = 'review', last_error_code = 'didit_erasure_regulatory_hold'
+        WHERE vendor_data = $1`,
+      [reviewVendorData]
+    );
+    const reviewJob = await client.query(
       `SELECT vendor_data FROM identity_verification_erasure_jobs
-        WHERE instruction_id LIKE 'vow-review-fixture:%' ORDER BY created_at DESC LIMIT 1`
-    )).rows[0].vendor_data;
+        WHERE instruction_id = $1`,
+      [reviewInstructionId]
+    );
+    assert.equal(reviewJob.rowCount, 1);
     await client.query('SAVEPOINT didit_review_requires_audit');
     await assert.rejects(
       client.query(
