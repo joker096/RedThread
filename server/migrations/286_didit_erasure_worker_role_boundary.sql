@@ -46,6 +46,7 @@ CREATE OR REPLACE VIEW public.didit_erasure_reservation_gate
     FROM public.identity_verification_session_reservations
    WHERE status = 'reserved';
 GRANT SELECT ON public.didit_erasure_reservation_gate TO vow_didit_erasure_worker;
+REVOKE ALL ON public.didit_erasure_reservation_gate FROM PUBLIC, vow_app_runtime;
 REVOKE SELECT ON public.identity_verification_session_reservations FROM vow_didit_erasure_worker;
 GRANT SELECT ON public.identity_verification_erasure_session_receipts,
   public.identity_verification_erasure_user_receipts,
