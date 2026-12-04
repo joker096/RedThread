@@ -166,12 +166,30 @@ async function processClaimedJob(pool, job, {
           AND status = 'requested' AND provider_response_received = FALSE
         ORDER BY created_at, session_id
         LIMIT $3`,
-      [job.vendor_data, job.instruction_id, sessionBatchSize]
+      [job.vendor_data, job.instruction_id, sessionBatchSize + 1]
     );
+    const outstandingMore = outstanding.rows.length > sessionBatchSize;
     const retriedSessionIds = new Set();
-    for (const row of outstanding.rows) {
+    for (const row of outstanding.rows.slice(0, sessionBatchSize)) {
       await deleteAndRecordDiditSession(pool, job, row.session_id, { env, fetchImpl });
       retriedSessionIds.add(row.session_id);
+    }
+    if (outstandingMore) {
+      const stored = await updateJob(pool, job,
+        `UPDATE identity_verification_erasure_jobs
+            SET status = 'queued', lease_token = NULL, lease_expires_at = NULL,
+                next_attempt_at = statement_timestamp(),
+                sessions_deleted = (
+                  SELECT COUNT(*)::int
+                    FROM identity_verification_erasure_session_receipts receipt
+                   WHERE receipt.vendor_data = $1
+                     AND receipt.instruction_id = $3
+                     AND receipt.provider_response_received = TRUE
+                ),
+                updated_at = statement_timestamp()
+          WHERE vendor_data = $1 AND status = 'processing' AND lease_token = $2`,
+        [job.instruction_id]);
+      return stored ? 'continued' : 'lease_lost';
     }
 
     const sessions = await listDiditSessionsForErasure({
