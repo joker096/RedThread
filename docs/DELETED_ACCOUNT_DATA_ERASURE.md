@@ -73,11 +73,13 @@ A successful Didit response is not an erasure certificate. Keep the durable `ins
 A job in `review` cannot be changed directly by the application runtime. After the provider hold or other permanent cause has been resolved, a dedicated non-owner member of `vow_privacy_recovery_operator` must requeue it through the audited database function, supplying a ticket and a reason of at least 12 characters:
 
 ```sql
+SET ROLE vow_privacy_recovery_operator;
 SELECT public.requeue_identity_verification_erasure_job(
   '<vendor_data UUID>',
   'PRIV-1234',
   'Didit confirmed the regulatory hold was released'
 );
+RESET ROLE;
 ```
 
 The function acquires the same per-account advisory lock, appends an immutable row to `privacy_recovery_operator_requeue_audit`, and requeues without resetting the monotonic attempt counter or changing provider identity/receipts. The runtime login cannot execute this function or fabricate the audit. Never requeue a regulatory hold until Didit has confirmed it is cleared.
@@ -85,11 +87,13 @@ The function acquires the same per-account advisory lock, appends an immutable r
 An old ambiguous session-create reservation is a distinct review cause. After Didit confirms that the outstanding create request has settled, resolve stale reservations and requeue the erasure generation in one audited transaction:
 
 ```sql
+SET ROLE vow_privacy_recovery_operator;
 SELECT public.reconcile_didit_session_creation_reservations(
   '<vendor_data UUID>',
   'PRIV-1234',
   'Didit confirmed the outstanding session-create request has settled'
 );
+RESET ROLE;
 ```
 
 This function only resolves reservations older than 60 seconds, records each reservation in the append-only operator audit, and calls the generation-advancing Didit requeue in the same transaction. It does not assert that no Didit session exists: the worker must enumerate `vendor_data` again and physically erase any session it finds. The API runtime cannot delete reservations or mark them reconciled. Never use this procedure without documented provider-side confirmation that the create request is no longer in flight.
