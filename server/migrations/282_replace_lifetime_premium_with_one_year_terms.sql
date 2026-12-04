@@ -41,7 +41,12 @@ CREATE TABLE paddle_fixed_term_entitlements (
   revoke_reason TEXT,
   created_at TIMESTAMPTZ NOT NULL DEFAULT statement_timestamp(),
   updated_at TIMESTAMPTZ NOT NULL DEFAULT statement_timestamp(),
-  CHECK (expires_at > starts_at AND expires_at <= starts_at + INTERVAL '1 year'),
+  CHECK (
+    starts_at <= created_at + INTERVAL '5 minutes'
+    AND expires_at > starts_at
+    AND expires_at <= starts_at + INTERVAL '1 year'
+    AND expires_at <= created_at + INTERVAL '1 year'
+  ),
   CHECK (
     (status = 'active' AND revoke_reason IS NULL)
     OR
@@ -62,7 +67,7 @@ SELECT legacy.transaction_id,
        legacy.user_id,
        'lifetime',
        source.started_at,
-       source.started_at + INTERVAL '1 year',
+       LEAST(source.started_at + INTERVAL '1 year', statement_timestamp() + INTERVAL '1 year'),
        'active'
 FROM paddle_lifetime_entitlements AS legacy
 JOIN LATERAL (
@@ -94,6 +99,7 @@ JOIN LATERAL (
   ) AS started_at
 ) AS source ON source.started_at IS NOT NULL
 WHERE legacy.status = 'active'
+  AND source.started_at <= statement_timestamp() + INTERVAL '5 minutes'
 ON CONFLICT (transaction_id) DO NOTHING;
 
 -- Remove the perpetual projection. Only the converted, provider-backed fixed
