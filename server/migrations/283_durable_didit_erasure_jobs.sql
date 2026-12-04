@@ -8,6 +8,7 @@ CREATE TABLE identity_verification_erasure_jobs (
   status TEXT NOT NULL DEFAULT 'queued'
     CHECK (status IN ('queued', 'processing', 'completed', 'review')),
   attempts INTEGER NOT NULL DEFAULT 0 CHECK (attempts >= 0),
+  deletion_generation INTEGER NOT NULL DEFAULT 1 CHECK (deletion_generation > 0),
   next_attempt_at TIMESTAMPTZ NOT NULL DEFAULT statement_timestamp(),
   lease_token UUID,
   lease_expires_at TIMESTAMPTZ,
@@ -80,4 +81,4 @@ REVOKE DELETE, TRUNCATE, REFERENCES, TRIGGER
   ON identity_verification_erasure_jobs FROM vow_app_runtime;
 
 COMMENT ON TABLE identity_verification_erasure_jobs IS
-  'Durable Didit privacy-erasure saga. Stores only the opaque vendor_data UUID, stable instruction ID, bounded retry/lease state and non-PII receipts; intentionally has no FK to users so it survives account deletion.';
+  'Durable Didit privacy-erasure saga. Stores only the opaque vendor_data UUID, stable instruction ID, bounded retry/lease state, idempotency generation and non-PII receipts; intentionally has no FK to users so it survives account deletion.';
