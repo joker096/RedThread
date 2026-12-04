@@ -10,7 +10,6 @@ CREATE TABLE identity_verification_erasure_session_receipts (
     CHECK (face_retention_outcome IS NULL OR face_retention_outcome IN ('deleted', 'none')),
   biometric_template_uuid_is_null BOOLEAN,
   biometric_template_expires_at_is_null BOOLEAN,
-  already_absent BOOLEAN NOT NULL DEFAULT FALSE,
   deleted_child_verifications INTEGER
     CHECK (deleted_child_verifications IS NULL OR deleted_child_verifications >= 0),
   absence_verified_at TIMESTAMPTZ,
@@ -23,18 +22,16 @@ CREATE TABLE identity_verification_erasure_session_receipts (
       absence_verified_at IS NULL AND already_absent = FALSE)
     OR
     (status = 'provider_accepted' AND provider_response_received = TRUE AND
-      (already_absent = TRUE OR (face_retention_outcome IN ('deleted', 'none') AND
-        biometric_template_uuid_is_null IS TRUE AND biometric_template_expires_at_is_null IS TRUE)) AND
-      absence_verified_at IS NULL)
+      face_retention_outcome IN ('deleted', 'none') AND
+      biometric_template_uuid_is_null IS TRUE AND biometric_template_expires_at_is_null IS TRUE AND
+      deleted_child_verifications IS NOT NULL AND absence_verified_at IS NULL)
     OR
-    (status = 'absence_verified' AND absence_verified_at IS NOT NULL AND
-      ((provider_response_received = FALSE AND face_retention_outcome IS NULL AND
-        biometric_template_uuid_is_null IS NULL AND biometric_template_expires_at_is_null IS NULL
-        AND already_absent = FALSE AND deleted_child_verifications IS NULL)
-       OR (provider_response_received = TRUE AND
-        (already_absent = TRUE OR
-          (face_retention_outcome IN ('deleted', 'none') AND
-           biometric_template_uuid_is_null IS TRUE AND biometric_template_expires_at_is_null IS TRUE)))))
+    (status = 'absence_verified' AND provider_response_received = TRUE
+      AND absence_verified_at IS NOT NULL
+      AND face_retention_outcome IN ('deleted', 'none')
+      AND biometric_template_uuid_is_null IS TRUE
+      AND biometric_template_expires_at_is_null IS TRUE
+      AND deleted_child_verifications IS NOT NULL)
   )
 );
 
@@ -78,7 +75,6 @@ BEGIN
        NEW.face_retention_outcome IS DISTINCT FROM OLD.face_retention_outcome
        OR NEW.biometric_template_uuid_is_null IS DISTINCT FROM OLD.biometric_template_uuid_is_null
        OR NEW.biometric_template_expires_at_is_null IS DISTINCT FROM OLD.biometric_template_expires_at_is_null
-       OR NEW.already_absent IS DISTINCT FROM OLD.already_absent
        OR NEW.deleted_child_verifications IS DISTINCT FROM OLD.deleted_child_verifications
      ) THEN
     RAISE EXCEPTION 'Didit provider response receipt fields are immutable'
