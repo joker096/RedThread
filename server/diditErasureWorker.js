@@ -233,7 +233,18 @@ async function processClaimedJob(pool, job, {
     const sessions = await listDiditSessionsForErasure({
       vendorData: job.vendor_data, env, fetchImpl
     });
-    for (const sessionId of sessions.slice(0, sessionBatchSize)) {
+    const createdLocators = await pool.query(
+      `SELECT provider_session_id
+         FROM didit_erasure_created_session_locators
+        WHERE user_id = $1
+        ORDER BY provider_session_id`,
+      [job.vendor_data]
+    );
+    const sessionIds = [...new Set([
+      ...sessions,
+      ...createdLocators.rows.map(row => row.provider_session_id).filter(Boolean)
+    ])].sort();
+    for (const sessionId of sessionIds.slice(0, sessionBatchSize)) {
       if (retriedSessionIds.has(sessionId)) continue;
       await pool.query(
         `INSERT INTO identity_verification_erasure_session_receipts
@@ -245,7 +256,7 @@ async function processClaimedJob(pool, job, {
       await deleteAndRecordDiditSession(pool, job, sessionId, { env, fetchImpl });
     }
 
-    const remaining = await listDiditSessionsForErasure({
+    const providerRemaining = await listDiditSessionsForErasure({
       vendorData: job.vendor_data, env, fetchImpl
     });
     await pool.query(
@@ -255,8 +266,27 @@ async function processClaimedJob(pool, job, {
           AND status <> 'absence_verified'
           AND provider_response_received = TRUE
           AND NOT (session_id = ANY($4::uuid[]))`,
-      [job.vendor_data, job.instruction_id, job.deletion_generation, remaining]
+      [job.vendor_data, job.instruction_id, job.deletion_generation, providerRemaining]
     );
+    const remainingLocators = await pool.query(
+      `SELECT locator.provider_session_id
+         FROM didit_erasure_created_session_locators locator
+        WHERE locator.user_id = $1
+          AND NOT EXISTS (
+            SELECT 1 FROM identity_verification_erasure_session_receipts receipt
+             WHERE receipt.vendor_data = $1
+               AND receipt.instruction_id = $2
+               AND receipt.deletion_generation = $3
+               AND receipt.session_id = locator.provider_session_id
+               AND receipt.status = 'absence_verified'
+          )
+        ORDER BY locator.provider_session_id`,
+      [job.vendor_data, job.instruction_id, job.deletion_generation]
+    );
+    const remaining = [...new Set([
+      ...providerRemaining,
+      ...remainingLocators.rows.map(row => row.provider_session_id)
+    ])].sort();
     if (remaining.length) {
       const stored = await updateJob(pool, job,
         `UPDATE identity_verification_erasure_jobs
