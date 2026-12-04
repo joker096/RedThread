@@ -97,7 +97,7 @@ BEGIN
       RAISE EXCEPTION 'Didit erasure review requeue requires same-transaction operator audit'
         USING ERRCODE = '42501';
     END IF;
-    IF NEW.attempts <> 0 OR NEW.lease_token IS NOT NULL OR NEW.lease_expires_at IS NOT NULL
+    IF NEW.attempts <> OLD.attempts OR NEW.lease_token IS NOT NULL OR NEW.lease_expires_at IS NOT NULL
        OR NEW.completed_at IS NOT NULL OR NEW.last_error_code IS NOT NULL THEN
       RAISE EXCEPTION 'Didit erasure operator requeue state is invalid'
         USING ERRCODE = '23514';
