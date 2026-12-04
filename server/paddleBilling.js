@@ -1422,24 +1422,23 @@ export async function processPaddleEvent(pool, rawEvent) {
                WHERE transaction_id = $1 AND user_id = $3 AND status = 'active'`,
               [data.id, priorAdjustmentState.revokeReason, customUserId]
             );
-          } else if (entitlementLinked) {
-            await client.query(
-              `UPDATE users SET
-                 -- Rebuild the projection from immutable active fixed-term
-                 -- evidence; never extend a new purchase with a stale value
-                 -- left behind by an expired/canceled subscription.
-                 premium_until = (
-                   SELECT MAX(expires_at)
-                   FROM paddle_fixed_term_entitlements
-                   WHERE user_id = $1
-                     AND status = 'active'
-                     AND expires_at > statement_timestamp()
-                 ),
-                 updated_at = statement_timestamp()
-               WHERE id = $1 AND status = 'active'`,
-              [customUserId]
-            );
           }
+          // Rebuild the projection after both grant and adverse-adjustment
+          // reconciliation. A previously stale premium_until must not survive
+          // merely because this transaction was already refunded/charged back.
+          await client.query(
+            `UPDATE users SET
+               premium_until = (
+                 SELECT MAX(expires_at)
+                 FROM paddle_fixed_term_entitlements
+                 WHERE user_id = $1
+                   AND status = 'active'
+                   AND expires_at > statement_timestamp()
+               ),
+               updated_at = statement_timestamp()
+             WHERE id = $1 AND status = 'active'`,
+            [customUserId]
+          );
         }
       } else if (ownsCheckoutAttempt && includesRecurringPrice) {
         // Recurring subscriptions are provisioned only by verified subscription
