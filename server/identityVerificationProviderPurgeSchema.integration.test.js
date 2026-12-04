@@ -289,7 +289,10 @@ test('Didit erasure jobs and provider receipts survive without a users foreign k
          has_table_privilege('vow_app_runtime', 'public.identity_verification_erasure_session_receipts', 'INSERT') AS api_can_forge_session_receipt,
          has_table_privilege('vow_didit_erasure_worker', 'public.identity_verification_erasure_session_receipts', 'INSERT') AS worker_can_record_session_receipt,
          has_table_privilege('vow_didit_erasure_worker', 'public.didit_erasure_reservation_gate', 'SELECT') AS worker_can_check_inflight_reservations,
-         has_table_privilege('vow_didit_erasure_worker', 'public.identity_verification_session_reservations', 'SELECT') AS worker_can_read_raw_reservations`
+         has_table_privilege('vow_didit_erasure_worker', 'public.identity_verification_session_reservations', 'SELECT') AS worker_can_read_raw_reservations,
+         has_table_privilege('vow_app_runtime', 'public.identity_verification_session_reservations', 'DELETE') AS api_can_delete_reservations,
+         has_function_privilege('vow_app_runtime', 'public.reconcile_didit_session_creation_reservations(uuid,text,text)', 'EXECUTE') AS api_can_reconcile_reservations,
+         has_function_privilege('vow_privacy_recovery_operator', 'public.reconcile_didit_session_creation_reservations(uuid,text,text)', 'EXECUTE') AS operator_can_reconcile_reservations`
     );
     assert.equal(workerBoundary.rows[0]?.api_can_enqueue, true);
     assert.equal(workerBoundary.rows[0]?.api_can_complete, false);
@@ -303,6 +306,9 @@ test('Didit erasure jobs and provider receipts survive without a users foreign k
     assert.equal(workerBoundary.rows[0]?.worker_can_record_session_receipt, true);
     assert.equal(workerBoundary.rows[0]?.worker_can_check_inflight_reservations, true);
     assert.equal(workerBoundary.rows[0]?.worker_can_read_raw_reservations, false);
+    assert.equal(workerBoundary.rows[0]?.api_can_delete_reservations, false);
+    assert.equal(workerBoundary.rows[0]?.api_can_reconcile_reservations, false);
+    assert.equal(workerBoundary.rows[0]?.operator_can_reconcile_reservations, true);
 
     const receipt = await client.query(
       `SELECT status, provider_response_received, biometric_template_uuid_is_null, biometric_template_expires_at_is_null, absence_verified_at
