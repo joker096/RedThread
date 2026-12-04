@@ -63,7 +63,7 @@ test('Didit erasure jobs and provider receipts survive without a users foreign k
     );
     await client.query(
       `UPDATE identity_verification_erasure_jobs
-          SET status = 'processing', lease_token = $2,
+          SET status = 'processing', attempts = 1, lease_token = $2,
               lease_expires_at = statement_timestamp() + INTERVAL '1 minute'
         WHERE vendor_data = $1`,
       [vendorData, randomUUID()]
