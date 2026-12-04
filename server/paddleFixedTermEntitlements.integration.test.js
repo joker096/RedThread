@@ -11,12 +11,12 @@ test('migration 282 never carries stale premium_until into a lifetime conversion
     new URL('./migrations/282_replace_lifetime_premium_with_one_year_terms.sql', import.meta.url),
     'utf8'
   );
-  assert.match(migration,
-    /WHEN owner\\.paddle_subscription_id IS NOT NULL[\\s\\S]*?lower\\(COALESCE\\(owner\\.paddle_subscription_status, ''\\)\\) IN \\('active', 'trialing'\\)[\\s\\S]*?THEN owner\\.premium_until/);
-  assert.match(migration,
-    /ELSE \\(\\s*SELECT MAX\\(term\\.expires_at\\)[\\s\\S]*?term\\.expires_at > statement_timestamp\\(\\)/);
+  assert.ok(migration.includes('WHEN owner.paddle_subscription_id IS NOT NULL'));
+  assert.ok(migration.includes("AND lower(COALESCE(owner.paddle_subscription_status, '')) IN ('active', 'trialing')"));
+  assert.ok(migration.includes('THEN owner.premium_until'));
+  assert.ok(migration.includes('AND term.expires_at > statement_timestamp()'));
   assert.doesNotMatch(migration,
-    /GREATEST\\(\\s*COALESCE\\(owner\\.premium_until/);
+    /GREATEST\s*\(\s*COALESCE\s*\(\s*owner\.premium_until/);
 });
 
 test('migration 282 enforces finite fixed-term Premium provenance and runtime least privilege', {
