@@ -91,6 +91,7 @@ BEGIN
   -- reopen function. Migration/table owners and the audited requeue executor
   -- must continue through the normal worker/operator transition checks below.
   IF pg_has_role(session_user, 'vow_app_runtime', 'member')
+     AND NOT pg_has_role(session_user, 'vow_privacy_recovery_requeue_executor', 'member')
      AND NOT pg_has_role(session_user, v_owner, 'member')
      AND NOT EXISTS (
        SELECT 1 FROM pg_roles WHERE rolname = session_user AND rolsuper
