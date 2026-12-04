@@ -330,7 +330,7 @@ test('Didit erasure worker receives a dedicated non-owner database login and can
   assert.match(provision, /has_table_privilege\('vow_didit_erasure_worker_login'[\s\S]*'DELETE'/);
   assert.match(provision, /has_function_privilege\('vow_didit_erasure_worker_login'[\s\S]*'EXECUTE'/);
   assert.match(migration, /REVOKE UPDATE ON public\.identity_verification_erasure_jobs FROM vow_app_runtime/);
-  assert.match(migration, /GRANT UPDATE \(status, completed_at, next_attempt_at, last_error_code, updated_at, deletion_generation\)/);
+  assert.match(migration, /GRANT UPDATE \(status, completed_at, next_attempt_at, last_error_code, updated_at, deletion_generation, instruction_id\)/);
   assert.match(migration, /GRANT SELECT, UPDATE ON public\.identity_verification_erasure_jobs TO vow_didit_erasure_worker/);
   assert.match(migration, /new Didit erasure obligations must begin in queued state/);
   assert.match(migration, /API runtime may only reopen a completed Didit erasure for a late session creation/);
