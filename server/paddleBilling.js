@@ -42,7 +42,9 @@ function normalizePaddleEvent(event) {
 
 
 export function isPremiumCheckoutBlocked(user, now = Date.now()) {
-  if (isPremiumEntitlementActive(user, now)) return true;
+  // A legacy lifetime flag is a migration/reconciliation hold only. It never
+  // grants access, but it must block duplicate charges until migration 282 settles it.
+  if (user?.premium_lifetime === true || isPremiumEntitlementActive(user, now)) return true;
   const subscriptionId = user?.paddle_subscription_id;
   const status = String(user?.paddle_subscription_status || '').toLowerCase();
   const hasSubscriptionIdentity = typeof subscriptionId === 'string' && subscriptionId.length > 0;
