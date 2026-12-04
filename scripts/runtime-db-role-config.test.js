@@ -82,6 +82,7 @@ test('Didit erasure worker provisions a dedicated non-owner database login', asy
 test('ambiguous Didit create reservations require audited operator reconciliation', async () => {
   const migration = await readFile(new URL('server/migrations/287_fail_closed_ambiguous_didit_session_reservations.sql', root), 'utf8');
   const operatorProvision = await readFile(new URL('scripts/provision-privacy-recovery-operator.sql', root), 'utf8');
+  const requeueMigration = await readFile(new URL('server/migrations/285_didit_erasure_operator_requeue.sql', root), 'utf8');
   assert.ok(migration.includes("status IN ('reserved', 'created', 'rejected', 'reconciled')"));
   assert.ok(migration.includes('didit_session_creation_reservation_ambiguous'));
   assert.ok(migration.includes('reconcile_didit_session_creation_reservations'));
@@ -93,6 +94,8 @@ test('ambiguous Didit create reservations require audited operator reconciliatio
   assert.ok(migration.includes('vow_app_runtime_login is not provisioned yet'));
   assert.ok(migration.includes("has_column_privilege(login_oid, 'public.identity_verification_session_reservations', 'status', 'UPDATE')"));
   assert.ok(operatorProvision.includes('identity_verification_session_reservations'));
+  assert.ok(requeueMigration.includes("'vow-account-erasure:' || OLD.vendor_data::text || ':g'"));
+  assert.ok(requeueMigration.includes('sessions_deleted=0'));
   const runtimeLoginProvision = await readFile(new URL('scripts/provision-runtime-database-login.sql', root), 'utf8');
   assert.ok(runtimeLoginProvision.includes("has_table_privilege('vow_app_runtime_login',"));
   assert.ok(runtimeLoginProvision.includes("'public.identity_verification_session_reservations', 'DELETE'"));
