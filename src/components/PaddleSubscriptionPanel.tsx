@@ -355,7 +355,7 @@ export const PaddleSubscriptionPanel: React.FC<{ email: string }> = ({ email }) 
             <div key={plan.id} className="flex items-center justify-between gap-3 rounded-lg border border-white/10 bg-stone-950/70 p-3">
               <div className="min-w-0">
                 <p className="text-xs font-semibold text-white">{PLAN_LABELS[plan.id].title}</p>
-                <p className="mt-1 text-[10px] text-stone-400">{plan.id === '12months' ? 'Разовый платёж · без автопродления · 12 месяцев' : plan.id === '3months' ? 'Подписка с оплатой каждые 3 месяца' : 'Подписка с ежемесячной оплатой'}</p>
+                <p className="mt-1 text-[10px] text-stone-400">{plan.id === '12months' ? 'Разовый платёж · без автопродления · 12 месяцев' : plan.id === '3months' ? 'Автопродление каждые 3 месяца' : 'Автопродление каждый месяц'}</p>
                 <p className="mt-1 text-[10px] text-stone-400">{prices[plan.id] || 'Цена будет показана в Paddle Checkout'}</p>
               </div>
               <button type="button" onClick={() => void startCheckout(plan)} disabled={Boolean(busyPlan) || premiumActive} className="min-h-11 shrink-0 rounded-lg bg-rose-600 px-3 py-2 text-xs font-semibold text-white disabled:opacity-50">
