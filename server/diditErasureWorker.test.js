@@ -68,6 +68,7 @@ test('Didit erasure deletes every listed session, verifies absence, then deletes
           biometric_template_expires_at_is_null: null
         }] };
       }
+      if (sql.includes('didit_erasure_created_session_locators')) return { rowCount: 0, rows: [] };
       if (sql.includes('identity_verification_erasure_session_receipts')) {
         assert.ok(values?.length >= 2);
         if (sql.includes("SET status = 'provider_accepted'")) {
@@ -178,6 +179,7 @@ test('Didit worker does not repeat session DELETE after its no-template receipt 
           biometric_template_expires_at_is_null: true
         }] };
       }
+      if (sql.includes('didit_erasure_created_session_locators')) return { rowCount: 0, rows: [] };
       if (sql.includes('identity_verification_erasure_session_receipts')) {
         return { rowCount: 1, rows: [] };
       }
