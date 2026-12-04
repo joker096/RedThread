@@ -2070,7 +2070,13 @@ app.delete('/api/account', validateRequestOrigin, requireSession, async (req, re
 
     const billingStateResult = await client.query(
       `SELECT paddle_customer_id, paddle_subscription_id, paddle_subscription_status,
-              premium_until, premium_lifetime, statement_timestamp() AS billing_snapshot_at
+              premium_until, premium_lifetime, statement_timestamp() AS billing_snapshot_at,
+              EXISTS (
+                SELECT 1 FROM paddle_fixed_term_entitlements AS term
+                WHERE term.user_id = users.id
+                  AND term.status = 'active'
+                  AND term.expires_at > statement_timestamp()
+              ) AS has_active_fixed_term_entitlement
        FROM users WHERE id = $1
          AND (status = 'active' OR (status = 'suspended' AND deletion_pending_at IS NOT NULL))`,
       [req.authUser.id]
@@ -2083,7 +2089,8 @@ app.delete('/api/account', validateRequestOrigin, requireSession, async (req, re
       ? new Date(billingState.billing_snapshot_at).getTime() : Date.now();
     const premiumUntilTime = billingState?.premium_until == null
       ? null : new Date(billingState.premium_until).getTime();
-    const unresolvedTimedPremium = premiumUntilTime !== null &&
+    const hasActiveFixedTermEntitlement = billingState?.has_active_fixed_term_entitlement === true;
+    const unresolvedTimedPremium = !hasActiveFixedTermEntitlement && premiumUntilTime !== null &&
       (!Number.isFinite(premiumUntilTime) || !Number.isFinite(billingSnapshotTime) ||
         premiumUntilTime > billingSnapshotTime);
 
@@ -2258,7 +2265,13 @@ app.delete('/api/account', validateRequestOrigin, requireSession, async (req, re
 
         const currentAccount = await transactionClient.query(
           `SELECT email, status, deletion_pending_at, created_at::text AS account_created_at,
-                  paddle_subscription_id, paddle_subscription_status, premium_until, premium_lifetime
+                  paddle_subscription_id, paddle_subscription_status, premium_until, premium_lifetime,
+                  EXISTS (
+                    SELECT 1 FROM paddle_fixed_term_entitlements AS term
+                    WHERE term.user_id = users.id
+                      AND term.status = 'active'
+                      AND term.expires_at > statement_timestamp()
+                  ) AS has_active_fixed_term_entitlement
              FROM users
             WHERE id = $1
             FOR UPDATE`,
@@ -2294,11 +2307,14 @@ app.delete('/api/account', validateRequestOrigin, requireSession, async (req, re
         const currentSubscriptionStatus = String(current.paddle_subscription_status || '').toLowerCase();
         const currentPremiumUntil = current.premium_until == null
           ? null : new Date(current.premium_until).getTime();
+        const unresolvedTimedPremiumWithoutProvider = !current.paddle_subscription_id &&
+          current.has_active_fixed_term_entitlement !== true &&
+          currentPremiumUntil !== null &&
+          (!Number.isFinite(currentPremiumUntil) || currentPremiumUntil > Date.now());
         if ((current.paddle_subscription_id &&
               !['canceled', 'completed'].includes(currentSubscriptionStatus)) ||
             (currentSubscriptionStatus && !['canceled', 'completed'].includes(currentSubscriptionStatus)) ||
-            (currentPremiumUntil !== null &&
-              (!Number.isFinite(currentPremiumUntil) || currentPremiumUntil > Date.now()))) {
+            unresolvedTimedPremiumWithoutProvider) {
           throw new Error('account_deletion_billing_state_changed_retry');
         }
 
