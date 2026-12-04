@@ -102,6 +102,8 @@ test('ambiguous Didit create reservations require audited operator reconciliatio
   assert.ok(runtimeLoginProvision.includes("has_table_privilege('vow_app_runtime_login',"));
   assert.ok(runtimeLoginProvision.includes("'public.identity_verification_session_reservations', 'DELETE'"));
   assert.ok(runtimeLoginProvision.includes("'public.identity_verification_erasure_jobs', 'DELETE'"));
+  assert.ok(runtimeLoginProvision.includes("'public.didit_erasure_reservation_gate', 'SELECT'"));
+  assert.ok(runtimeLoginProvision.includes("'public.didit_erasure_created_session_locators', 'SELECT'"));
   assert.ok(runtimeLoginProvision.includes("'public.identity_verification_session_reservations', 'user_id', 'UPDATE'"));
   assert.ok(runtimeLoginProvision.includes("'public.identity_verification_session_reservations', 'id', 'UPDATE'"));
   assert.ok(runtimeLoginProvision.includes("'public.identity_verification_session_reservations', 'created_at', 'UPDATE'"));
