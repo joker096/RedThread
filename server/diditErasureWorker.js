@@ -68,8 +68,15 @@ async function processClaimedJob(pool, job, {
   let discardClient = false;
   const lockKey = `gift-safety-user:${job.vendor_data}`;
   try {
-    lockAcquired = true;
-    await client.query('SELECT pg_advisory_lock(hashtext($1))', [lockKey]);
+    lockAcquired = true; // acquisition may succeed even if its acknowledgement is lost.
+    try {
+      await client.query('SELECT pg_advisory_lock(hashtext($1))', [lockKey]);
+    } catch (error) {
+      // A failed lock acknowledgement leaves the session lock outcome unknown.
+      // Discarding the connection guarantees PostgreSQL releases any acquired lock.
+      discardClient = true;
+      throw error;
+    }
     const current = await client.query(
       `SELECT 1 FROM identity_verification_erasure_jobs
         WHERE vendor_data = $1 AND status = 'processing' AND lease_token = $2
