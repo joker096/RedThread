@@ -64,7 +64,8 @@ test('Didit erasure jobs and provider receipts survive without a users foreign k
     );
     await client.query(
       `UPDATE identity_verification_erasure_jobs
-          SET status = 'queued', completed_at = NULL, next_attempt_at = statement_timestamp()
+          SET status = 'queued', completed_at = NULL, next_attempt_at = statement_timestamp(),
+              last_error_code = 'didit_session_created_during_erasure'
         WHERE vendor_data = $1`,
       [vendorData]
     );
