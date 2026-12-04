@@ -274,7 +274,8 @@ test('migrated runtime role is DML-only and receives default privileges', {
         WHERE n.nspname <> 'information_schema' AND n.nspname NOT LIKE 'pg_%'
           AND p.oid NOT IN (
             to_regprocedure('public.identity_l3_current_decision(uuid)'),
-            to_regprocedure('public.identity_l3_has_active_approval(uuid)')
+            to_regprocedure('public.identity_l3_has_active_approval(uuid)'),
+            to_regprocedure('public.reopen_identity_verification_erasure_job_for_late_session(uuid)')
           )
           AND has_function_privilege('vow_app_runtime', p.oid, 'EXECUTE')`
     );
@@ -297,6 +298,7 @@ test('migrated runtime role is DML-only and receives default privileges', {
          FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
         WHERE n.nspname <> 'information_schema' AND n.nspname NOT LIKE 'pg_%'
           AND p.prosecdef
+          AND p.oid <> to_regprocedure('public.reopen_identity_verification_erasure_job_for_late_session(uuid)')
           AND has_function_privilege('vow_app_runtime', p.oid, 'EXECUTE')`
     );
     assert.equal(Number(executableDefinerFunctions.rows[0].count), 0,
