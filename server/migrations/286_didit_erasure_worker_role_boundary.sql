@@ -110,8 +110,9 @@ BEGIN
     RAISE EXCEPTION 'API runtime may only reopen a completed Didit erasure for a late session creation'
       USING ERRCODE = '42501';
   END IF;
-  IF OLD.status = 'completed' AND NEW.status = 'queued' THEN
-    RAISE EXCEPTION 'completed Didit erasure jobs may reopen only through the account-deletion API'
+  IF OLD.status = 'completed' AND NEW.status = 'queued'
+     AND NOT pg_has_role(current_user, 'vow_privacy_recovery_requeue_executor', 'member') THEN
+    RAISE EXCEPTION 'completed Didit erasure jobs may reopen only through the guarded account-deletion function'
       USING ERRCODE = '42501';
   END IF;
   IF OLD.status = 'review' AND NEW.status = 'queued' THEN
