@@ -30,6 +30,22 @@ export function isPaddleFixedTermPurchaseTimestamp(value, now = Date.now()) {
   return isValidPaddleTimestamp(value) && Date.parse(value) <= now + 5 * 60 * 1000;
 }
 
+export function isUnresolvedTimedPremiumWithoutProvider({
+  premiumUntil,
+  hasActiveFixedTermEntitlement = false,
+  subscriptionId = null,
+  now = Date.now()
+} = {}) {
+  if (typeof subscriptionId === 'string' && subscriptionId.trim()) return false;
+  if (hasActiveFixedTermEntitlement === true) return false;
+  if (!Number.isFinite(now)) return true;
+  if (premiumUntil === null || premiumUntil === undefined || premiumUntil === '') return false;
+  const until = premiumUntil instanceof Date
+    ? premiumUntil.getTime()
+    : typeof premiumUntil === 'number' ? premiumUntil : Date.parse(premiumUntil);
+  return !Number.isFinite(until) || until > now;
+}
+
 export function normalizePaddleEvent(event) {
   if (!event || typeof event !== 'object') return null;
   const eventId = event.eventId || event.event_id;
