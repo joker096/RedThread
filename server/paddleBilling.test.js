@@ -372,7 +372,7 @@ test('subscription lifecycle only grants Premium for explicitly configured Vow r
   process.env.PADDLE_PRICE_ID_1MONTH = 'pri_vowmonthly';
   process.env.PADDLE_PRICE_ID_3MONTHS = 'pri_vowquarterly';
 
-  async function runSubscription(priceId, eventId) {
+  async function runSubscription(priceId, eventId, status = 'active') {
     const queries = [];
     const client = {
       async query(sql, params) {
@@ -388,7 +388,7 @@ test('subscription lifecycle only grants Premium for explicitly configured Vow r
       occurredAt: '2026-10-25T20:00:00Z',
       data: {
         id: 'sub_' + eventId.replace(/[^A-Za-z0-9]/g, ''),
-        status: 'active',
+        status,
         currentBillingPeriod: { endsAt: '2027-01-01T00:00:00Z' },
         items: [{ price: { id: priceId } }]
       }
@@ -400,6 +400,16 @@ test('subscription lifecycle only grants Premium for explicitly configured Vow r
     const approvedUpdate = await runSubscription('pri_vowmonthly', 'evt_vow_price');
     assert.ok(approvedUpdate, 'expected the approved subscription update');
     assert.equal(approvedUpdate.params[5], true, 'configured Vow recurring price should grant active Premium');
+    assert.ok(approvedUpdate.sql.includes('FROM paddle_fixed_term_entitlements AS term'));
+    assert.ok(approvedUpdate.sql.includes('WHERE term.user_id = users.id'));
+    assert.ok(approvedUpdate.sql.includes("term.expires_at > statement_timestamp()"),
+      'an inactive recurring subscription must fall back to any still-active fixed-term purchase');
+
+    const canceledUpdate = await runSubscription('pri_vowmonthly', 'evt_vow_canceled', 'canceled');
+    assert.ok(canceledUpdate, 'expected the cancellation lifecycle update');
+    assert.equal(canceledUpdate.params[5], false);
+    assert.equal(canceledUpdate.params[6], null,
+      'a canceled subscription itself must not provide an active billing period');
 
     const unrelatedUpdate = await runSubscription('pri_other_product', 'evt_other_price');
     assert.ok(unrelatedUpdate, 'expected the unrelated subscription update');
