@@ -321,7 +321,7 @@ services:
     environment:
       <<: *privacy-admission-env
       NODE_ENV: production
-      DATABASE_URL: ${VOW_RUNTIME_DATABASE_URL:-}
+      DATABASE_URL: ${VOW_DIDIT_ERASURE_DATABASE_URL:-}
       PGSSL: "${PGSSL:-false}"
       DIDIT_ENVIRONMENT: ${DIDIT_ENVIRONMENT:-sandbox}
       DIDIT_SANDBOX_KEY_CONFIRMED: ${DIDIT_SANDBOX_KEY_CONFIRMED:-false}
