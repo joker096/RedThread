@@ -159,6 +159,18 @@ $reservation_login_boundary$;
 
 GRANT SELECT, UPDATE ON public.identity_verification_session_reservations
   TO vow_privacy_recovery_requeue_executor;
+
+-- The worker gets only the created provider session locators it must erase;
+-- it does not receive SELECT on the full reservation table.
+CREATE OR REPLACE VIEW public.didit_erasure_created_session_locators
+  WITH (security_barrier = true) AS
+  SELECT user_id, provider_session_id
+    FROM public.identity_verification_session_reservations
+   WHERE status = 'created' AND provider_session_id IS NOT NULL;
+REVOKE ALL ON public.didit_erasure_created_session_locators
+  FROM PUBLIC, vow_app_runtime;
+GRANT SELECT ON public.didit_erasure_created_session_locators
+  TO vow_didit_erasure_worker;
 GRANT USAGE, CREATE ON SCHEMA public TO vow_privacy_recovery_requeue_executor;
 GRANT vow_privacy_recovery_requeue_executor TO CURRENT_USER;
 ALTER FUNCTION public.guard_identity_verification_session_reservation_lifecycle()
@@ -270,13 +282,31 @@ SET search_path = pg_catalog, public
 AS $completion_guard$
 BEGIN
   IF NEW.status = 'completed' AND OLD.status <> 'completed'
-     AND EXISTS (
-       SELECT 1
-         FROM public.identity_verification_session_reservations
-        WHERE user_id = NEW.vendor_data
-          AND status = 'reserved'
+     AND (
+       EXISTS (
+         SELECT 1
+           FROM public.identity_verification_session_reservations
+          WHERE user_id = NEW.vendor_data
+            AND status = 'reserved'
+       )
+       OR EXISTS (
+         SELECT 1
+           FROM public.identity_verification_session_reservations reservation
+          WHERE reservation.user_id = NEW.vendor_data
+            AND reservation.status = 'created'
+            AND reservation.provider_session_id IS NOT NULL
+            AND NOT EXISTS (
+              SELECT 1
+                FROM public.identity_verification_erasure_session_receipts receipt
+               WHERE receipt.vendor_data = NEW.vendor_data
+                 AND receipt.instruction_id = NEW.instruction_id
+                 AND receipt.deletion_generation = NEW.deletion_generation
+                 AND receipt.session_id = reservation.provider_session_id
+                 AND receipt.status = 'absence_verified'
+            )
+       )
      ) THEN
-    RAISE EXCEPTION 'Didit erasure cannot complete while any session-create reservation remains unresolved'
+    RAISE EXCEPTION 'Didit erasure cannot complete while a session reservation is unresolved or lacks an absence receipt'
       USING ERRCODE = '55000';
   END IF;
   RETURN NEW;
