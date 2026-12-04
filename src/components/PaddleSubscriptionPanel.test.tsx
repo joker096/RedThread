@@ -16,5 +16,7 @@ test('Premium UI offers only finite plans and labels the one-year purchase expli
   const source = await readFile(new URL('./PaddleSubscriptionPanel.tsx', import.meta.url), 'utf8');
   assert.match(source, /Premium на 12 месяцев/);
   assert.match(source, /без автопродления/);
+  assert.match(source, /pendingCheckoutPlan === 'lifetime'/,
+    'an unpaid legacy lifetime checkout cannot be resumed from the UI');
   assert.doesNotMatch(source, /без ограничения срока|пожизненный Premium/i);
 });
