@@ -220,3 +220,107 @@ test('provider creation and document attachment serialize with account erasure',
     await pool.end();
   }
 });
+
+
+test('provider ownership transfer rechecks document pointers after waiting for the upload lock', {
+  skip: !process.env.DATABASE_URL,
+  timeout: 15_000
+}, async () => {
+  const pool = new Pool({ connectionString: process.env.DATABASE_URL, max: 3 });
+  const uploadClient = await pool.connect();
+  const transferClient = await pool.connect();
+  const monitorClient = await pool.connect();
+  const ownerId = randomUUID();
+  const nextOwnerId = randomUUID();
+  const providerId = randomUUID();
+  const documentId = randomUUID();
+  const suffix = randomUUID();
+  const safetyLockKey = `gift-safety-user:${ownerId}`;
+  let uploadCommitted = false;
+  try {
+    await uploadClient.query(
+      "INSERT INTO users (id, email, role) VALUES ($1, $2, 'provider')",
+      [ownerId, `provider-owner-race-a-${suffix}@example.invalid`]
+    );
+    await uploadClient.query(
+      "INSERT INTO users (id, email, role) VALUES ($1, $2, 'provider')",
+      [nextOwnerId, `provider-owner-race-b-${suffix}@example.invalid`]
+    );
+    await uploadClient.query(
+      `INSERT INTO partner_providers
+         (id, user_id, category, business_name, country, city)
+       VALUES ($1, $2, 'other', 'Owner race fixture', 'ZZ', 'Fixture')`,
+      [providerId, ownerId]
+    );
+
+    // The document writer acquires the old owner's transaction advisory lock
+    // and publishes an uncommitted locator before the ownership update starts.
+    await uploadClient.query('BEGIN');
+    await uploadClient.query(
+      `INSERT INTO provider_verification_documents
+         (id, provider_id, document_type, private_storage_key)
+       VALUES ($1, $2, 'other', $3)`,
+      [documentId, providerId, `fixture/private/provider-documents/${documentId}`]
+    );
+
+    await transferClient.query('BEGIN');
+    const transfer = transferClient.query(
+      'UPDATE partner_providers SET user_id = $2 WHERE id = $1',
+      [providerId, nextOwnerId]
+    );
+
+    // Wait until PostgreSQL confirms that the transfer is blocked on a lock;
+    // this makes the race deterministic rather than relying on a fixed sleep.
+    let waiting = false;
+    for (let attempt = 0; attempt < 200; attempt += 1) {
+      const result = await monitorClient.query(
+        `SELECT EXISTS (
+           SELECT 1
+             FROM pg_stat_activity
+            WHERE wait_event_type = 'Lock'
+              AND query LIKE 'UPDATE partner_providers SET user_id%'
+         ) AS waiting`
+      );
+      if (result.rows[0]?.waiting === true) {
+        waiting = true;
+        break;
+      }
+      await new Promise(resolve => setTimeout(resolve, 10));
+    }
+    assert.equal(waiting, true, 'ownership update must wait behind the document insert lock');
+
+    await uploadClient.query('COMMIT');
+    uploadCommitted = true;
+    await assert.rejects(
+      transfer,
+      error => error.code === '55000' &&
+        error.constraint === 'provider_verification_document_purge_required',
+      'ownership transfer must recheck committed document pointers after obtaining the lock'
+    );
+    await transferClient.query('ROLLBACK');
+
+    const preserved = await monitorClient.query(
+      `SELECT provider.user_id, document.private_storage_key
+         FROM partner_providers AS provider
+         JOIN provider_verification_documents AS document
+           ON document.provider_id = provider.id
+        WHERE provider.id = $1 AND document.id = $2`,
+      [providerId, documentId]
+    );
+    assert.deepEqual(preserved.rows, [{
+      user_id: ownerId,
+      private_storage_key: `fixture/private/provider-documents/${documentId}`
+    }]);
+  } finally {
+    await uploadClient.query('ROLLBACK').catch(() => {});
+    await transferClient.query('ROLLBACK').catch(() => {});
+    uploadClient.release();
+    transferClient.release();
+    monitorClient.release();
+    // The committed document locator is deliberately retained: the current
+    // schema correctly forbids deleting it without a physical-purge workflow.
+    // This test uses unique IDs and the CI database is disposable per run.
+    await pool.end();
+    void uploadCommitted;
+  }
+});
