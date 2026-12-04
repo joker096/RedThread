@@ -14,6 +14,7 @@
     "start:api": "node server/index.js",
     "privacy:reconcile-ledger-acks": "node server/process-privacy-recovery-acks.js",
     "privacy:operator-requeue": "node server/requeue-privacy-recovery.js",
+    "privacy:didit-erasure": "node server/process-didit-erasure.js",
     "db:migrate": "node scripts/migrate.js",
     "ads:cleanup-events": "node scripts/cleanup-ad-events.js",
     "i18n:report": "tsx scripts/i18n-report.ts",
