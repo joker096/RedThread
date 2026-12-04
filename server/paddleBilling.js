@@ -1832,7 +1832,7 @@ export async function getPaddlePrice({
   );
   const payload = await response.json().catch(() => null);
   const data = payload?.data;
-  if (!response.ok || data?.id !== priceId ||
+  if (!response.ok || data?.id !== priceId || data?.status !== 'active' ||
       !Object.prototype.hasOwnProperty.call(data, 'billing_cycle')) {
     throw new Error('paddle_price_lookup_unconfirmed');
   }
