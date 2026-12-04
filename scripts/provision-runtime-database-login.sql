@@ -88,6 +88,10 @@ SELECT CASE
                 'public.identity_verification_session_reservations', 'environment', 'UPDATE')
           AND NOT has_column_privilege('vow_app_runtime_login',
                 'public.identity_verification_session_reservations', 'quota_month_start', 'UPDATE')
+          AND NOT has_column_privilege('vow_app_runtime_login',
+                'public.identity_verification_session_reservations', 'id', 'UPDATE')
+          AND NOT has_column_privilege('vow_app_runtime_login',
+                'public.identity_verification_session_reservations', 'created_at', 'UPDATE')
           AND NOT EXISTS (
             SELECT 1
               FROM pg_class c
