@@ -4253,7 +4253,7 @@ test('auth API supports registration, session lookup, logout and login', {
     await giftTestDb.query(
       `UPDATE identity_verification_erasure_jobs
           SET status = 'completed', lease_token = NULL, lease_expires_at = NULL,
-              completed_at = statement_timestamp()
+              completed_at = statement_timestamp(), sessions_deleted = 1
         WHERE vendor_data = $1`,
       [diditPendingDeletionUser.user.id]
     );
