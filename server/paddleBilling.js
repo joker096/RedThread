@@ -1388,18 +1388,22 @@ export async function processPaddleEvent(pool, rawEvent) {
              VALUES ($1, $2, $3, $4::timestamptz,
                      LEAST($4::timestamptz + INTERVAL '1 year', statement_timestamp() + INTERVAL '1 year'), 'active')
              ON CONFLICT (transaction_id) DO NOTHING
-             RETURNING expires_at`,
+             RETURNING expires_at, status`,
             [data.id, customUserId, customData.plan, occurredAt]
           );
           let fixedTermExpiry = fixedTerm.rows?.[0]?.expires_at || null;
+          let fixedTermStatus = fixedTerm.rows?.[0]?.status || null;
           if (!fixedTermExpiry) {
             const existingTerm = await client.query(
-              'SELECT expires_at FROM paddle_fixed_term_entitlements WHERE transaction_id = $1 AND user_id = $2 AND plan = $3 AND starts_at = $4::timestamptz',
+              'SELECT expires_at, status FROM paddle_fixed_term_entitlements WHERE transaction_id = $1 AND user_id = $2 AND plan = $3 AND starts_at = $4::timestamptz',
               [data.id, customUserId, customData.plan, occurredAt]
             );
             fixedTermExpiry = existingTerm.rows?.[0]?.expires_at || null;
+            fixedTermStatus = existingTerm.rows?.[0]?.status || null;
           }
-          entitlementLinked = Boolean(fixedTermExpiry);
+          // An already-revoked term must never be revived merely because a
+          // duplicate completion webhook arrives after an adverse adjustment.
+          entitlementLinked = Boolean(fixedTermExpiry && fixedTermStatus === 'active');
           if (entitlementLinked && priorAdjustmentState.hasAdverseAdjustment) {
             await client.query(
               `UPDATE paddle_fixed_term_entitlements
