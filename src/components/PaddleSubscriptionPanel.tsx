@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { initializePaddle } from '@paddle/paddle-js';
 
 type Plan = { id: '1month' | '3months' | '12months'; priceId: string; billing: 'month' | 'quarter' | 'one-time' };
+type PendingPlanId = Plan['id'] | 'lifetime';
 type PaddleConfig = { configured: boolean; environment: 'sandbox'; clientToken?: string; plans: Plan[] };
 type PaddleRuntime = {
   Checkout: { open: (args: Record<string, unknown>) => void };
@@ -16,7 +17,8 @@ export function isCurrentPaddleSessionAction(actionEpoch: number, currentEpoch: 
 const PLAN_LABELS: Record<Plan['id'], { title: string; description: string }> = {
   '1month': { title: 'Premium на 1 месяц', description: 'Месячный доступ' },
   '3months': { title: 'Premium на 3 месяца', description: 'Доступ на квартал' },
-  '12months': { title: 'Premium на 12 месяцев', description: 'Разовый платёж, доступ не более одного года' }
+  '12months': { title: 'Premium на 12 месяцев', description: 'Разовый платёж, без автопродления' },
+  lifetime: { title: 'Старый тариф — требуется сверка', description: 'Новые покупки этого тарифа отключены' }
 };
 
 function formattedTotal(value: unknown): string | null {
@@ -54,10 +56,11 @@ export const PaddleSubscriptionPanel: React.FC<{ email: string }> = ({ email }) 
   const [busyPlan, setBusyPlan] = useState<string | null>(null);
   const [notice, setNotice] = useState('');
   const [premiumActive, setPremiumActive] = useState(false);
+  const [premiumUntil, setPremiumUntil] = useState<string | null>(null);
   const [billingManageable, setBillingManageable] = useState(false);
   const [billingNeedsAttention, setBillingNeedsAttention] = useState(false);
   const [pendingCheckoutStatus, setPendingCheckoutStatus] = useState<string | null>(null);
-  const [pendingCheckoutPlan, setPendingCheckoutPlan] = useState<Plan['id'] | null>(null);
+  const [pendingCheckoutPlan, setPendingCheckoutPlan] = useState<PendingPlanId | null>(null);
   const [pendingCancelBusy, setPendingCancelBusy] = useState(false);
   const [portalBusy, setPortalBusy] = useState(false);
   const paddleRef = useRef<PaddleRuntime | null>(null);
@@ -76,12 +79,13 @@ export const PaddleSubscriptionPanel: React.FC<{ email: string }> = ({ email }) 
         ]);
         const [next, status] = await Promise.all([
           response.json() as Promise<PaddleConfig>,
-          statusResponse.json() as Promise<{ premiumActive?: boolean; billingManageable?: boolean; billingNeedsAttention?: boolean; pendingCheckoutStatus?: string | null; pendingCheckoutPlan?: Plan['id'] | null }>
+          statusResponse.json() as Promise<{ premiumActive?: boolean; premiumUntil?: string | null; billingManageable?: boolean; billingNeedsAttention?: boolean; pendingCheckoutStatus?: string | null; pendingCheckoutPlan?: Plan['id'] | null }>
         ]);
         if (!response.ok || !statusResponse.ok) throw new Error('paddle_status_unavailable');
         if (cancelled || !isCurrentPaddleSessionAction(loadEpoch, sessionEpoch.current)) return;
         if (!cancelled && isCurrentPaddleSessionAction(loadEpoch, sessionEpoch.current)) {
           setPremiumActive(status.premiumActive === true);
+          setPremiumUntil(typeof status.premiumUntil === 'string' ? status.premiumUntil : null);
           setBillingManageable(status.billingManageable === true);
           setBillingNeedsAttention(status.billingNeedsAttention === true);
           setPendingCheckoutStatus(status.pendingCheckoutStatus || null);
@@ -126,6 +130,7 @@ export const PaddleSubscriptionPanel: React.FC<{ email: string }> = ({ email }) 
       paddleRef.current = null;
       setLoading(true);
       setPremiumActive(false);
+      setPremiumUntil(null);
       setBillingManageable(false);
       setBillingNeedsAttention(false);
       setPendingCheckoutStatus(null);
@@ -295,7 +300,9 @@ export const PaddleSubscriptionPanel: React.FC<{ email: string }> = ({ email }) 
         <div className="mt-3">
           <p className={`text-xs leading-relaxed ${premiumActive ? "text-emerald-300" : "text-amber-200"}`}>
             {premiumActive
-              ? 'Premium уже активен. Повторная покупка отключена.'
+              ? (premiumUntil && Number.isFinite(Date.parse(premiumUntil))
+                ? `Premium активен до ${new Date(premiumUntil).toLocaleDateString('ru-RU')}. Повторная покупка отключена.`
+                : 'Доступ Premium активен. Повторная покупка отключена.')
               : 'У существующей подписки есть незавершённое состояние. Повторная покупка отключена до сверки.'}
           </p>
           {billingManageable ? (
@@ -345,6 +352,7 @@ export const PaddleSubscriptionPanel: React.FC<{ email: string }> = ({ email }) 
             <div key={plan.id} className="flex items-center justify-between gap-3 rounded-lg border border-white/10 bg-stone-950/70 p-3">
               <div className="min-w-0">
                 <p className="text-xs font-semibold text-white">{PLAN_LABELS[plan.id].title}</p>
+                <p className="mt-1 text-[10px] text-stone-400">{plan.id === '12months' ? 'Разовый платёж · без автопродления · 12 месяцев' : plan.id === '3months' ? 'Подписка с оплатой каждые 3 месяца' : 'Подписка с ежемесячной оплатой'}</p>
                 <p className="mt-1 text-[10px] text-stone-400">{prices[plan.id] || 'Цена будет показана в Paddle Checkout'}</p>
               </div>
               <button type="button" onClick={() => void startCheckout(plan)} disabled={Boolean(busyPlan) || premiumActive} className="min-h-11 shrink-0 rounded-lg bg-rose-600 px-3 py-2 text-xs font-semibold text-white disabled:opacity-50">
