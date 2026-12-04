@@ -1,0 +1,232 @@
+-- An ambiguous Didit session-create request remains an erasure blocker until
+-- its provider outcome is resolved. Age alone is never proof that no session
+-- will appear after the worker's final vendor_data listing.
+ALTER TABLE public.identity_verification_session_reservations
+  DROP CONSTRAINT IF EXISTS identity_verification_session_reservations_status_check;
+ALTER TABLE public.identity_verification_session_reservations
+  ADD CONSTRAINT identity_verification_session_reservations_status_check
+  CHECK (status IN ('reserved', 'created', 'rejected', 'reconciled'));
+
+ALTER TABLE public.identity_verification_session_reservations
+  ADD COLUMN resolved_at TIMESTAMPTZ,
+  ADD CONSTRAINT identity_verification_session_reservations_resolution_check
+  CHECK (
+    (status IN ('reserved', 'created') AND resolved_at IS NULL)
+    OR (status IN ('rejected', 'reconciled') AND resolved_at IS NOT NULL)
+  );
+
+ALTER TABLE public.privacy_recovery_operator_requeue_audit
+  DROP CONSTRAINT IF EXISTS privacy_recovery_operator_requeue_audit_target_type_check;
+ALTER TABLE public.privacy_recovery_operator_requeue_audit
+  ADD CONSTRAINT privacy_recovery_operator_requeue_audit_target_type_check
+  CHECK (target_type IN (
+    'ledger_outbox', 'identity_l3_purge', 'identity_l3_consent_retry',
+    'didit_erasure', 'didit_reservation'
+  ));
+
+CREATE OR REPLACE FUNCTION public.guard_identity_verification_session_reservation_lifecycle()
+RETURNS trigger
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = pg_catalog, public
+AS $reservation_guard$
+DECLARE
+  v_owner oid;
+BEGIN
+  SELECT relowner INTO v_owner
+    FROM pg_class
+   WHERE oid = 'public.identity_verification_session_reservations'::regclass;
+
+  IF TG_OP = 'DELETE' THEN
+    IF OLD.status = 'reserved' THEN
+      RAISE EXCEPTION 'ambiguous Didit session reservations cannot be deleted'
+        USING ERRCODE = '55000';
+    END IF;
+    RETURN OLD;
+  END IF;
+
+  IF NEW.id IS DISTINCT FROM OLD.id
+     OR NEW.user_id IS DISTINCT FROM OLD.user_id
+     OR NEW.environment IS DISTINCT FROM OLD.environment
+     OR NEW.quota_month_start IS DISTINCT FROM OLD.quota_month_start
+     OR NEW.created_at IS DISTINCT FROM OLD.created_at THEN
+    RAISE EXCEPTION 'Didit session reservation identity is immutable'
+      USING ERRCODE = '55000';
+  END IF;
+
+  IF OLD.status = 'reserved' AND NEW.status = 'created' THEN
+    IF NEW.provider_session_id IS NULL OR NEW.resolved_at IS NOT NULL
+       OR (NOT pg_has_role(session_user, 'vow_app_runtime', 'member')
+           AND NOT pg_has_role(session_user, v_owner, 'member')) THEN
+      RAISE EXCEPTION 'Didit reservation can be marked created only with a provider session ID'
+        USING ERRCODE = '42501';
+    END IF;
+    RETURN NEW;
+  END IF;
+
+  IF OLD.status = 'reserved' AND NEW.status = 'rejected' THEN
+    IF NEW.provider_session_id IS NOT NULL OR NEW.resolved_at IS NULL
+       OR (NOT pg_has_role(session_user, 'vow_app_runtime', 'member')
+           AND NOT pg_has_role(session_user, v_owner, 'member')) THEN
+      RAISE EXCEPTION 'Didit reservation rejection requires a definitive no-session result'
+        USING ERRCODE = '42501';
+    END IF;
+    RETURN NEW;
+  END IF;
+
+  IF OLD.status = 'reserved' AND NEW.status = 'reconciled' THEN
+    IF NEW.provider_session_id IS NOT NULL OR NEW.resolved_at IS NULL OR NOT EXISTS (
+      SELECT 1 FROM public.privacy_recovery_operator_requeue_audit audit
+       WHERE audit.transaction_id = txid_current()
+         AND audit.target_type = 'didit_reservation'
+         AND audit.target_id = OLD.id
+         AND audit.from_status = 'reserved'
+         AND audit.to_status = 'reconciled'
+         AND audit.from_attempts = 0
+         AND audit.to_attempts = 0
+         AND audit.actor = session_user
+    ) THEN
+      RAISE EXCEPTION 'ambiguous Didit reservation reconciliation requires same-transaction operator audit'
+        USING ERRCODE = '42501';
+    END IF;
+    RETURN NEW;
+  END IF;
+
+  RAISE EXCEPTION 'invalid Didit session reservation transition'
+    USING ERRCODE = '55000';
+END;
+$reservation_guard$;
+
+DROP TRIGGER IF EXISTS identity_verification_session_reservation_lifecycle_guard
+  ON public.identity_verification_session_reservations;
+CREATE TRIGGER identity_verification_session_reservation_lifecycle_guard
+  BEFORE UPDATE OR DELETE ON public.identity_verification_session_reservations
+  FOR EACH ROW
+  EXECUTE FUNCTION public.guard_identity_verification_session_reservation_lifecycle();
+
+CREATE OR REPLACE FUNCTION public.prevent_identity_verification_session_reservation_truncate()
+RETURNS trigger
+LANGUAGE plpgsql
+AS $reservation_truncate$
+BEGIN
+  RAISE EXCEPTION 'Didit session reservations cannot be truncated'
+    USING ERRCODE = '55000';
+END;
+$reservation_truncate$;
+
+DROP TRIGGER IF EXISTS identity_verification_session_reservations_no_truncate
+  ON public.identity_verification_session_reservations;
+CREATE TRIGGER identity_verification_session_reservations_no_truncate
+  BEFORE TRUNCATE ON public.identity_verification_session_reservations
+  FOR EACH STATEMENT
+  EXECUTE FUNCTION public.prevent_identity_verification_session_reservation_truncate();
+
+-- The runtime may record a successful create or a definitive provider rejection,
+-- but cannot delete or manually reconcile an ambiguous reservation.
+REVOKE DELETE, TRUNCATE, REFERENCES, TRIGGER, UPDATE
+  ON public.identity_verification_session_reservations FROM vow_app_runtime;
+GRANT UPDATE (status, provider_session_id, resolved_at)
+  ON public.identity_verification_session_reservations TO vow_app_runtime;
+
+GRANT SELECT, UPDATE ON public.identity_verification_session_reservations
+  TO vow_privacy_recovery_requeue_executor;
+ALTER FUNCTION public.guard_identity_verification_session_reservation_lifecycle()
+  OWNER TO vow_privacy_recovery_requeue_executor;
+REVOKE ALL ON FUNCTION public.guard_identity_verification_session_reservation_lifecycle() FROM PUBLIC;
+REVOKE CREATE ON SCHEMA public FROM vow_privacy_recovery_requeue_executor;
+
+CREATE OR REPLACE FUNCTION public.reconcile_didit_session_creation_reservations(
+  p_vendor_data UUID, p_ticket_ref TEXT, p_reason TEXT
+)
+RETURNS INTEGER
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = pg_catalog, public
+AS $reconcile$
+DECLARE
+  v_status TEXT;
+  v_last_error_code TEXT;
+  v_reservation RECORD;
+  v_resolved INTEGER := 0;
+BEGIN
+  IF NOT pg_has_role(session_user, 'vow_privacy_recovery_operator', 'member')
+     OR EXISTS (SELECT 1 FROM pg_roles WHERE rolname = session_user AND rolsuper)
+     OR EXISTS (
+       SELECT 1 FROM pg_class c
+        WHERE c.oid IN (
+          'public.identity_verification_erasure_jobs'::regclass,
+          'public.identity_verification_session_reservations'::regclass,
+          'public.privacy_recovery_operator_requeue_audit'::regclass
+        )
+        AND pg_has_role(session_user, c.relowner, 'MEMBER')
+     ) THEN
+    RAISE EXCEPTION 'dedicated non-owner privacy recovery operator login required'
+      USING ERRCODE = '42501';
+  END IF;
+  IF p_vendor_data IS NULL OR p_ticket_ref IS NULL
+     OR p_ticket_ref !~ '^[A-Za-z0-9][A-Za-z0-9._:/-]{2,127}$'
+     OR p_reason IS NULL OR length(btrim(p_reason)) NOT BETWEEN 12 AND 500 THEN
+    RAISE EXCEPTION 'reservation reconciliation requires a valid target, ticket and reason'
+      USING ERRCODE = '22023';
+  END IF;
+
+  PERFORM pg_advisory_xact_lock(hashtext('gift-safety-user:' || p_vendor_data::text));
+  SELECT status, last_error_code INTO v_status, v_last_error_code
+    FROM public.identity_verification_erasure_jobs
+   WHERE vendor_data = p_vendor_data
+   FOR UPDATE;
+  IF NOT FOUND OR v_status <> 'review'
+     OR v_last_error_code <> 'didit_session_creation_reservation_ambiguous' THEN
+    RAISE EXCEPTION 'Didit erasure job is not awaiting ambiguous-session reconciliation'
+      USING ERRCODE = '55000';
+  END IF;
+
+  FOR v_reservation IN
+    SELECT id
+      FROM public.identity_verification_session_reservations
+     WHERE user_id = p_vendor_data
+       AND status = 'reserved'
+       AND created_at <= statement_timestamp() - INTERVAL '60 seconds'
+     ORDER BY id
+     FOR UPDATE
+  LOOP
+    INSERT INTO public.privacy_recovery_operator_requeue_audit
+      (target_type, target_id, from_status, to_status, from_attempts, to_attempts,
+       actor, ticket_ref, reason)
+    VALUES ('didit_reservation', v_reservation.id, 'reserved', 'reconciled',
+            0, 0, session_user, p_ticket_ref, btrim(p_reason));
+
+    UPDATE public.identity_verification_session_reservations
+       SET status = 'reconciled', resolved_at = statement_timestamp()
+     WHERE id = v_reservation.id AND status = 'reserved';
+    IF NOT FOUND THEN
+      RAISE EXCEPTION 'Didit reservation changed during reconciliation'
+        USING ERRCODE = '40001';
+    END IF;
+    v_resolved := v_resolved + 1;
+  END LOOP;
+
+  IF v_resolved = 0 THEN
+    RAISE EXCEPTION 'no stale ambiguous Didit reservations are available to reconcile'
+      USING ERRCODE = '55000';
+  END IF;
+
+  -- The existing audited requeue advances the erasure generation and rotates
+  -- instruction/idempotency keys. The worker will enumerate vendor_data again,
+  -- deleting any sessions created by the formerly ambiguous request.
+  PERFORM public.requeue_identity_verification_erasure_job(
+    p_vendor_data, p_ticket_ref, p_reason
+  );
+  RETURN v_resolved;
+END;
+$reconcile$;
+
+ALTER FUNCTION public.reconcile_didit_session_creation_reservations(UUID,TEXT,TEXT)
+  OWNER TO vow_privacy_recovery_requeue_executor;
+REVOKE ALL ON FUNCTION public.reconcile_didit_session_creation_reservations(UUID,TEXT,TEXT)
+  FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.reconcile_didit_session_creation_reservations(UUID,TEXT,TEXT)
+  TO vow_privacy_recovery_operator;
+
+COMMENT ON FUNCTION public.reconcile_didit_session_creation_reservations(UUID,TEXT,TEXT) IS
+  'Ticketed operator attestation that an ambiguous Didit create request has settled; resolves stale reservations and requeues the durable erasure saga so the worker enumerates vendor_data again.';
