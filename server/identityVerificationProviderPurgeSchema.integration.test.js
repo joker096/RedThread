@@ -85,6 +85,38 @@ test('Didit erasure jobs and provider receipts survive without a users foreign k
     await client.query('ROLLBACK TO SAVEPOINT didit_job_delete_guard');
     await client.query('RELEASE SAVEPOINT didit_job_delete_guard');
 
+    await client.query(
+      `INSERT INTO identity_verification_erasure_jobs
+         (vendor_data, instruction_id, status, last_error_code)
+       VALUES ($1, $2, 'review', 'didit_erasure_regulatory_hold')`,
+      [randomUUID(), 'vow-review-fixture:' + randomUUID()]
+    );
+    const reviewVendorData = (await client.query(
+      `SELECT vendor_data FROM identity_verification_erasure_jobs
+        WHERE instruction_id LIKE 'vow-review-fixture:%' ORDER BY created_at DESC LIMIT 1`
+    )).rows[0].vendor_data;
+    await client.query('SAVEPOINT didit_review_requires_audit');
+    await assert.rejects(
+      client.query(
+        `UPDATE identity_verification_erasure_jobs
+            SET status = 'queued', attempts = 0, completed_at = NULL,
+                last_error_code = NULL
+          WHERE vendor_data = $1`,
+        [reviewVendorData]
+      ),
+      error => error.code === '42501'
+    );
+    await client.query('ROLLBACK TO SAVEPOINT didit_review_requires_audit');
+    await client.query('RELEASE SAVEPOINT didit_review_requires_audit');
+
+    const operatorFunction = await client.query(
+      `SELECT to_regprocedure('public.requeue_identity_verification_erasure_job(uuid,text,text)') IS NOT NULL AS exists,
+              has_function_privilege('vow_app_runtime',
+                'public.requeue_identity_verification_erasure_job(uuid,text,text)', 'EXECUTE') AS runtime_can_execute`
+    );
+    assert.equal(operatorFunction.rows[0]?.exists, true);
+    assert.equal(operatorFunction.rows[0]?.runtime_can_execute, false);
+
     const receipt = await client.query(
       `SELECT status, provider_response_received, absence_verified_at
          FROM identity_verification_erasure_session_receipts
