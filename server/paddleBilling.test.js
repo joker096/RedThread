@@ -3297,3 +3297,32 @@ test('Google sign-in destroys the transaction client after an ambiguous COMMIT',
   assert.doesNotMatch(errorPath, /query\(['"]ROLLBACK['"]\)/,
     'do not infer that the transaction aborted from a successful ROLLBACK after a failed COMMIT');
 });
+
+test('Premium policy migration converts legacy lifetime purchases to immutable one-year terms', async () => {
+  const migration = await readFile(
+    new URL('./migrations/282_replace_lifetime_premium_with_one_year_terms.sql', import.meta.url),
+    'utf8'
+  );
+  assert.match(migration, /CREATE TABLE paddle_fixed_term_entitlements/);
+  assert.match(migration, /expires_at <= starts_at \+ INTERVAL '1 year'/);
+  assert.match(migration, /legacy\.status = 'active'/);
+  assert.match(migration, /event\.occurred_at/);
+  assert.match(migration, /SET premium_lifetime = FALSE/);
+  assert.match(migration, /revoke_reason = 'max_duration_policy'/);
+  assert.match(migration, /paddle_fixed_term_entitlements_owner_evidence_guard/);
+});
+
+test('Paddle checkout exposes a non-renewing 12-month plan and rejects lifetime purchases', async () => {
+  const source = await readFile(new URL('./index.js', import.meta.url), 'utf8');
+  const checkoutStart = source.indexOf("app.post('/api/paddle/checkout'");
+  const checkoutEnd = source.indexOf("\napp.", checkoutStart + 10);
+  assert.ok(checkoutStart >= 0 && checkoutEnd > checkoutStart);
+  const checkout = source.slice(checkoutStart, checkoutEnd);
+  assert.match(checkout, /'12months': process\.env\.PADDLE_PRICE_ID_12MONTHS/);
+  assert.doesNotMatch(checkout, /PADDLE_PRICE_ID_LIFETIME|lifetime:/);
+  const configStart = source.indexOf("app.get('/api/paddle/config'");
+  const configEnd = source.indexOf("\nconst photoStorageDir", configStart + 10);
+  const config = source.slice(configStart, configEnd);
+  assert.match(config, /id: '12months'.*billing: 'one-time'/);
+  assert.doesNotMatch(config, /id: 'lifetime'|PADDLE_PRICE_ID_LIFETIME/);
+});
