@@ -308,6 +308,43 @@ services:
         condition: service_completed_successfully
     networks: [backend]
 
+  didit-erasure:
+    build:
+      context: .
+      target: api
+    restart: unless-stopped
+    group_add:
+      - "${PRIVACY_RECOVERY_WRITER_GID:?Set the numeric writer group ID}"
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    read_only: true
+    environment:
+      <<: *privacy-admission-env
+      NODE_ENV: production
+      DATABASE_URL: ${VOW_RUNTIME_DATABASE_URL:-}
+      PGSSL: "${PGSSL:-false}"
+      DIDIT_ENVIRONMENT: ${DIDIT_ENVIRONMENT:-sandbox}
+      DIDIT_SANDBOX_KEY_CONFIRMED: ${DIDIT_SANDBOX_KEY_CONFIRMED:-false}
+      DIDIT_LIVE_KEY_CONFIRMED: ${DIDIT_LIVE_KEY_CONFIRMED:-false}
+      DIDIT_API_KEY: ${DIDIT_API_KEY:-}
+      DIDIT_ERASURE_BATCH_SIZE: ${DIDIT_ERASURE_BATCH_SIZE:-10}
+    command:
+      - sh
+      - -c
+      - |
+        while :; do
+          node server/process-didit-erasure.js || echo "Didit erasure worker failed; retrying on the next 30-second cycle."
+          sleep 30
+        done
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev,size=16m,mode=1777
+    volumes:
+      - *privacy-admission-volume
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    networks: [backend, egress]
+
   identity-l3-expiry:
     build:
       context: .
