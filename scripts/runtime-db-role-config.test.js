@@ -27,11 +27,17 @@ test('Compose keeps migration owner separate from every runtime database connect
   const migration = databaseServices.find(service => service.name === 'migrate');
   assert.ok(migration);
   assert.match(migration.databaseUrl, /POSTGRES_USER/);
-  const runtime = databaseServices.filter(service => service.name !== 'migrate');
+  const diditWorker = databaseServices.find(service => service.name === 'didit-erasure');
+  assert.ok(diditWorker, 'Didit erasure must have an isolated worker service');
+  assert.match(diditWorker.databaseUrl, /VOW_DIDIT_ERASURE_DATABASE_URL/,
+    'Didit erasure must use its dedicated least-privilege login');
+  assert.doesNotMatch(diditWorker.databaseUrl, /POSTGRES_USER|VOW_RUNTIME_DATABASE_URL/);
+  const runtime = databaseServices.filter(service =>
+    service.name !== 'migrate' && service.name !== 'didit-erasure'
+  );
   assert.ok(runtime.length >= 10, 'all API and background services must declare a database URL');
   for (const service of runtime) {
     assert.match(service.databaseUrl, /VOW_RUNTIME_DATABASE_URL/, service.name + ' must use the DML-only runtime login');
-
     assert.doesNotMatch(service.databaseUrl, /POSTGRES_USER/, service.name + ' must not inherit the migration owner');
   }
   const l3Worker = compose.split('  identity-l3-worker:')[1]?.split('  identity-l3-purge-worker:')[0] || '';
@@ -40,6 +46,19 @@ test('Compose keeps migration owner separate from every runtime database connect
   assert.match(l3Worker, /IDENTITY_L3_ACTIVE_KEY_ID/);
   assert.match(api, /IDENTITY_L3_ENCRYPTION_KEYRING/);
   assert.match(api, /IDENTITY_L3_ACTIVE_KEY_ID/);
+});
+
+test('Didit erasure worker provisions a dedicated non-owner database login', async () => {
+  const provision = await readFile(new URL('scripts/provision-didit-erasure-worker-login.sql', root), 'utf8');
+  const migration = await readFile(new URL('server/migrations/286_didit_erasure_worker_role_boundary.sql', root), 'utf8');
+  assert.match(provision, /\\\\password vow_didit_erasure_worker_login/);
+  assert.match(provision, /GRANT vow_didit_erasure_worker TO vow_didit_erasure_worker_login/);
+  assert.match(provision, /NOT has_database_privilege\('vow_didit_erasure_worker_login',[\s\S]*'CREATE'/);
+  assert.match(provision, /has_function_privilege\('vow_didit_erasure_worker_login'/);
+  assert.match(migration, /CREATE ROLE vow_didit_erasure_worker NOLOGIN NOINHERIT/);
+  assert.match(migration, /REVOKE UPDATE ON public\.identity_verification_erasure_jobs FROM vow_app_runtime/);
+  assert.match(migration, /GRANT SELECT, UPDATE ON public\.identity_verification_erasure_jobs TO vow_didit_erasure_worker/);
+  assert.match(migration, /GRANT SELECT, INSERT, UPDATE ON public\.identity_verification_erasure_session_receipts TO vow_didit_erasure_worker/);
 });
 
 test('API startup validates L3 storage with the versioned keyring, not only the legacy key', async () => {
