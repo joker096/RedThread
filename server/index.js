@@ -2001,6 +2001,7 @@ app.delete('/api/account', validateRequestOrigin, requireSession, async (req, re
   let safetyLockAcquired = false;
   let paddleSubscriptionCancellation = null;
   let diditErasureStatus = 'not_required';
+  let diditErasureRequired = false;
   const checkoutLockKey = `paddle-checkout:${req.authUser.id}`;
   const safetyLockKey = `gift-safety-user:${req.authUser.id}`;
   try {
@@ -2063,14 +2064,15 @@ app.delete('/api/account', validateRequestOrigin, requireSession, async (req, re
     if (await hasProviderVerificationDocumentsForUser(client, req.authUser.id)) {
       return res.status(409).json({ error: 'provider_verification_document_purge_unavailable' });
     }
-    // Persist a provider-erasure obligation before returning. The worker lists
-    // by opaque vendor_data, so it also discovers sessions created by ambiguous
-    // timeouts whose session ID never reached PostgreSQL.
-    const diditErasure = await ensureDiditErasureJobForUser(client, req.authUser.id);
-    diditErasureStatus = diditErasure.status;
-    if (!['queued', 'processing', 'review'].includes(diditErasureStatus) &&
-        await hasUnpurgedIdentityProviderSessionsForUser(client, req.authUser.id)) {
-      return res.status(409).json({ error: 'identity_verification_provider_purge_unavailable' });
+    const existingDiditErasure = await client.query(
+      'SELECT status FROM identity_verification_erasure_jobs WHERE vendor_data = $1',
+      [req.authUser.id]
+    );
+    if (existingDiditErasure.rowCount) {
+      diditErasureStatus = existingDiditErasure.rows[0].status;
+      diditErasureRequired = diditErasureStatus !== 'completed';
+    } else {
+      diditErasureRequired = await hasUnpurgedIdentityProviderSessionsForUser(client, req.authUser.id);
     }
 
     const billingStateResult = await client.query(
@@ -2237,6 +2239,14 @@ app.delete('/api/account', validateRequestOrigin, requireSession, async (req, re
     );
     if (pendingDeletion.rowCount !== 1) {
       return res.status(409).json({ error: 'account_deletion_identity_changed_retry' });
+    }
+
+    // Only start external Didit erasure after recurring billing is canceled
+    // and the account is suspended. The per-account lock is still held, so no
+    // new Didit reservation can slip between this queue insert and lock release.
+    if (diditErasureRequired && diditErasureStatus === 'not_required') {
+      const diditErasure = await ensureDiditErasureJobForUser(client, req.authUser.id);
+      diditErasureStatus = diditErasure.status;
     }
 
     // Paddle cancellation is completed before a provider-erasure wait. Keep
