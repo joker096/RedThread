@@ -97,11 +97,11 @@ BEGIN
   INSERT INTO public.privacy_recovery_operator_requeue_audit
     (target_type,target_id,from_status,to_status,from_attempts,to_attempts,
      actor,ticket_ref,reason)
-  VALUES ('didit_erasure',p_vendor_data,'review','queued',v_attempts,0,
+  VALUES ('didit_erasure',p_vendor_data,'review','queued',v_attempts,v_attempts,
           session_user,p_ticket_ref,btrim(p_reason));
 
   UPDATE public.identity_verification_erasure_jobs
-     SET status='queued', attempts=0, next_attempt_at=statement_timestamp(),
+     SET status='queued', next_attempt_at=statement_timestamp(),
          lease_token=NULL, lease_expires_at=NULL, completed_at=NULL,
          last_error_code=NULL, updated_at=statement_timestamp()
    WHERE vendor_data=p_vendor_data AND status='review';
