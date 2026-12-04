@@ -277,10 +277,16 @@ async function processClaimedJob(pool, job, {
       vendorData: job.vendor_data, env, fetchImpl
     });
     const createdLocators = await pool.query(
-      `SELECT provider_session_id
-         FROM didit_erasure_created_session_locators
-        WHERE user_id = $1
-        ORDER BY provider_session_id`,
+      `SELECT locator.provider_session_id
+         FROM didit_erasure_created_session_locators locator
+        WHERE locator.user_id = $1
+          AND NOT EXISTS (
+            SELECT 1 FROM identity_verification_erasure_session_receipts receipt
+             WHERE receipt.vendor_data = $1
+               AND receipt.session_id = locator.provider_session_id
+               AND receipt.status = 'absence_verified'
+          )
+        ORDER BY locator.provider_session_id`,
       [job.vendor_data]
     );
     const sessionIds = [...new Set([
