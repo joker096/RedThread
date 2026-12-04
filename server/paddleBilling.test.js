@@ -1,8 +1,42 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
-import { normalizePaddleEvent, isPaddleSubscriptionEntitled, isPremiumEntitlementActive, isPremiumCheckoutBlocked, isPaddleFixedTermPurchaseTimestamp } from './paddleBilling.js';
+import { normalizePaddleEvent, isPaddleSubscriptionEntitled, isPremiumEntitlementActive, isPremiumCheckoutBlocked, isPaddleFixedTermPurchaseTimestamp, getPaddlePrice } from './paddleBilling.js';
 import './financialModerationEvidence.integration.test.js';
+
+test('annual Paddle price must be verified as a one-time price before checkout', async () => {
+  const optionsSeen = [];
+  const price = await getPaddlePrice({
+    apiKey: 'sandbox_test_key',
+    environment: 'sandbox',
+    priceId: 'pri_vow_annual',
+    fetchImpl: async (url, options) => {
+      optionsSeen.push({ url, options });
+      return {
+        ok: true,
+        async json() {
+          return { data: { id: 'pri_vow_annual', billing_cycle: null } };
+        }
+      };
+    }
+  });
+  assert.deepEqual(price, { id: 'pri_vow_annual', billingCycle: null });
+  assert.equal(optionsSeen[0].url, 'https://sandbox-api.paddle.com/prices/pri_vow_annual');
+  assert.equal(optionsSeen[0].options.redirect, 'error');
+  const recurring = await getPaddlePrice({
+    apiKey: 'sandbox_test_key',
+    environment: 'sandbox',
+    priceId: 'pri_vow_recurring_annual',
+    fetchImpl: async () => ({
+      ok: true,
+      async json() {
+        return { data: { id: 'pri_vow_recurring_annual', billing_cycle: { interval: 'year', frequency: 1 } } };
+      }
+    })
+  });
+  assert.notEqual(recurring.billingCycle, null,
+    'a recurring annual price must not be treated as the non-renewing 12-month product');
+});
 
 test('fixed-term provider timestamps cannot start more than five minutes in the future', () => {
   const now = Date.parse('2026-12-04T12:00:00.000Z');
@@ -3407,6 +3441,8 @@ test('Paddle checkout exposes a non-renewing 12-month plan and rejects lifetime 
   assert.ok(checkoutStart >= 0 && checkoutEnd > checkoutStart);
   const checkout = source.slice(checkoutStart, checkoutEnd);
   assert.match(checkout, /'12months': process\.env\.PADDLE_PRICE_ID_12MONTHS/);
+  assert.match(checkout, /providerPrice\.billingCycle !== null/,
+    'the server must reject an annual recurring price before creating a checkout attempt');
   assert.doesNotMatch(checkout, /PADDLE_PRICE_ID_LIFETIME|lifetime:/);
   const configStart = source.indexOf("app.get('/api/paddle/config'");
   const configEnd = source.indexOf("\nconst photoStorageDir", configStart + 10);
