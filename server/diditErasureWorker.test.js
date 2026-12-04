@@ -58,6 +58,16 @@ test('Didit erasure deletes every listed session, verifies absence, then deletes
     async query(sql, values) {
       calls.push(sql);
       if (sql.includes('WITH candidate AS')) return { rowCount: 1, rows: [job] };
+      if (sql.includes('SELECT status, provider_response_received')) {
+        assert.deepEqual(values, [vendorData, 1, sessionId, job.instruction_id]);
+        return { rowCount: 1, rows: [{
+          status: 'requested',
+          provider_response_received: false,
+          face_retention_outcome: null,
+          biometric_template_uuid_is_null: null,
+          biometric_template_expires_at_is_null: null
+        }] };
+      }
       if (sql.includes('identity_verification_erasure_session_receipts')) {
         assert.ok(values?.length >= 2);
         if (sql.includes("SET status = 'provider_accepted'")) {
@@ -141,6 +151,87 @@ test('Didit erasure deletes every listed session, verifies absence, then deletes
 });
 
 
+test('Didit worker does not repeat session DELETE after its no-template receipt is durable', async () => {
+  const vendorData = '123e4567-e89b-42d3-a456-426614174030';
+  const sessionId = '123e4567-e89b-42d3-a456-426614174031';
+  const job = {
+    vendor_data: vendorData,
+    instruction_id: `vow-account-erasure:${vendorData}:g1`,
+    attempts: 2,
+    deletion_generation: 1,
+    lease_token: '123e4567-e89b-42d3-a456-426614174032'
+  };
+  const poolCalls = [];
+  const pool = {
+    async query(sql, values) {
+      poolCalls.push({ sql, values });
+      if (sql.includes('WITH candidate AS')) return { rowCount: 1, rows: [job] };
+      if (sql.includes('SELECT session_id') && sql.includes('identity_verification_erasure_session_receipts')) {
+        return { rowCount: 0, rows: [] };
+      }
+      if (sql.includes('SELECT status, provider_response_received')) {
+        return { rowCount: 1, rows: [{
+          status: 'provider_accepted',
+          provider_response_received: true,
+          face_retention_outcome: 'deleted',
+          biometric_template_uuid_is_null: true,
+          biometric_template_expires_at_is_null: true
+        }] };
+      }
+      if (sql.includes('identity_verification_erasure_session_receipts')) {
+        return { rowCount: 1, rows: [] };
+      }
+      if (sql.includes('identity_verification_erasure_user_receipts')) {
+        return { rowCount: 1, rows: [] };
+      }
+      if (sql.includes("SET status = 'completed'")) return { rowCount: 1, rows: [] };
+      throw new Error('unexpected stale-list worker query');
+    },
+    async connect() {
+      return {
+        async query(sql) {
+          if (sql.includes('pg_advisory_lock') || sql.includes('pg_advisory_unlock')) return { rowCount: 1, rows: [] };
+          if (sql.includes('SELECT 1 FROM identity_verification_erasure_jobs')) return { rowCount: 1, rows: [{ '?column?': 1 }] };
+          if (sql.includes('didit_erasure_reservation_gate')) return { rowCount: 1, rows: [{ pending_create: false }] };
+          throw new Error('unexpected stale-list worker connection query');
+        },
+        release() {}
+      };
+    }
+  };
+  let listCalls = 0;
+  let deleteCalls = 0;
+  const fetchImpl = async (_url, options) => {
+    if (options.method === 'GET') {
+      listCalls += 1;
+      return {
+        ok: true,
+        json: async () => ({
+          results: listCalls === 1 ? [{ vendor_data: vendorData, session_id: sessionId }] : [],
+          next: null
+        })
+      };
+    }
+    if (options.method === 'DELETE') {
+      deleteCalls += 1;
+      throw new Error('a durable provider receipt makes another DELETE unnecessary');
+    }
+    if (options.method === 'POST') return { ok: true, status: 200, json: async () => ({ deleted: 1 }) };
+    throw new Error('unexpected provider call');
+  };
+  const result = await processDiditErasureJobs({
+    pool,
+    limit: 1,
+    env: { DIDIT_ENVIRONMENT: 'sandbox', DIDIT_SANDBOX_KEY_CONFIRMED: 'true', DIDIT_API_KEY: 'test-key' },
+    fetchImpl
+  });
+  assert.deepEqual(result, {
+    claimed: 1, completed: 1, continued: 0, deferred: 0, review: 0, leaseLost: 0
+  });
+  assert.equal(listCalls, 3);
+  assert.equal(deleteCalls, 0);
+});
+
 test('Didit erasure defers while a fresh provider-session creation reservation is in flight', async () => {
   const vendorData = '123e4567-e89b-42d3-a456-426614174010';
   const job = {
@@ -205,6 +296,15 @@ test('an absent Didit session without its privacy-erasure receipt requires opera
       if (sql.includes('WITH candidate AS')) return { rowCount: 1, rows: [job] };
       if (sql.includes('SELECT session_id') && sql.includes('identity_verification_erasure_session_receipts')) {
         return { rowCount: 1, rows: [{ session_id: sessionId }] };
+      }
+      if (sql.includes('SELECT status, provider_response_received')) {
+        return { rowCount: 1, rows: [{
+          status: 'requested',
+          provider_response_received: false,
+          face_retention_outcome: null,
+          biometric_template_uuid_is_null: null,
+          biometric_template_expires_at_is_null: null
+        }] };
       }
       if (sql.includes('SET status = $3')) {
         assert.deepEqual(values, [
