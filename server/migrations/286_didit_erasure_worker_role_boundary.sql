@@ -32,7 +32,7 @@ REVOKE CREATE ON SCHEMA public FROM vow_didit_erasure_worker;
 -- or rewrite retry/receipt state. Only the isolated provider worker may advance it.
 REVOKE UPDATE ON public.identity_verification_erasure_jobs FROM vow_app_runtime;
 GRANT SELECT, INSERT ON public.identity_verification_erasure_jobs TO vow_app_runtime;
-GRANT UPDATE (status, completed_at, next_attempt_at, last_error_code, updated_at)
+GRANT UPDATE (status, completed_at, next_attempt_at, last_error_code, updated_at, deletion_generation)
   ON public.identity_verification_erasure_jobs TO vow_app_runtime;
 GRANT SELECT, UPDATE ON public.identity_verification_erasure_jobs TO vow_didit_erasure_worker;
 
@@ -47,6 +47,10 @@ CREATE OR REPLACE VIEW public.didit_erasure_reservation_gate
    WHERE status = 'reserved';
 GRANT SELECT ON public.didit_erasure_reservation_gate TO vow_didit_erasure_worker;
 REVOKE SELECT ON public.identity_verification_session_reservations FROM vow_didit_erasure_worker;
+GRANT SELECT ON public.identity_verification_erasure_session_receipts,
+  public.identity_verification_erasure_user_receipts,
+  public.identity_verification_session_reservations
+  TO vow_privacy_recovery_requeue_executor;
 
 REVOKE DELETE, TRUNCATE, REFERENCES, TRIGGER
   ON public.identity_verification_erasure_jobs,
@@ -60,7 +64,7 @@ SET search_path = pg_catalog, public
 AS $guard$
 BEGIN
   IF TG_OP = 'INSERT' THEN
-    IF NEW.status <> 'queued' OR NEW.attempts <> 0
+    IF NEW.status <> 'queued' OR NEW.attempts <> 0 OR NEW.deletion_generation <> 1
        OR NEW.lease_token IS NOT NULL OR NEW.lease_expires_at IS NOT NULL
        OR NEW.sessions_deleted <> 0 OR NEW.completed_at IS NOT NULL
        OR NEW.last_error_code IS NOT NULL THEN
@@ -85,6 +89,7 @@ BEGIN
        AND NEW.completed_at IS NULL
        AND NEW.lease_token IS NULL AND NEW.lease_expires_at IS NULL
        AND NEW.attempts = OLD.attempts
+       AND NEW.deletion_generation = OLD.deletion_generation + 1
        AND NEW.sessions_deleted = OLD.sessions_deleted
        AND NEW.instruction_id = OLD.instruction_id
        AND NEW.vendor_data = OLD.vendor_data THEN
@@ -95,6 +100,7 @@ BEGIN
   END IF;
   IF OLD.status = 'completed' AND NEW.status = 'queued' THEN
     IF NEW.last_error_code IS DISTINCT FROM 'didit_session_created_during_erasure'
+       OR NEW.deletion_generation <> OLD.deletion_generation + 1
        OR NEW.completed_at IS NOT NULL OR NEW.lease_token IS NOT NULL
        OR NEW.lease_expires_at IS NOT NULL THEN
       RAISE EXCEPTION 'completed Didit erasure may only reopen for a late session creation'
@@ -111,12 +117,15 @@ BEGIN
          AND a.to_status = NEW.status
          AND a.from_attempts = OLD.attempts
          AND a.to_attempts = NEW.attempts
+         AND a.from_generation = OLD.deletion_generation
+         AND a.to_generation = NEW.deletion_generation
          AND a.actor = session_user
     ) THEN
       RAISE EXCEPTION 'Didit erasure review requeue requires same-transaction operator audit'
         USING ERRCODE = '42501';
     END IF;
-    IF NEW.attempts <> OLD.attempts OR NEW.lease_token IS NOT NULL OR NEW.lease_expires_at IS NOT NULL
+    IF NEW.attempts <> OLD.attempts OR NEW.deletion_generation <> OLD.deletion_generation + 1
+       OR NEW.lease_token IS NOT NULL OR NEW.lease_expires_at IS NOT NULL
        OR NEW.completed_at IS NOT NULL OR NEW.last_error_code IS NOT NULL THEN
       RAISE EXCEPTION 'Didit erasure operator requeue state is invalid'
         USING ERRCODE = '23514';
@@ -130,11 +139,13 @@ BEGIN
       SELECT 1 FROM public.identity_verification_erasure_user_receipts receipt
        WHERE receipt.vendor_data = NEW.vendor_data
          AND receipt.attempt = NEW.attempts
+         AND receipt.deletion_generation = NEW.deletion_generation
          AND receipt.instruction_id = NEW.instruction_id
     ) OR EXISTS (
       SELECT 1 FROM public.identity_verification_erasure_session_receipts receipt
        WHERE receipt.vendor_data = NEW.vendor_data
          AND receipt.instruction_id = NEW.instruction_id
+         AND receipt.deletion_generation = NEW.deletion_generation
          AND receipt.status <> 'absence_verified'
     ) OR EXISTS (
       SELECT 1 FROM public.identity_verification_session_reservations reservation
@@ -146,6 +157,7 @@ BEGIN
         FROM public.identity_verification_erasure_session_receipts receipt
        WHERE receipt.vendor_data = NEW.vendor_data
          AND receipt.instruction_id = NEW.instruction_id
+         AND receipt.deletion_generation = NEW.deletion_generation
          AND receipt.provider_response_received = TRUE
     ) THEN
       RAISE EXCEPTION 'Didit erasure cannot complete without provider receipts and verified session absence'
