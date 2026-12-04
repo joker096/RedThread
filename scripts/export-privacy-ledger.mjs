@@ -84,6 +84,7 @@ export async function fetchCompleteLedger({
         method: 'GET',
         headers: signedHeaders(authSecret, timestamp, signedPath),
         cache: 'no-store',
+        redirect: 'error',
         signal: AbortSignal.timeout(10000)
       });
     } catch {
