@@ -288,11 +288,12 @@ async function processClaimedJob(pool, job, {
                   FROM identity_verification_erasure_session_receipts receipt
                  WHERE receipt.vendor_data = $1
                    AND receipt.instruction_id = $3
+                   AND receipt.deletion_generation = $4
                    AND receipt.provider_response_received = TRUE
               ),
               last_error_code = NULL, updated_at = statement_timestamp()
         WHERE vendor_data = $1 AND status = 'processing' AND lease_token = $2`,
-      [job.instruction_id]);
+      [job.instruction_id, job.deletion_generation]);
     return completed ? 'completed' : 'lease_lost';
   } catch (error) {
     const attempts = Number(job.attempts) || 1;
