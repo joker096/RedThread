@@ -28,9 +28,13 @@ CREATE TABLE identity_verification_erasure_session_receipts (
       absence_verified_at IS NULL)
     OR
     (status = 'absence_verified' AND absence_verified_at IS NOT NULL AND
-      (provider_response_received = FALSE OR already_absent = TRUE OR
-        (face_retention_outcome IN ('deleted', 'none') AND
-         biometric_template_uuid_is_null IS TRUE AND biometric_template_expires_at_is_null IS TRUE)))
+      ((provider_response_received = FALSE AND face_retention_outcome IS NULL AND
+        biometric_template_uuid_is_null IS NULL AND biometric_template_expires_at_is_null IS NULL
+        AND already_absent = FALSE AND deleted_child_verifications IS NULL)
+       OR (provider_response_received = TRUE AND
+        (already_absent = TRUE OR
+          (face_retention_outcome IN ('deleted', 'none') AND
+           biometric_template_uuid_is_null IS TRUE AND biometric_template_expires_at_is_null IS TRUE)))))
   )
 );
 
