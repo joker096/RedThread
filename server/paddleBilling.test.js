@@ -89,6 +89,11 @@ test('account deletion permits verified nonrenewing terms but blocks unknown tim
     hasActiveFixedTermEntitlement: false,
     now
   }), true, 'corrupt timed entitlement data must fail closed');
+  assert.equal(isUnresolvedTimedPremiumWithoutProvider({
+    premiumUntil: null,
+    hasActiveFixedTermEntitlement: false,
+    now: Number.NaN
+  }), false, 'an absent Premium projection does not become unresolved because the billing clock is invalid');
 });
 
 test('account deletion checks fixed-term provenance before and after the ACK boundary', async () => {
