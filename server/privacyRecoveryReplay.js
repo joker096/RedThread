@@ -36,7 +36,8 @@ function canonicalEvent(event) {
 export async function stagePrivacyRecoveryEvents(client, {
   snapshotLedgerSequence,
   events,
-  env = process.env
+  env = process.env,
+  verifiedLedger
 }) {
   if (!client || typeof client.query !== 'function' ||
       !Number.isSafeInteger(snapshotLedgerSequence) || snapshotLedgerSequence < 0 ||
@@ -55,12 +56,25 @@ export async function stagePrivacyRecoveryEvents(client, {
   if (snapshotLedgerSequence > watermark) {
     throw new Error('privacy_recovery_snapshot_watermark_ahead_of_archive');
   }
+  if (verifiedLedger !== undefined) {
+    if (!verifiedLedger || !/^[A-Za-z0-9_-]{1,64}$/.test(verifiedLedger.snapshotId || '') ||
+        !/^[a-f0-9]{64}$/i.test(verifiedLedger.manifestSha256 || '') ||
+        !/^[a-f0-9]{64}$/i.test(verifiedLedger.ledgerArchiveSha256 || '') ||
+        verifiedLedger.snapshotLedgerSequence !== snapshotLedgerSequence ||
+        verifiedLedger.throughSequence !== watermark ||
+        verifiedLedger.eventCount !== watermark ||
+        !Array.isArray(verifiedLedger.events) || verifiedLedger.events.length !== events.length ||
+        verifiedLedger.events.some((event, index) =>
+          JSON.stringify(canonicalEvent(event)) !== JSON.stringify(canonicalEvent(events[index])))) {
+      throw new Error('privacy_recovery_stage_verified_bundle_metadata_invalid');
+    }
+  }
   // Verify the actual PostgreSQL session identity on the same client that will
   // perform staging. Recovery staging is never permitted against an implicit target.
   await assertPrivacyRecoveryReplayTarget(client, env);
   const pending = events.filter(event => event.sequence > snapshotLedgerSequence);
-  if (pending.length === 0) {
-    return { snapshotLedgerSequence, stagedCount: 0, throughSequence: watermark };
+  if (pending.length === 0 && verifiedLedger === undefined) {
+    return { snapshotLedgerSequence, stagedCount: 0, alreadyPresentCount: 0, throughSequence: watermark };
   }
 
   let transactionOpen = true; // BEGIN may have reached PostgreSQL even if its acknowledgement is lost.
@@ -120,6 +134,52 @@ export async function stagePrivacyRecoveryEvents(client, {
       }
       alreadyPresentCount += 1;
     }
+    if (verifiedLedger) {
+      const importValues = [
+        verifiedLedger.snapshotId,
+        verifiedLedger.manifestSha256.toLowerCase(),
+        verifiedLedger.ledgerArchiveSha256.toLowerCase(),
+        snapshotLedgerSequence,
+        watermark,
+        verifiedLedger.eventCount
+      ];
+      const recorded = await client.query(
+        `INSERT INTO privacy_recovery_restore_imports
+          (snapshot_id, manifest_sha256, ledger_archive_sha256,
+           snapshot_ledger_sequence, through_sequence, event_count)
+         VALUES ($1, $2, $3, $4, $5, $6)
+         ON CONFLICT (snapshot_id) DO NOTHING
+         RETURNING snapshot_id`,
+        importValues
+      );
+      if (recorded.rowCount !== 1) {
+        const existingImport = await client.query(
+          `SELECT manifest_sha256, ledger_archive_sha256, snapshot_ledger_sequence,
+                  through_sequence, event_count
+             FROM privacy_recovery_restore_imports
+            WHERE snapshot_id = $1`,
+          [verifiedLedger.snapshotId]
+        );
+        const row = existingImport.rows?.[0];
+        const actual = row && [
+          String(row.manifest_sha256).toLowerCase(),
+          String(row.ledger_archive_sha256).toLowerCase(),
+          String(row.snapshot_ledger_sequence),
+          String(row.through_sequence),
+          String(row.event_count)
+        ];
+        const expected = [
+          verifiedLedger.manifestSha256.toLowerCase(),
+          verifiedLedger.ledgerArchiveSha256.toLowerCase(),
+          String(snapshotLedgerSequence),
+          String(watermark),
+          String(verifiedLedger.eventCount)
+        ];
+        if (!actual || JSON.stringify(actual) !== JSON.stringify(expected)) {
+          throw new Error('privacy_recovery_stage_conflicting_bundle_snapshot');
+        }
+      }
+    }
     commitAttempted = true;
     await client.query('COMMIT');
     transactionOpen = false;
@@ -139,6 +199,7 @@ export async function stagePrivacyRecoveryEvents(client, {
     snapshotLedgerSequence,
     stagedCount: insertedCount,
     alreadyPresentCount,
-    throughSequence: watermark
+    throughSequence: watermark,
+    restoreImportRecorded: verifiedLedger !== undefined
   };
 }
