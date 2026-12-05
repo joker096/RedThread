@@ -261,7 +261,7 @@ test('verified bundle loader rejects a changed Ledger sidecar before decryption'
     await chmod(ledgerPath, 0o600);
     await chmod(ledgerPath + '.sha256', 0o600);
     await chmod(identity, 0o600);
-    await writeFile(ledgerPath + '.sha256', 'f'.repeat(64) + '  ' + path.basename(ledgerPath) + '\\n');
+    await writeFile(ledgerPath + '.sha256', 'f'.repeat(64) + '  ' + path.basename(ledgerPath) + '\n');
     const { loadVerifiedPrivacyLedgerFromBundle } = await import('./verify-encrypted-backups.js');
     let decrypted = false;
     await assert.rejects(loadVerifiedPrivacyLedgerFromBundle(bundleDir, {
