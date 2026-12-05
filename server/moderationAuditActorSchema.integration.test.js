@@ -15,6 +15,9 @@ test('moderation audit actor snapshots cannot be forged and human actors must be
   assert.match(migration, /NEW\.moderator_id IS NULL/);
   assert.match(migration, /NEW\.moderator_ref IS NOT NULL/);
   assert.match(migration, /moderator_ref := NEW\.moderator_id/);
+  assert.match(migration, /CREATE TRIGGER moderation_audit_actor_snapshot/);
+  assert.match(migration, /EXECUTE FUNCTION public\.snapshot_moderation_audit_moderator\(\)/);
+  assert.match(migration, /actor_role IS NULL/);
   assert.match(migration, /FOR SHARE/);
   assert.match(migration, /actor_status IS DISTINCT FROM 'active'/);
   assert.match(migration, /actor_role NOT IN \('admin', 'moderator'\)/);
