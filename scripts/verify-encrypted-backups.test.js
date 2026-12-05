@@ -250,6 +250,31 @@ test('refuses legacy v4 bundles as replay input even when their manifest is auth
   }
 });
 
+test('verified bundle loader rejects a changed Ledger sidecar before decryption', async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'vow-backup-bundle-import-sidecar-'));
+  const identity = path.join(root, 'age-identity.txt');
+  try {
+    const { bundleDir, artifacts } = await addBundle(root, '20261202T120002Z', '0');
+    await writeFile(identity, 'AGE-SECRET-KEY-TEST');
+    const ledgerPath = path.join(bundleDir, artifacts[4].directory, artifacts[4].name);
+    await chmod(path.dirname(ledgerPath), 0o700);
+    await chmod(ledgerPath, 0o600);
+    await chmod(ledgerPath + '.sha256', 0o600);
+    await chmod(identity, 0o600);
+    await writeFile(ledgerPath + '.sha256', 'f'.repeat(64) + '  ' + path.basename(ledgerPath) + '\\n');
+    const { loadVerifiedPrivacyLedgerFromBundle } = await import('./verify-encrypted-backups.js');
+    let decrypted = false;
+    await assert.rejects(loadVerifiedPrivacyLedgerFromBundle(bundleDir, {
+      manifestHmacSecret: manifestSecret,
+      ageIdentityFile: identity,
+      ledgerVerifier: async () => { decrypted = true; }
+    }), /privacy_recovery_bundle_ledger_digest_mismatch/);
+    assert.equal(decrypted, false);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
 test('bundle verifier rejects a recomputed public checksum when manifest HMAC is stale', async () => {
   const root = await mkdtemp(path.join(os.tmpdir(), 'vow-backup-bundle-hmac-'));
   try {
