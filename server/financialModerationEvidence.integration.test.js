@@ -254,7 +254,7 @@ test('financial and moderation evidence is immutable and checkout rollovers are 
       );
       await client.query(`
         CREATE TEMP TABLE audit_append_only_test (
-          moderator_id uuid, moderator_ref uuid, action text, action text, target_type text, target_id text,
+          moderator_id uuid, moderator_ref uuid, action text, target_type text, target_id text,
           reason text, details jsonb, created_at timestamptz
         ) ON COMMIT DROP
       `);
@@ -1209,7 +1209,7 @@ test('financial and moderation evidence is immutable and checkout rollovers are 
         'deleting a delivery partner must null the live FK while retaining delivery_partner_ref');
       await client.query(`
         CREATE TEMP TABLE moderation_actor_snapshot_guard_test (
-          moderator_id uuid, moderator_ref uuid
+          moderator_id uuid, moderator_ref uuid, action text
         ) ON COMMIT DROP
       `);
       await client.query(`
