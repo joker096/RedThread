@@ -91,8 +91,8 @@ jobs:
         run: bash -n scripts/android-emulator-smoke.sh
       - name: Install Android 15 emulator image
         run: |
-          yes | sdkmanager --licenses >/dev/null
-          sdkmanager "platform-tools" "emulator" "platforms;android-35" "system-images;android-35;default;x86_64"
+          yes | bash scripts/android-sdkmanager-with-retry.sh --licenses >/dev/null
+          bash scripts/android-sdkmanager-with-retry.sh "platform-tools" "emulator" "platforms;android-35" "system-images;android-35;default;x86_64"
       - name: Grant runner access to hardware acceleration
         run: |
           set -Eeuo pipefail
