@@ -144,7 +144,10 @@ export async function verifyEncryptedBackupDirectory(directory, {
 function parseV4BundleManifest(manifestText, directoryName) {
   const lines = manifestText.split(/\r?\n/);
   if (lines.at(-1) === '') lines.pop();
-  if (lines.length !== 15 || lines[0] !== 'format=vow-backup-bundle-v4') {
+  const format = lines[0];
+  const isV5 = format === 'format=vow-backup-bundle-v5';
+  if ((!isV5 && format !== 'format=vow-backup-bundle-v4') ||
+      lines.length !== (isV5 ? 16 : 15)) {
     throw new Error('backup_bundle_manifest_format_invalid');
   }
   const value = (index, prefix) => {
@@ -190,7 +193,15 @@ function parseV4BundleManifest(manifestText, directoryName) {
       !/^(0|[1-9][0-9]*)$/.test(eventCount) || watermark !== eventCount) {
     throw new Error('backup_bundle_ledger_watermark_invalid');
   }
-  return { snapshotId, artifacts };
+  let snapshotLedgerSequence = null;
+  if (isV5) {
+    snapshotLedgerSequence = value(15, 'privacy_ledger_snapshot_sequence=');
+    if (!/^(0|[1-9][0-9]*)$/.test(snapshotLedgerSequence) ||
+        BigInt(snapshotLedgerSequence) > BigInt(watermark)) {
+      throw new Error('backup_bundle_snapshot_ledger_sequence_invalid');
+    }
+  }
+  return { snapshotId, artifacts, snapshotLedgerSequence };
 }
 
 async function verifyBundleManifest(bundleDirectory, { manifestHmacSecret }) {
