@@ -31,7 +31,13 @@ async function verifyBundle(dir,name,secret){
  if(!HASH.test(actual)||!timingSafeEqual(Buffer.from(expected,'hex'),Buffer.from(actual,'hex')))throw Error('manifest_hmac_invalid');
  const text=manifest.toString();if(!text.endsWith('\n'))throw Error('manifest_malformed');
  const fields=new Map();for(const line of text.trimEnd().split('\n')){const i=line.indexOf('=');if(i<1||fields.has(line.slice(0,i)))throw Error('manifest_malformed');fields.set(line.slice(0,i),line.slice(i+1));}
- if(fields.get('format')!=='vow-backup-bundle-v4'||fields.get('snapshot_id')!==name||fields.get('snapshot_consistency')!=='writer_quiesced')throw Error('manifest_identity_invalid');
+ const format=fields.get('format');
+ if(!['vow-backup-bundle-v4','vow-backup-bundle-v5'].includes(format)||fields.get('snapshot_id')!==name||fields.get('snapshot_consistency')!=='writer_quiesced')throw Error('manifest_identity_invalid');
+ if(format==='vow-backup-bundle-v5'){
+  const snapshotSequence=fields.get('privacy_ledger_snapshot_sequence'),ledgerWatermark=fields.get('privacy_ledger_watermark'),eventCount=fields.get('privacy_ledger_event_count');
+  if(!/^(0|[1-9][0-9]*)$/.test(snapshotSequence||'')||! /^(0|[1-9][0-9]*)$/.test(ledgerWatermark||'')||
+     eventCount!==ledgerWatermark||BigInt(snapshotSequence)>BigInt(ledgerWatermark))throw Error('manifest_ledger_snapshot_sequence_invalid');
+ }
  const expectedEntries=new Set(['manifest.txt','manifest.hmac','manifest.sha256']),artifactPaths=new Set();
  for(const [fk,hk] of ARTIFACTS){const rel=fields.get(fk),want=fields.get(hk);if(!rel||rel.includes('\\\\')||path.isAbsolute(rel)||rel.split('/').some(x=>!x||x==='.'||x==='..')||!HASH.test(want||''))throw Error('artifact_manifest_invalid');
   if(artifactPaths.has(rel))throw Error('artifact_manifest_duplicate_path');
