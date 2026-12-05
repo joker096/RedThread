@@ -111,6 +111,13 @@ RETURNS trigger
 LANGUAGE plpgsql
 AS $l3_append$
 BEGIN
+  -- DELETE is never a valid cleanup path for this append-only evidence ledger.
+  -- Handle it before referencing NEW, which is undefined for DELETE triggers.
+  IF TG_OP = 'DELETE' THEN
+    RAISE EXCEPTION 'identity L3 decision events are append-only'
+      USING ERRCODE = '55000';
+  END IF;
+
   -- Permit only PostgreSQL's nested ON DELETE SET NULL actions to clear the
   -- live submission/user FKs. The immutable snapshots and event payload stay.
   IF TG_OP = 'UPDATE'
