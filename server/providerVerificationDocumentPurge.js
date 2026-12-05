@@ -5,10 +5,11 @@
  */
 export async function findProviderVerificationDocumentForUser(client, userId) {
   if (!client || typeof client.query !== 'function') throw new TypeError('database client is required');
-  // Account deletion holds gift-safety-user:<UUID> across preflight and commit.
-  // Never row-lock partner_providers here: its write triggers take that advisory
-  // lock after PostgreSQL has already locked the provider row, which would
-  // invert the order and deadlock against this deletion transaction.
+  // Account deletion takes gift-safety-user:<UUID> before external side effects
+  // and again transactionally before its final recheck/commit. Provider write
+  // triggers take that advisory lock after PostgreSQL has locked the provider
+  // row. Never row-lock partner_providers here: the shared advisory lock already
+  // serializes both paths, and a row lock would invert their order and deadlock.
   if (typeof userId !== 'string' || !userId.trim()) throw new TypeError('userId is required');
   const result = await client.query(
     `SELECT document.id
