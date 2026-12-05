@@ -35,7 +35,7 @@ done
   exit 1
 }
 mapfile -t manifest_lines < "$BUNDLE_DIR/manifest.txt"
-parsed_manifest_sha256="$(printf '%s\\n' "${manifest_lines[@]}" | sha256sum | awk '{ print $1 }')"
+parsed_manifest_sha256="$(printf '%s\n' "${manifest_lines[@]}" | sha256sum | awk '{ print $1 }')"
 file_manifest_sha256="$(sha256sum "$BUNDLE_DIR/manifest.txt" | awk '{ print $1 }')"
 if [[ "$parsed_manifest_sha256" != "$file_manifest_sha256" ]]; then
   echo "backup bundle manifest changed while being parsed" >&2
