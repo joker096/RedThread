@@ -2,6 +2,7 @@ import pg from 'pg';
 import { readFile } from 'node:fs/promises';
 import { assertPrivateMediaRootsReadOnly } from '../server/privacyRecoveryMountIsolation.js';
 import { verifyPrivateMediaPrivacyRecovery } from '../server/privacyRecoveryMediaVerification.js';
+import { assertPrivacyRecoveryRestoreTargetConfig } from '../server/privacyRecoveryTargetGuard.js';
 import { loadVerifiedPrivacyLedgerFromBundle } from './verify-encrypted-backups.js';
 
 const { Pool } = pg;
@@ -18,6 +19,7 @@ async function main() {
     throw new Error('privacy_recovery_verifier_requires_isolated_restore');
   }
   if (!process.env.DATABASE_URL) throw new Error('privacy_recovery_verifier_database_url_required');
+  assertPrivacyRecoveryRestoreTargetConfig(process.env);
   const verifiedLedger = await loadVerifiedPrivacyLedgerFromBundle(bundleDirectory, {
     manifestHmacSecret: process.env.BACKUP_MANIFEST_HMAC_SECRET,
     ageIdentityFile: process.env.PRIVACY_LEDGER_AGE_IDENTITY_FILE
