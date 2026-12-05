@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { isCurrentDiscoverySearchResponse, isSafeProfilePhotoUrl, normalizeFemaleDailyQuota, isFemaleWeeklyMatchQuotaExhausted, millisecondsUntilNextUtcDay, normalizeCompatibilityExplanation } from './ServerDiscoveryPanel.tsx';
+import { isCurrentDiscoverySearchResponse, isSafeProfilePhotoUrl, normalizeFemaleDailyQuota, isFemaleWeeklyMatchQuotaExhausted, millisecondsUntilNextUtcDay, normalizeCompatibilityExplanation, getDiscoveryErrorMessage } from './ServerDiscoveryPanel.tsx';
 
 test('server profile photos must use private same-origin photo assets', () => {
   assert.equal(
@@ -165,3 +165,18 @@ test('discovery compatibility payload is bounded and keeps non-negotiables priva
   }), null);
   assert.equal(normalizeCompatibilityExplanation(null), null);
 });
+
+test('native API configuration and session transport errors never leak internal codes into Discovery', () => {
+  const localized = 'Unable to connect to the server.';
+  for (const code of [
+    'mobile_api_base_url_not_configured',
+    'mobile_api_base_url_invalid',
+    'mobile_api_https_required',
+    'session_refresh_unavailable'
+  ]) {
+    assert.equal(getDiscoveryErrorMessage(new Error(code), localized), localized);
+  }
+  assert.equal(getDiscoveryErrorMessage(new Error('custom discovery failure'), localized), 'custom discovery failure');
+  assert.equal(getDiscoveryErrorMessage(null, localized), localized);
+});
+
