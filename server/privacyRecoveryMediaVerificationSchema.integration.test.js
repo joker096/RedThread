@@ -232,3 +232,49 @@ test('concurrent privacy recovery retries serialize on the subject lock and obse
     await pool.end();
   }
 });
+
+test('restore import provenance exists and is append-only', {
+  skip: !process.env.DATABASE_URL,
+  timeout: 10_000
+}, async () => {
+  const pool = new Pool({ connectionString: process.env.DATABASE_URL });
+  const client = await pool.connect();
+  const snapshotId = 'test-' + randomUUID();
+  try {
+    const table = await client.query(
+      `SELECT table_name FROM information_schema.tables
+        WHERE table_schema = current_schema()
+          AND table_name = 'privacy_recovery_restore_imports'`
+    );
+    assert.equal(table.rowCount, 1);
+    await client.query('BEGIN');
+    try {
+      await client.query(
+        `INSERT INTO privacy_recovery_restore_imports
+          (snapshot_id, manifest_sha256, ledger_archive_sha256,
+           snapshot_ledger_sequence, through_sequence, event_count)
+         VALUES ($1, $2, $3, 0, 0, 0)`,
+        [snapshotId, 'a'.repeat(64), 'b'.repeat(64)]
+      );
+      await client.query('SAVEPOINT immutable_import_update');
+      await assert.rejects(
+        client.query('UPDATE privacy_recovery_restore_imports SET manifest_sha256 = manifest_sha256 WHERE snapshot_id = $1', [snapshotId]),
+        error => error.code === '55000'
+      );
+      await client.query('ROLLBACK TO SAVEPOINT immutable_import_update');
+      await client.query('RELEASE SAVEPOINT immutable_import_update');
+      await client.query('SAVEPOINT immutable_import_delete');
+      await assert.rejects(
+        client.query('DELETE FROM privacy_recovery_restore_imports WHERE snapshot_id = $1', [snapshotId]),
+        error => error.code === '55000'
+      );
+      await client.query('ROLLBACK TO SAVEPOINT immutable_import_delete');
+      await client.query('RELEASE SAVEPOINT immutable_import_delete');
+    } finally {
+      await client.query('ROLLBACK').catch(() => {});
+    }
+  } finally {
+    client.release();
+    await pool.end();
+  }
+});
