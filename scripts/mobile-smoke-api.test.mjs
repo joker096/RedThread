@@ -17,7 +17,7 @@ test('mobile smoke API serves deterministic discovery data with native WebView C
     assert.equal(response.headers.get('access-control-allow-origin'), '*');
     assert.deepEqual(await response.json(), {
       profiles: [],
-      dailyQuota: { limit: 3, remaining: 3, resetsAt: '2099-01-01T00:00:00.000Z' }
+      dailyQuota: { limit: 3, used: 0, remaining: 3, timezone: 'UTC' }
     });
 
     const preflight = await fetch(`http://127.0.0.1:${address.port}/api/profiles/search`, {
