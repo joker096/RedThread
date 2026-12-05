@@ -24,7 +24,7 @@ for (const file of await walk(root)) {
   const output = [];
   let changed = false;
   for (const line of lines) {
-    if (/^\s*mavenCentral\(\)\s*$/.test(line) && output.at(-1)?.includes(marker) !== true) {
+    if (/^\s*mavenCentral\(\)\s*$/.test(line) && !(output.at(-2)?.includes(marker) && output.at(-1)?.includes('storage-download.googleapis.com'))) {
       const indent = line.match(/^\s*/)?.[0] || '';
       output.push(indent + marker);
       output.push(indent + mirror);
