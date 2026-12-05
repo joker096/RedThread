@@ -259,6 +259,14 @@ test('account erasure preflight does not deadlock with a provider ownership upda
        VALUES ($1, $2, 'other', 'Deletion lock-order fixture', 'ZZ', 'Fixture')`,
       [providerId, ownerId]
     );
+    // The account endpoint marks deletion_pending while holding this lock.
+    // Prepare that committed state before the competing UPDATE takes the
+    // provider row lock; changing the user row afterwards would introduce an
+    // unrelated FK/row-lock interaction into this lock-order regression.
+    await deletionClient.query(
+      "UPDATE users SET status = 'suspended', deletion_pending_at = statement_timestamp() WHERE id = $1",
+      [ownerId]
+    );
 
     await deletionClient.query('SELECT pg_advisory_lock(hashtext($1))', [safetyLockKey]);
     deletionLockHeld = true;
@@ -286,10 +294,6 @@ test('account erasure preflight does not deadlock with a provider ownership upda
     assert.equal(waiting, true, 'provider update must hold its row lock while waiting for the account advisory lock');
 
     await deletionClient.query('BEGIN');
-    await deletionClient.query(
-      "UPDATE users SET status = 'deleted' WHERE id = $1",
-      [ownerId]
-    );
     assert.equal(
       await hasProviderVerificationDocumentsForUser(deletionClient, ownerId),
       false,
