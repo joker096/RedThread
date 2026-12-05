@@ -181,7 +181,7 @@ test('replay grant script provisions only the reviewed PostgreSQL table and sequ
     );
     assert.deepEqual(stagingPrivileges.rows[0], {
       can_stage: true, can_update: false, can_delete: false, can_truncate: false,
-      can_read_import: true, can_record_import: true,
+      can_read_import: true, can_record_import: false,
       can_update_import: false, can_delete_import: false, can_truncate_import: false
     });
     const importEvent = {
