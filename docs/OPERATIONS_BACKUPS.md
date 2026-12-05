@@ -77,7 +77,7 @@ GRANT CONNECT ON DATABASE vow_restore_dst_example TO vow_restore_login_example;
 REVOKE TEMPORARY ON DATABASE vow_restore_dst_example FROM PUBLIC;
 ```
 
-The database owner role receives its database/schema ownership capabilities; the restore LOGIN does not inherit them. Do not grant the verifier membership in either role. After restore, provision a separate verifier with direct read-only grants to the restored public schema (including the Ledger outbox, automatic intent and ACK-gated operation tables), and validate it through an independent connection before any inventory/replay operation:
+The database owner role receives its database/schema ownership capabilities; the restore LOGIN does not inherit them. Do not grant the verifier membership in either role. After restore, provision a separate verifier with direct read-only grants to the restored public schema (including the Ledger outbox, automatic intent, ACK-gated operation and `privacy_recovery_restore_imports` provenance tables), and validate it through an independent connection before any inventory/replay operation:
 
 ```sql
 CREATE ROLE vow_restore_verify_example LOGIN PASSWORD '<secret>' NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;
