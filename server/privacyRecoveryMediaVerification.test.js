@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { verifyPrivateMediaPrivacyRecovery } from './privacyRecoveryMediaVerification.js';
+import { assertPrivacyRecoveryArchiveEventsMatchStagedRows, verifyPrivateMediaPrivacyRecovery } from './privacyRecoveryMediaVerification.js';
 
 const event = {
   ledger_sequence: '7',
@@ -749,4 +749,28 @@ test('verification destroys its client after an ambiguous COMMIT without issuing
   assert.equal(calls.includes('COMMIT_ATTEMPT'), true);
   assert.equal(calls.includes('ROLLBACK'), false);
   assert.equal(releasedWith, failure);
+});
+
+test('archive provenance binds every staged sequence and canonical event field', () => {
+  const archiveEvents = [
+    { sequence: 1, event_id: '123e4567-e89b-42d3-a456-426614174000', schema_version: 1,
+      event_type: 'private_photo_erasure_requested', subject_ref: 'a'.repeat(64), resource_ref: null,
+      occurred_at: '2026-11-30T12:00:00.000Z', received_at: '2026-11-30T12:00:01.000Z' },
+    { sequence: 2, event_id: '123e4567-e89b-42d3-a456-426614174001', schema_version: 1,
+      event_type: 'voice_intro_erasure_requested', subject_ref: 'b'.repeat(64), resource_ref: 'c'.repeat(64),
+      occurred_at: '2026-11-30T12:01:00.000Z', received_at: '2026-11-30T12:01:01.000Z' }
+  ];
+  const stagedRows = archiveEvents.slice(1).map(event => ({
+    ledger_sequence: String(event.sequence), ...event
+  }));
+  assert.deepEqual(assertPrivacyRecoveryArchiveEventsMatchStagedRows({
+    snapshotLedgerSequence: 1, throughSequence: 2, archiveEvents, stagedRows
+  }), { verifiedArchiveEventCount: 2, verifiedStagedEventCount: 1 });
+  assert.throws(() => assertPrivacyRecoveryArchiveEventsMatchStagedRows({
+    snapshotLedgerSequence: 1, throughSequence: 2, archiveEvents,
+    stagedRows: [{ ...stagedRows[0], subject_ref: 'd'.repeat(64) }]
+  }), /privacy_recovery_verification_archive_event_mismatch/);
+  assert.throws(() => assertPrivacyRecoveryArchiveEventsMatchStagedRows({
+    snapshotLedgerSequence: 1, throughSequence: 2, archiveEvents, stagedRows: []
+  }), /privacy_recovery_verification_archive_range_mismatch/);
 });
