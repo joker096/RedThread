@@ -136,3 +136,9 @@ The schema has three materially different deletion behaviors. They must not be t
 
 The normal account-deletion operation is a tombstone-and-scrub workflow, not proof that the `users` row can be physically deleted. Physical deletion must remain fail-closed wherever a restrictive reference, unresolved provider obligation, private-object locator, or cross-subject cascade can destroy evidence or another participant's context. A complete production erasure claim also requires a separately approved, jurisdiction-specific retention schedule and verified expiry of backups/replicas. No retention duration is inferred by this audit.
 
+
+## Current authenticated deletion route versus physical purge
+
+The current `DELETE /api/account` implementation is a tombstone workflow. In its ACK-gated transaction it redacts the deleted user's message bodies, closes affected matches, scrubs the profile, revokes mobile sessions, and changes the user row to `status = 'deleted'`; it does not issue `DELETE FROM users` or `DELETE FROM matches`. The retained `messages.sender_id`, `messages.match_id`, `matches.user_a_id`, and `matches.user_b_id` references therefore remain directly linkable after this route succeeds.
+
+This distinction is intentional and important for operational claims: a successful account-deletion response confirms the authenticated tombstone/scrub lifecycle and its required external ACKs, not physical removal of the user row, relationship graph, retained evidence, or every backup/replica. The restrictive booking and evidence FKs are primarily guards against a later physical-row purge; they do not mean the tombstone route itself physically deletes those referenced rows. Any future physical purge must have its own explicit admission checks and cross-participant preservation tests.
