@@ -284,13 +284,17 @@ export async function loadVerifiedPrivacyLedgerFromBundle(bundleDirectory, {
   if (!ledger) throw new Error('privacy_recovery_bundle_ledger_missing');
   const archivePath = path.join(root, ledger.relativePath);
   const archiveDirectory = path.dirname(archivePath);
-  const directoryInfo = await lstat(archiveDirectory);
-  const archiveInfo = await lstat(archivePath);
+  const [directoryInfo, archiveInfo, checksumInfo, identityInfo] = await Promise.all([
+    lstat(archiveDirectory), lstat(archivePath), lstat(archivePath + '.sha256'), lstat(ageIdentityFile)
+  ]);
   const checksumPath = archivePath + '.sha256';
-  const checksumInfo = await lstat(checksumPath);
   if (directoryInfo.isSymbolicLink() || !directoryInfo.isDirectory() || (directoryInfo.mode & 0o077) !== 0 ||
-      archiveInfo.isSymbolicLink() || !archiveInfo.isFile() || archiveInfo.size < 1 || archiveInfo.size > 256 * 1024 * 1024 || (archiveInfo.mode & 0o077) !== 0 ||
-      checksumInfo.isSymbolicLink() || !checksumInfo.isFile() || checksumInfo.size < 1 || checksumInfo.size > 4096 || (checksumInfo.mode & 0o077) !== 0) {
+      archiveInfo.isSymbolicLink() || !archiveInfo.isFile() || archiveInfo.nlink !== 1 ||
+      archiveInfo.size < 1 || archiveInfo.size > 256 * 1024 * 1024 || (archiveInfo.mode & 0o077) !== 0 ||
+      checksumInfo.isSymbolicLink() || !checksumInfo.isFile() || checksumInfo.nlink !== 1 ||
+      checksumInfo.size < 1 || checksumInfo.size > 4096 || (checksumInfo.mode & 0o077) !== 0 ||
+      identityInfo.isSymbolicLink() || !identityInfo.isFile() || identityInfo.nlink !== 1 ||
+      identityInfo.size < 1 || identityInfo.size > 65536 || (identityInfo.mode & 0o077) !== 0) {
     throw new Error('privacy_recovery_bundle_ledger_artifact_invalid');
   }
   const checksumText = await readFile(checksumPath, 'utf8');
