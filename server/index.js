@@ -2354,7 +2354,7 @@ app.delete('/api/account', validateRequestOrigin, requireSession, async (req, re
 
         // Recheck after locking the account row: provider/document inserts
         // must not race the destructive ACK-gated transaction.
-        if (await hasProviderVerificationDocumentsForUser(transactionClient, req.authUser.id, { lock: true })) {
+        if (await hasProviderVerificationDocumentsForUser(transactionClient, req.authUser.id)) {
           throw new Error('provider_verification_document_purge_unavailable');
         }
         const diditErasureState = await transactionClient.query(
