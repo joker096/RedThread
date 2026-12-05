@@ -8,7 +8,8 @@ RETURNS trigger
 LANGUAGE plpgsql
 AS $guard$
 BEGIN
-  IF pg_has_role(session_user, 'vow_app_runtime', 'MEMBER') THEN
+  IF session_user = 'vow_app_runtime_login'
+     AND pg_has_role(session_user, 'vow_app_runtime', 'MEMBER') THEN
     IF TG_OP = 'INSERT' AND NEW.role IS DISTINCT FROM 'member' THEN
       RAISE EXCEPTION 'application runtime may only create member accounts'
         USING ERRCODE = '42501';
