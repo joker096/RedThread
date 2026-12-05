@@ -14,7 +14,16 @@ BEGIN
       RAISE EXCEPTION 'moderation audit actor snapshot requires a live moderator reference'
         USING ERRCODE = '23514';
     END IF;
+    IF NEW.action NOT IN ('photo_ai_approved', 'photo_ai_rejected') THEN
+      RAISE EXCEPTION 'actorless moderation audit is restricted to automated photo screening'
+        USING ERRCODE = '42501';
+    END IF;
     RETURN NEW;
+  END IF;
+
+  IF NEW.action IN ('photo_ai_approved', 'photo_ai_rejected') THEN
+    RAISE EXCEPTION 'automated photo screening events cannot claim a human moderator'
+      USING ERRCODE = '23514';
   END IF;
 
   IF NEW.moderator_ref IS NOT NULL
