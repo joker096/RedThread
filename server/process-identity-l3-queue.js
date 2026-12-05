@@ -473,6 +473,7 @@ export async function sweepIdentityL3Orphans(pool, {
       }
     }
     client.release(releaseError);
+    if (lockAcquired && releaseError) throw releaseError;
   }
 }
 
