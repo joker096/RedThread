@@ -271,7 +271,7 @@ export async function loadVerifiedPrivacyLedgerFromBundle(bundleDirectory, {
   }
   const root = path.resolve(bundleDirectory);
   const rootInfo = await lstat(root);
-  if (!rootInfo.isDirectory() || rootInfo.isSymbolicLink()) {
+  if (!rootInfo.isDirectory() || rootInfo.isSymbolicLink() || (rootInfo.mode & 0o077) !== 0) {
     throw new Error('privacy_recovery_bundle_directory_invalid');
   }
   const bundleName = path.basename(root);
@@ -288,9 +288,9 @@ export async function loadVerifiedPrivacyLedgerFromBundle(bundleDirectory, {
   const archiveInfo = await lstat(archivePath);
   const checksumPath = archivePath + '.sha256';
   const checksumInfo = await lstat(checksumPath);
-  if (directoryInfo.isSymbolicLink() || !directoryInfo.isDirectory() ||
-      archiveInfo.isSymbolicLink() || !archiveInfo.isFile() ||
-      checksumInfo.isSymbolicLink() || !checksumInfo.isFile()) {
+  if (directoryInfo.isSymbolicLink() || !directoryInfo.isDirectory() || (directoryInfo.mode & 0o077) !== 0 ||
+      archiveInfo.isSymbolicLink() || !archiveInfo.isFile() || archiveInfo.size < 1 || archiveInfo.size > 256 * 1024 * 1024 || (archiveInfo.mode & 0o077) !== 0 ||
+      checksumInfo.isSymbolicLink() || !checksumInfo.isFile() || checksumInfo.size < 1 || checksumInfo.size > 4096 || (checksumInfo.mode & 0o077) !== 0) {
     throw new Error('privacy_recovery_bundle_ledger_artifact_invalid');
   }
   const checksumText = await readFile(checksumPath, 'utf8');
