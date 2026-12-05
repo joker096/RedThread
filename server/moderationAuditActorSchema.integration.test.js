@@ -18,7 +18,9 @@ test('moderation audit actor snapshots cannot be forged and human actors must be
   assert.match(migration, /FOR SHARE/);
   assert.match(migration, /actor_status IS DISTINCT FROM 'active'/);
   assert.match(migration, /actor_role NOT IN \('admin', 'moderator'\)/);
-  assert.match(migration, /ERRCODE = '42501'/);\n  assert.match(migration, /NEW\.action NOT IN \('photo_ai_approved', 'photo_ai_rejected'\)/);\n  assert.match(migration, /automated photo screening events cannot claim a human moderator/);
+  assert.match(migration, /ERRCODE = '42501'/);
+  assert.match(migration, /NEW\.action NOT IN \('photo_ai_approved', 'photo_ai_rejected'\)/);
+  assert.match(migration, /automated photo screening events cannot claim a human moderator/);
 });
 
 test('PostgreSQL binds moderation audit provenance to an active moderator and rejects forged snapshots', {
@@ -78,3 +80,10 @@ test('PostgreSQL binds moderation audit provenance to an active moderator and re
         [suffix]
       ),
       error => error.code === '42501'
+    );
+    await client.query('ROLLBACK TO SAVEPOINT actorless_human_event');
+  } finally {
+    await client.query('ROLLBACK').catch(() => {});
+    await client.end();
+  }
+});
