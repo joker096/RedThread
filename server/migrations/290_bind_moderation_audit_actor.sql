@@ -40,6 +40,7 @@ BEGIN
 
   IF NOT FOUND
      OR actor_status IS DISTINCT FROM 'active'
+     OR actor_role IS NULL
      OR actor_role NOT IN ('admin', 'moderator') THEN
     RAISE EXCEPTION 'moderation audit actor must be an active admin or moderator'
       USING ERRCODE = '42501';
@@ -52,3 +53,9 @@ $moderation_actor_snapshot$;
 
 COMMENT ON FUNCTION public.snapshot_moderation_audit_moderator() IS
   'Binds human moderation audit provenance to an active admin/moderator row under a row lock; actorless automated events cannot supply a forged moderator_ref.';
+
+DROP TRIGGER IF EXISTS moderation_audit_actor_snapshot ON public.moderation_audit_log;
+CREATE TRIGGER moderation_audit_actor_snapshot
+  BEFORE INSERT ON public.moderation_audit_log
+  FOR EACH ROW
+  EXECUTE FUNCTION public.snapshot_moderation_audit_moderator();
