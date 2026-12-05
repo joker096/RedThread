@@ -8,7 +8,10 @@ const DOMAIN_REPLAY_EVENT_TYPES = new Set([
   'private_photo_erasure_requested',
   'voice_intro_erasure_requested',
   'voice_intro_consent_withdrawn',
-  'identity_l3_consent_withdrawn'
+  'identity_l3_consent_withdrawn',
+  'gift_address_draft_consent_withdrawn',
+  'gift_order_consent_withdrawn',
+  'ad_consent_revoked'
 ]);
 
 function assertIsolatedRestoreEnvironment(env) {
@@ -46,7 +49,7 @@ function summarizeMappings(mappings) {
     supportedEventCount: mappings.length - unsupportedEventSequences.length,
     unsupportedEventCount: unsupportedEventSequences.length,
     unsupportedEventSequences,
-    readyForDomainReplay: mappings.length > 0 && unresolvedSequences.length === 0 && unsupportedEventSequences.length === 0
+    readyForDomainReplay: unresolvedSequences.length === 0 && unsupportedEventSequences.length === 0
   };
 }
 

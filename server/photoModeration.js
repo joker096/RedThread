@@ -11,6 +11,13 @@ const ALLOWED_FLAGS = new Set([
   'non_photo_or_unusable'
 ]);
 
+// Moderator access is a narrow review capability, not a general private-photo bypass.
+export function canModeratorViewPendingPhoto({ role, viewerId, ownerId, reviewStatus } = {}) {
+  if (typeof viewerId !== 'string' || typeof ownerId !== 'string' ||
+      viewerId.toLowerCase() === ownerId.toLowerCase()) return false;
+  return (role === 'admin' || role === 'moderator') && reviewStatus === 'pending';
+}
+
 function pending(reason) {
   return { status: 'pending', engine: 'local-ollama-vision-v1', reason };
 }

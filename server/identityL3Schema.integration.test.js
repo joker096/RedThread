@@ -788,10 +788,16 @@ test('L3 schema persists metadata only and protects workflow decisions', {
         );
         await client.query('ROLLBACK TO SAVEPOINT reject_direct_l3_event_delete');
         await client.query('RELEASE SAVEPOINT reject_direct_l3_event_delete');
-        await client.query('DELETE FROM identity_l3_event_parent_test WHERE id = 1');
+        await client.query('SAVEPOINT reject_l3_event_parent_delete');
+        await assert.rejects(
+          client.query('DELETE FROM identity_l3_event_parent_test WHERE id = 1'),
+          error => error.code === '55000'
+        );
+        await client.query('ROLLBACK TO SAVEPOINT reject_l3_event_parent_delete');
+        await client.query('RELEASE SAVEPOINT reject_l3_event_parent_delete');
         const cascadedEvents = await client.query('SELECT COUNT(*)::int AS count FROM identity_l3_event_trigger_test');
-        assert.equal(cascadedEvents.rows[0].count, 0,
-          'account/submission privacy deletion must be able to cascade dependent audit rows');
+        assert.equal(cascadedEvents.rows[0].count, 1,
+          'parent deletion must not cascade-delete append-only L3 decision evidence');
       } finally {
         await client.query('ROLLBACK');
       }
@@ -799,6 +805,89 @@ test('L3 schema persists metadata only and protects workflow decisions', {
       client.release();
     }
   } finally {
+    await pool.end();
+  }
+});
+
+
+
+test('L3 decision events survive submission and account FK cleanup with immutable snapshots', {
+  skip: !process.env.DATABASE_URL,
+  timeout: 10_000
+}, async () => {
+  const pool = new Pool({ connectionString: process.env.DATABASE_URL });
+  const client = await pool.connect();
+  const userId = randomUUID();
+  const submissionId = randomUUID();
+  try {
+    await client.query('BEGIN');
+    await client.query(
+      "INSERT INTO users (id, email, password_hash, status) VALUES ($1, $2, 'test-only-hash', 'active')",
+      [userId, `l3-decision-retention-${userId}@example.invalid`]
+    );
+    await client.query(
+      "INSERT INTO identity_l3_submissions (id, user_id, status) VALUES ($1, $2, 'draft')",
+      [submissionId, userId]
+    );
+
+    const created = await client.query(
+      `SELECT id, submission_id, user_id, submission_ref, user_ref
+         FROM identity_l3_decision_events
+        WHERE submission_ref = $1 AND user_ref = $2 AND event_type = 'created'`,
+      [submissionId, userId]
+    );
+    assert.equal(created.rowCount, 1, 'submission creation must produce a durable decision event');
+    assert.equal(created.rows[0].submission_id, submissionId);
+    assert.equal(created.rows[0].user_id, userId);
+    assert.equal(created.rows[0].submission_ref, submissionId);
+    assert.equal(created.rows[0].user_ref, userId);
+
+    await client.query('DELETE FROM identity_l3_submissions WHERE id = $1', [submissionId]);
+    const afterSubmissionDelete = await client.query(
+      `SELECT submission_id, user_id, submission_ref, user_ref
+         FROM identity_l3_decision_events WHERE id = $1`,
+      [created.rows[0].id]
+    );
+    assert.equal(afterSubmissionDelete.rowCount, 1, 'submission cleanup must not cascade-delete decision evidence');
+    assert.equal(afterSubmissionDelete.rows[0].submission_id, null);
+    assert.equal(afterSubmissionDelete.rows[0].submission_ref, submissionId);
+    assert.equal(afterSubmissionDelete.rows[0].user_id, userId);
+    assert.equal(afterSubmissionDelete.rows[0].user_ref, userId);
+
+    await client.query('SAVEPOINT reject_decision_event_update');
+    await assert.rejects(
+      client.query('UPDATE identity_l3_decision_events SET reason_code = $2 WHERE id = $1',
+        [created.rows[0].id, 'forged_change']),
+      error => error.code === '55000'
+    );
+    await client.query('ROLLBACK TO SAVEPOINT reject_decision_event_update');
+    await client.query('RELEASE SAVEPOINT reject_decision_event_update');
+
+    await client.query('DELETE FROM users WHERE id = $1', [userId]);
+    const afterUserDelete = await client.query(
+      `SELECT submission_id, user_id, submission_ref, user_ref
+         FROM identity_l3_decision_events WHERE id = $1`,
+      [created.rows[0].id]
+    );
+    assert.equal(afterUserDelete.rowCount, 1, 'account FK cleanup must retain the L3 decision audit row');
+    assert.equal(afterUserDelete.rows[0].submission_id, null);
+    assert.equal(afterUserDelete.rows[0].user_id, null);
+    assert.equal(afterUserDelete.rows[0].submission_ref, submissionId);
+    assert.equal(afterUserDelete.rows[0].user_ref, userId);
+
+    await client.query('SAVEPOINT reject_decision_event_delete');
+    await assert.rejects(
+      client.query('DELETE FROM identity_l3_decision_events WHERE id = $1', [created.rows[0].id]),
+      error => error.code === '55000'
+    );
+    await client.query('ROLLBACK TO SAVEPOINT reject_decision_event_delete');
+    await client.query('RELEASE SAVEPOINT reject_decision_event_delete');
+    await client.query('ROLLBACK');
+  } catch (error) {
+    await client.query('ROLLBACK').catch(() => {});
+    throw error;
+  } finally {
+    client.release();
     await pool.end();
   }
 });

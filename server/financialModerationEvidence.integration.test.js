@@ -247,6 +247,11 @@ test('financial and moderation evidence is immutable and checkout rollovers are 
       await client.query('ROLLBACK TO SAVEPOINT report_status_terminal');
       await client.query('RELEASE SAVEPOINT report_status_terminal');
 
+      const auditModeratorId = randomUUID();
+      await client.query(
+        "INSERT INTO users (id, email, password_hash, role, status) VALUES ($1, $2, 'test-only-hash', 'moderator', 'active')",
+        [auditModeratorId, `audit-append-only-${auditModeratorId}@example.invalid`]
+      );
       await client.query(`
         CREATE TEMP TABLE audit_append_only_test (
           moderator_id uuid, moderator_ref uuid, action text, target_type text, target_id text,
@@ -265,7 +270,7 @@ test('financial and moderation evidence is immutable and checkout rollovers are 
       `);
       await client.query(
         "INSERT INTO audit_append_only_test VALUES ($1, NULL, 'review', 'user_report', 'report-1', NULL, '{}'::jsonb, statement_timestamp())",
-        [randomUUID()]
+        [auditModeratorId]
       );
       const auditActorSnapshot = await client.query(
         'SELECT moderator_id, moderator_ref FROM audit_append_only_test'
@@ -723,7 +728,7 @@ test('financial and moderation evidence is immutable and checkout rollovers are 
       // nulls moderator_id when the moderator account is physically removed.
       const moderatorId = randomUUID();
       await client.query(
-        "INSERT INTO users (id, email, password_hash, status) VALUES ($1, $2, 'test-only-hash', 'active')",
+        "INSERT INTO users (id, email, password_hash, role, status) VALUES ($1, $2, 'test-only-hash', 'moderator', 'active')",
         [moderatorId, `moderator-${moderatorId}@example.invalid`]
       );
       const auditEntry = await client.query(
@@ -1204,7 +1209,7 @@ test('financial and moderation evidence is immutable and checkout rollovers are 
         'deleting a delivery partner must null the live FK while retaining delivery_partner_ref');
       await client.query(`
         CREATE TEMP TABLE moderation_actor_snapshot_guard_test (
-          moderator_id uuid, moderator_ref uuid
+          moderator_id uuid, moderator_ref uuid, action text
         ) ON COMMIT DROP
       `);
       await client.query(`
@@ -1216,7 +1221,7 @@ test('financial and moderation evidence is immutable and checkout rollovers are 
       await client.query('SAVEPOINT forged_moderator_snapshot');
       await assert.rejects(
         client.query(
-          'INSERT INTO moderation_actor_snapshot_guard_test VALUES (NULL, $1)',
+          "INSERT INTO moderation_actor_snapshot_guard_test (moderator_id, moderator_ref, action) VALUES (NULL, $1, 'test_action')",
           [forgedModeratorRef]
         ),
         error => error.code === '23514'
@@ -1225,7 +1230,11 @@ test('financial and moderation evidence is immutable and checkout rollovers are 
       await client.query('RELEASE SAVEPOINT forged_moderator_snapshot');
       const moderatorActorId = randomUUID();
       await client.query(
-        'INSERT INTO moderation_actor_snapshot_guard_test VALUES ($1, NULL)',
+        "INSERT INTO users (id, email, password_hash, role, status) VALUES ($1, $2, 'test-only-hash', 'moderator', 'active')",
+        [moderatorActorId, `snapshot-moderator-${moderatorActorId}@example.invalid`]
+      );
+      await client.query(
+        "INSERT INTO moderation_actor_snapshot_guard_test (moderator_id, moderator_ref, action) VALUES ($1, NULL, 'test_action')",
         [moderatorActorId]
       );
       const moderatorSnapshot = await client.query(
@@ -1632,24 +1641,23 @@ test('manual Paddle reconciliation resolution requires an immutable moderator au
        WHERE event_id = $1`,
       [memberEventId, memberId]
     );
-    await client.query(
-      `INSERT INTO moderation_audit_log
-         (moderator_id, action, target_type, target_id, reason, details)
-       VALUES ($1, 'paddle_adjustment_reconciliation_resolved',
-               'paddle_adjustment_case', $2, 'member attempted resolution',
-               jsonb_build_object(
-                 'eventId', $2::text,
-                 'reasonCode', 'invalid_adjustment_payload',
-                 'resolutionSource', 'manual_operator'
-               ))`,
-      [memberId, memberEventId]
-    );
     let memberRoleError;
     try {
-      await client.query('SET CONSTRAINTS paddle_adjustment_reconciliation_manual_audit_guard IMMEDIATE');
+      await client.query(
+        `INSERT INTO moderation_audit_log
+           (moderator_id, action, target_type, target_id, reason, details)
+         VALUES ($1, 'paddle_adjustment_reconciliation_resolved',
+                 'paddle_adjustment_case', $2, 'member attempted resolution',
+                 jsonb_build_object(
+                   'eventId', $2::text,
+                   'reasonCode', 'invalid_adjustment_payload',
+                   'resolutionSource', 'manual_operator'
+                 ))`,
+        [memberId, memberEventId]
+      );
     } catch (error) { memberRoleError = error; }
-    assert.equal(memberRoleError?.code, '23514',
-      'an active member without moderator/admin role must not resolve a reconciliation case even with an audit row');
+    assert.equal(memberRoleError?.code, '42501',
+      'an active member must not be able to create a moderation audit event');
     await client.query('ROLLBACK TO SAVEPOINT member_resolution_with_audit');
     await client.query('RELEASE SAVEPOINT member_resolution_with_audit');
     await client.query('ROLLBACK');
@@ -1742,19 +1750,18 @@ test('user report status changes require an immutable audit row from an active m
       "UPDATE user_reports SET status = 'resolved' WHERE id = $1",
       [reportId]
     );
-    await client.query(
-      `INSERT INTO moderation_audit_log
-         (moderator_id, action, target_type, target_id, reason, details)
-       VALUES ($1, 'resolve', 'user_report', $2, 'member attempt',
-               jsonb_build_object('newStatus', 'resolved', 'targetUserId', $3::text, 'category', 'spam'))`,
-      [reporterId, reportId, targetId]
-    );
     let memberReportAuditError;
     try {
-      await client.query('SET CONSTRAINTS user_reports_status_audit_guard IMMEDIATE');
+      await client.query(
+        `INSERT INTO moderation_audit_log
+           (moderator_id, action, target_type, target_id, reason, details)
+         VALUES ($1, 'resolve', 'user_report', $2, 'member attempt',
+                 jsonb_build_object('newStatus', 'resolved', 'targetUserId', $3::text, 'category', 'spam'))`,
+        [reporterId, reportId, targetId]
+      );
     } catch (error) { memberReportAuditError = error; }
-    assert.equal(memberReportAuditError?.code, '23514',
-      'a matching audit row written by an active member must not authorize a moderation transition');
+    assert.equal(memberReportAuditError?.code, '42501',
+      'an active member must not be able to create a moderation audit event');
     await client.query('ROLLBACK TO SAVEPOINT report_status_member_audit');
     await client.query('RELEASE SAVEPOINT report_status_member_audit');
     await client.query('ROLLBACK');
@@ -2050,6 +2057,9 @@ test('photo and safety screening review states require matching moderator or aut
 
     // Physical account removal may clear the live screening FK, but its
     // immutable owner UUID and classification evidence must survive.
+    // The hard-delete guard requires private media to be queued and its metadata removed first.
+    // Tombstoning performs that purge transition while preserving immutable moderation evidence.
+    await client.query("UPDATE users SET status = 'deleted' WHERE id = $1", [ownerId]);
     await client.query('DELETE FROM users WHERE id = $1', [ownerId]);
     const retainedOwnerSnapshot = await client.query(
       'SELECT user_id, user_ref, severity, flags, scope FROM user_safety_screenings WHERE id = $1',

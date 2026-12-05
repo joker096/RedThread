@@ -17,8 +17,9 @@ Ledger outage, rejection, malformed ACK, or timeout prevents the domain callback
 - Operation UUID is also the immutable Ledger event UUID and must be UUIDv4.
 - Deterministic operation identity is domain-separated (`vow-privacy-recovery-operation-v1`) and stable across retries. Callers must not use request timestamps, random UUIDs, or mutable state as the generation component.
 - The deterministic helper is a foundation only; it does not itself make any route ACK-gated.
-- PostgreSQL enforces monotonic state transitions only: pending → acknowledged → applied. Pending cannot jump directly to applied; acknowledged/applied states cannot be downgraded; the persisted Ledger sequence and acknowledgement timestamp cannot be rewritten after ACK.
-- The database constraint and trigger are the final guardrail even if a future route or maintenance script bypasses the application helper.
+- PostgreSQL currently enforces monotonic state transitions only: pending → acknowledged → applied. Pending cannot jump directly to applied; acknowledged/applied states cannot be downgraded; the persisted Ledger sequence and acknowledgement timestamp cannot be rewritten after ACK.
+- **This is not database-level proof of a Ledger ACK.** The current schema does not cryptographically validate the remote ACK and does not require every privacy-domain mutation to reference a matching acknowledged operation. A caller with sufficient SQL privileges can fabricate an acknowledged row or mutate domain tables without using the helper. The guard is therefore an application transaction invariant, not a database-enforced security boundary.
+- Compose now separates the migration/bootstrap connection (`POSTGRES_USER`) from API and background-service connections (`VOW_RUNTIME_DATABASE_URL`). Migration 271 creates the `vow_app_runtime` NOLOGIN DML role; migrations 272–276 validate its effective privilege boundary and the actual `vow_app_runtime_login` when that login exists. `scripts/provision-runtime-database-login.sql` provisions the non-owner LOGIN separately with an interactive password prompt. The login-specific migration checks deliberately defer when it has not yet been provisioned, so a green migration run alone does not prove that the deployment uses the runtime login. Do not treat trigger immutability as protection against a superuser or table owner.
 - Reusing an operation UUID with a different event type, subject, resource or schema version is rejected; the original persisted `occurred_at` is reused rather than treated as a conflict.
 - The operation row is committed before contacting the Ledger.
 - Domain changes and the `applied` transition share one PostgreSQL transaction.
@@ -43,6 +44,9 @@ Do not treat a stale preflight result as authorization to apply after ACK. If st
 
 ## Remaining work
 
+- **Release blocker — validate the deployed database authority boundary:** the DML-only `vow_app_runtime` role, runtime LOGIN provisioning script, Compose connection split, and migrations 271–276 are implemented. Before release, provision `vow_app_runtime_login`, set `VOW_RUNTIME_DATABASE_URL` for every API/worker service, and run the full PostgreSQL privilege checks with that actual login against the exact Compose topology. Confirm no API/worker retains the bootstrap owner credential. The migration checks defer login-specific validation when the LOGIN is absent, so that deployment check remains mandatory.
+- **Release blocker — database-verifiable ACK authorization:** design a non-forgeable acknowledgement proof and a transaction-scoped authorization mechanism that runtime roles cannot spoof. Every protected privacy-domain mutation must be bound to an acknowledged operation with matching event type, subject, resource and lifecycle generation. Custom GUCs alone are not an authorization boundary because a caller can set them.
+- **Release blocker — provider verification documents:** their external storage objects have no dedicated purge queue, worker, immutable obligation/completion receipt or physical verifier. Migration 255 now rejects direct document-row deletion so the storage locator cannot be discarded prematurely; this is a fail-closed stopgap, not a completed erasure workflow. Provider-document erasure and physical account cleanup remain unavailable until that pipeline is implemented and tested.
 - Add PostgreSQL-backed route-level tests for every migrated path: Ledger outage before ACK, database failure after ACK, stale lifecycle change during ACK, duplicate HTTP retry, and concurrent requests.
 - The lease-based ACK repair worker now retries `pending` delivery with bounded backoff. Still add event-specific apply reconciliation for `acknowledged` operations whose domain transaction failed; the generic worker deliberately never performs destructive domain mutations.
 - Audit any other privacy-critical event paths outside `server/index.js` and ensure they cannot bypass ACK-gated operations.
@@ -204,24 +208,112 @@ worker can safely resend the same immutable event ID. Concurrent route
 requests and workers are safe because Ledger delivery is idempotent by event
 ID and lease ownership is checked on every state update.
 
-Run manually with `npm run privacy:reconcile-ledger-acks` after configuring
-the database and Ledger environment. This command is not scheduled or enabled
-in Production by this PR. It repairs Ledger ACK delivery only; it does not
-execute route-specific domain callbacks. An `acknowledged` operation whose
-domain transaction previously failed still needs its originating route retry
-or a separately reviewed event-specific reconciler. No automatic destructive
-mutation is performed by this generic worker.
+Run manually with `npm run privacy:reconcile-ledger-acks` as an operator
+fallback after configuring the database and Ledger environment. The command
+repairs Ledger ACK delivery only; it does not execute route-specific domain
+callbacks. An `acknowledged` operation whose domain transaction previously
+failed still needs its originating route retry or a separately reviewed
+event-specific reconciler. No automatic destructive mutation is performed by
+this generic worker.
 
+
+## Acknowledged operations awaiting domain application
+
+The ACK worker result includes `acknowledgedAwaitingApply`, a database-wide
+count of operations durably ACKed but not yet applied. This is an operational
+visibility signal, not proof that those operations are safe to replay. Alert
+on a non-zero or aging backlog and resolve it through the matching
+domain-specific reconciler or authenticated retry. The count intentionally
+contains no user, resource or storage identifiers.
 
 ## ACK repair worker activation
 
-The pending-intent ACK repair worker is wired into the API process but remains
-disabled by default. It runs only when both
-`PRIVACY_RECOVERY_ACK_RESUMER_ENABLED=true` and
-`PRIVACY_RECOVERY_LEDGER_REQUIRED=true` are explicitly set. It claims at most
-25 due intents every 15 seconds, commits its lease before contacting the Ledger,
-and uses bounded retry metadata. It repairs the durable ACK state only; it does
-not perform route-specific account/photo/voice/L3 mutations. Those mutations
-remain gated by the original deterministic operation ID and must be resumed by
-the corresponding authenticated retry/reconciliation path. No environment
-flags are enabled and no Production deployment is performed by this PR.
+The pending-intent ACK repair interval is wired into the API process. Compose
+passes both `PRIVACY_RECOVERY_LEDGER_REQUIRED` and
+`PRIVACY_RECOVERY_ACK_RESUMER_ENABLED` to the API service; each defaults to
+`true` in the Compose environment and can be explicitly disabled by setting
+the corresponding variable to `false`. The interval runs only when both
+effective container values are exactly `true`. It claims at most 25 due
+intents every 15 seconds, commits its lease before contacting the Ledger, and
+uses bounded retry metadata.
+
+Before a production deployment, provide the real Ledger URL, HMAC secret and
+pseudonym key through the secret manager, verify the Ledger endpoint and alert
+on oldest pending age, backlog size and repeated sanitized delivery failures.
+Do not assume setting a host `.env` value works unless Compose passes it into
+the API environment. If either flag is disabled, automatic ACK repair is off;
+the one-shot command remains an operator fallback. The worker repairs durable
+ACK state only; it does not perform route-specific account/photo/voice/L3
+mutations. Those mutations remain gated by the original deterministic
+operation ID and must be resumed by the corresponding authenticated retry or
+event-specific reconciliation path. This PR changes configuration and
+documentation only; it does not deploy or enable anything on Production.
+
+
+## Audited operator requeue for terminal delivery and purge failures
+
+Migration `270_privacy_recovery_operator_requeue.sql` adds two isolated
+NOLOGIN/NOINHERIT roles: `vow_privacy_recovery_operator` (the only role
+granted procedure execution) and
+`vow_privacy_recovery_requeue_executor` (the narrowly privileged owner of
+the SECURITY DEFINER procedures and transition guards). The executor has
+only SELECT/UPDATE access to the two queue tables and SELECT/INSERT access
+to the audit table; it is never granted to a runtime or operator login.
+
+A DBA must provision a dedicated non-superuser, non-owner operator login and
+explicitly grant it membership in `vow_privacy_recovery_operator`. Do not
+grant either role to the API, worker, migration, shared application or
+PostgreSQL bootstrap login. The procedures reject superusers and owners of
+the protected tables. The Compose service definitions now point API and workers at the separate
+`VOW_RUNTIME_DATABASE_URL`; the deployment must provision `vow_app_runtime_login`
+and supply that credential before starting them. Verify the effective login
+boundary on the deployed database; never substitute the bootstrap owner URL.
+
+The repository now includes `scripts/provision-privacy-recovery-operator.sql` for this one-time DBA step. Run it only against the intended database after migration 270, using a fresh role name and an administrator connection that is not retained by the application:
+
+```bash
+psql "$OPERATOR_DATABASE_URL" -X -v ON_ERROR_STOP=1 \
+  -v operator_login=vow_privacy_operator_incident01 \
+  -f scripts/provision-privacy-recovery-operator.sql
+```
+
+The script creates a new `LOGIN NOINHERIT` role with no elevated attributes, prompts interactively for its password (so the secret is not placed in command arguments or shell history), grants only the operator group with `SET TRUE` and `INHERIT FALSE`, and grants database CONNECT. It refuses an existing login, rejects unsafe group attributes, and verifies that the login has exactly that one membership, that no other principal can assume either the operator login or its group, and that the login is not an owner of the protected queue/audit relations. If verification fails, do not use the login; revoke the membership and drop the new role through the DBA process. Keep the operator credential separate from every API, worker, migration, backup and bootstrap credential.
+
+The only supported state resets are the SECURITY DEFINER functions
+`requeue_privacy_recovery_ledger_outbox` and
+`requeue_identity_l3_media_purge_job`. They require the original login
+identity, a ticket reference and a bounded reason. The CLI assumes the
+NOLOGIN operator role for the call while the audit records the original
+login:
+
+```bash
+npm run privacy:operator-requeue -- outbox <event-uuid> <ticket-ref> "Verified Ledger endpoint and repaired credentials" --confirm
+npm run privacy:operator-requeue -- l3 <purge-job-uuid> <ticket-ref> "Confirmed encrypted storage root is healthy" --confirm
+```
+
+The outbox operation accepts only `dead` rows and preserves the exact event
+UUID and JSON payload; it resets only retry/lease/error state. The L3 operation
+accepts only `failed` jobs whose submission is still in a terminal lifecycle
+state. It takes the same `gift-safety-user` advisory lock as upload, consent
+withdrawal and purge processing, preserves job/submission/user identity, and
+resets only retry/lease/error state. Each transition and its audit row commit
+in the same transaction. Database triggers reject either transition without
+a matching same-transaction audit row; the audit table rejects UPDATE, DELETE
+and TRUNCATE.
+
+Before requeueing, the operator must diagnose and repair the underlying cause.
+Do not requeue permanent L3 validation/malware failures merely to force another
+attempt; this procedure is for corrected operational failures such as restored
+storage availability. Requeue does not itself run the worker, prove physical
+deletion, or close the recovery gate. Verify the subsequent worker result and
+physical absence independently. Never use ad-hoc SQL to change queue states.
+The database owner/superuser remains outside this protection boundary.
+
+
+The authenticated consent-withdrawal route retains a separate automatic retry
+path for failed L3 purge jobs. The database guard permits that path only when
+the same user has a matching immutable withdrawal event for the current
+consent version and the submission remains terminal with its encrypted object
+key. It appends an `identity_l3_consent_retry` audit row in the same
+transaction. This preserves the existing retry behavior without allowing
+arbitrary failed-to-queued updates.

@@ -102,3 +102,55 @@ test('L3 expiry worker never processes candidates when discovery returns none', 
   assert.deepEqual(summary, { accountsScanned: 0, approvalsExpired: 0, pendingReviewsExpired: 0, accountFailures: 0 });
   assert.equal(pool.calls.filter(call => call.scope === 'client').length, 0);
 });
+
+
+test('L3 expiry worker destroys its client after an ambiguous COMMIT without ROLLBACK', async () => {
+  const calls = [];
+  const releases = [];
+  const failure = new Error('l3_expiry_commit_ack_lost');
+  const pool = {
+    async query() {
+      return { rows: [{ user_id: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa' }] };
+    },
+    async connect() {
+      return {
+        async query(sql) {
+          calls.push(String(sql));
+          if (String(sql) === 'COMMIT') throw failure;
+          return { rows: [{ id: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb' }], rowCount: 1 };
+        },
+        release(error) { releases.push(error || null); }
+      };
+    }
+  };
+  const result = await processExpiredIdentityL3ApprovalBatch(pool, { acquireSafetyLocks: async () => {} });
+  assert.equal(result.accountFailures, 1);
+  assert.deepEqual(calls.slice(-1), ['COMMIT']);
+  assert.equal(calls.includes('ROLLBACK'), false);
+  assert.deepEqual(releases, [failure]);
+});
+
+test('L3 expiry worker destroys its client after lost BEGIN acknowledgement without ROLLBACK', async () => {
+  const calls = [];
+  const releases = [];
+  const failure = new Error('l3_expiry_begin_ack_lost');
+  const pool = {
+    async query() {
+      return { rows: [{ user_id: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa' }] };
+    },
+    async connect() {
+      return {
+        async query(sql) {
+          calls.push(String(sql));
+          if (String(sql) === 'BEGIN') throw failure;
+          return { rows: [] };
+        },
+        release(error) { releases.push(error || null); }
+      };
+    }
+  };
+  const result = await processExpiredIdentityL3ApprovalBatch(pool, { acquireSafetyLocks: async () => {} });
+  assert.equal(result.accountFailures, 1);
+  assert.deepEqual(calls, ['BEGIN']);
+  assert.deepEqual(releases, [failure]);
+});

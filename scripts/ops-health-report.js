@@ -5,6 +5,7 @@ import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import pg from 'pg';
+import { verifyEncryptedBackupBundleDirectory } from './verify-encrypted-backups.js';
 
 const { Pool } = pg;
 
@@ -18,42 +19,57 @@ export const OPS_HEALTH_DEFAULTS = Object.freeze({
 
 const QUEUE_SQL = [
   "SELECT 'private_photo' AS queue_name,",
-  "       COUNT(*)::int AS pending,",
-  "       COUNT(*) FILTER (WHERE next_attempt_at <= statement_timestamp())::int AS due,",
-  "       COUNT(*) FILTER (WHERE attempts > 0)::int AS retrying,",
+  "       COUNT(created_at)::int AS pending,",
+  "       COUNT(created_at) FILTER (WHERE next_attempt_at <= statement_timestamp())::int AS due,",
+  "       COUNT(created_at) FILTER (WHERE attempts > 0)::int AS retrying,",
   "       0::int AS failed, MIN(created_at) AS oldest_created_at,",
-  "       COALESCE(MAX(attempts), 0)::int AS max_attempts",
+  "       COALESCE(MAX(attempts), 0)::int AS max_attempts, 0::int AS acknowledged_awaiting_apply",
   "FROM private_photo_purge_queue",
   "UNION ALL",
-  "SELECT 'private_voice_intro', COUNT(*)::int,",
-  "       COUNT(*) FILTER (WHERE next_attempt_at <= statement_timestamp())::int,",
-  "       COUNT(*) FILTER (WHERE attempts > 0)::int, 0::int,",
-  "       MIN(created_at), COALESCE(MAX(attempts), 0)::int",
+  "SELECT 'private_voice_intro', COUNT(created_at)::int,",
+  "       COUNT(created_at) FILTER (WHERE next_attempt_at <= statement_timestamp())::int,",
+  "       COUNT(created_at) FILTER (WHERE attempts > 0)::int, 0::int,",
+  "       MIN(created_at), COALESCE(MAX(attempts), 0)::int, 0::int",
   "FROM private_voice_intro_purge_queue",
   "UNION ALL",
   "SELECT 'identity_l3_media',",
-  "       COUNT(*) FILTER (WHERE status IN ('queued', 'processing', 'failed'))::int,",
-  "       COUNT(*) FILTER (WHERE status IN ('queued', 'processing') AND next_attempt_at <= statement_timestamp())::int,",
-  "       COUNT(*) FILTER (WHERE attempts > 0 AND status IN ('queued', 'processing', 'failed'))::int,",
-  "       COUNT(*) FILTER (WHERE status = 'failed')::int,",
+  "       COUNT(created_at) FILTER (WHERE status IN ('queued', 'processing', 'failed'))::int,",
+  "       COUNT(created_at) FILTER (WHERE status IN ('queued', 'processing') AND next_attempt_at <= statement_timestamp())::int,",
+  "       COUNT(created_at) FILTER (WHERE attempts > 0 AND status IN ('queued', 'processing', 'failed'))::int,",
+  "       COUNT(created_at) FILTER (WHERE status = 'failed')::int,",
   "       MIN(created_at) FILTER (WHERE status IN ('queued', 'processing', 'failed')),",
-  "       COALESCE(MAX(attempts) FILTER (WHERE status IN ('queued', 'processing', 'failed')), 0)::int",
+  "       COALESCE(MAX(attempts) FILTER (WHERE status IN ('queued', 'processing', 'failed')), 0)::int, 0::int",
   "FROM identity_l3_media_purge_jobs",
   "UNION ALL",
   "SELECT 'privacy_recovery_ledger_outbox',",
-  "       COUNT(*) FILTER (WHERE status IN ('pending', 'processing'))::int,",
-  "       COUNT(*) FILTER (WHERE (status = 'pending' AND next_attempt_at <= statement_timestamp()) OR (status = 'processing' AND lease_expires_at <= statement_timestamp()))::int,",
-  "       COUNT(*) FILTER (WHERE attempts > 0 AND status IN ('pending', 'processing'))::int,",
-  "       COUNT(*) FILTER (WHERE status = 'dead')::int,",
+  "       COUNT(created_at) FILTER (WHERE status IN ('pending', 'processing'))::int,",
+  "       COUNT(created_at) FILTER (WHERE (status = 'pending' AND next_attempt_at <= statement_timestamp()) OR (status = 'processing' AND lease_expires_at <= statement_timestamp()))::int,",
+  "       COUNT(created_at) FILTER (WHERE attempts > 0 AND status IN ('pending', 'processing'))::int,",
+  "       COUNT(created_at) FILTER (WHERE status = 'dead')::int,",
   "       MIN(created_at) FILTER (WHERE status IN ('pending', 'processing')),",
-  "       COALESCE(MAX(attempts) FILTER (WHERE status IN ('pending', 'processing')), 0)::int",
+  "       COALESCE(MAX(attempts) FILTER (WHERE status IN ('pending', 'processing')), 0)::int, 0::int",
   "FROM privacy_recovery_ledger_outbox",
   "UNION ALL",
+  "SELECT 'privacy_recovery_ledger_intents',",
+  "       COUNT(created_at)::int, COUNT(created_at)::int, 0::int, 0::int,",
+  "       MIN(created_at), 0::int, 0::int",
+  "FROM privacy_recovery_ledger_intents",
+  "UNION ALL",
+  "SELECT 'privacy_recovery_ack_gated_operations',",
+  "       COUNT(created_at) FILTER (WHERE status <> 'applied')::int,",
+  "       COUNT(created_at) FILTER (WHERE status = 'pending')::int,",
+  "       COUNT(created_at) FILTER (WHERE status = 'acknowledged')::int,",
+  "       0::int,",
+  "       MIN(CASE WHEN status = 'acknowledged' THEN acknowledged_at ELSE created_at END) FILTER (WHERE status <> 'applied'),",
+  "       0::int,",
+  "       COUNT(*) FILTER (WHERE status = 'acknowledged')::int",
+  "FROM privacy_recovery_operations",
+  "UNION ALL",
   "SELECT 'gift_address_draft_ttl',",
-  "       COUNT(*) FILTER (WHERE expires_at <= statement_timestamp())::int,",
-  "       COUNT(*) FILTER (WHERE expires_at <= statement_timestamp())::int,",
+  "       COUNT(expires_at) FILTER (WHERE expires_at <= statement_timestamp())::int,",
+  "       COUNT(expires_at) FILTER (WHERE expires_at <= statement_timestamp())::int,",
   "       0::int, 0::int,",
-  "       MIN(expires_at) FILTER (WHERE expires_at <= statement_timestamp()), 0::int",
+  "       MIN(expires_at) FILTER (WHERE expires_at <= statement_timestamp()), 0::int, 0::int",
   "FROM gift_address_drafts"
 ].join('\n');
 
@@ -71,6 +87,7 @@ export function evaluateQueueHealth(row, { now = new Date(), thresholds = OPS_HE
   const due = Number(row.due || 0);
   const retrying = Number(row.retrying || 0);
   const failed = Number(row.failed || 0);
+  const acknowledgedAwaitingApply = Number(row.acknowledged_awaiting_apply || 0);
   const oldestCreatedAt = row.oldest_created_at ? new Date(row.oldest_created_at) : null;
   const oldestMinutes = oldestCreatedAt && Number.isFinite(oldestCreatedAt.getTime())
     ? Math.max(0, (now.getTime() - oldestCreatedAt.getTime()) / 60_000)
@@ -97,6 +114,10 @@ export function evaluateQueueHealth(row, { now = new Date(), thresholds = OPS_HE
     status = combineStatus([status, 'warning']);
     reasons.push('retry_attempts_present');
   }
+  if (acknowledgedAwaitingApply > 0) {
+    status = combineStatus([status, 'warning']);
+    reasons.push('acknowledged_operations_awaiting_domain_apply');
+  }
 
   return {
     queue: row.queue_name,
@@ -105,6 +126,7 @@ export function evaluateQueueHealth(row, { now = new Date(), thresholds = OPS_HE
     due,
     retrying,
     failed,
+    acknowledgedAwaitingApply,
     oldestCreatedAt: oldestCreatedAt && Number.isFinite(oldestCreatedAt.getTime())
       ? oldestCreatedAt.toISOString() : null,
     oldestMinutes: oldestMinutes === null ? null : Math.round(oldestMinutes),
@@ -195,14 +217,74 @@ export async function inspectBackupDirectory(directory, {
   };
 }
 
+export async function inspectBackupBundleDirectory(directory, {
+  manifestHmacSecret = process.env.BACKUP_MANIFEST_HMAC_SECRET,
+  now = new Date(),
+  thresholds = OPS_HEALTH_DEFAULTS
+} = {}) {
+  if (!directory) return { status: 'not_configured', configured: false, latest: null, ageHours: null, reason: null };
+  let verification;
+  try {
+    verification = await verifyEncryptedBackupBundleDirectory(directory, {
+      name: 'bundle',
+      manifestHmacSecret,
+      latestOnly: true
+    });
+  } catch (error) {
+    return {
+      status: 'critical',
+      configured: true,
+      latest: null,
+      ageHours: null,
+      reason: error?.code === 'EACCES' ? 'backup_bundle_directory_unreadable' : 'backup_bundle_verification_failed'
+    };
+  }
+  if (verification.status !== 'verified' || !Number.isFinite(verification.latestMtimeMs)) {
+    return {
+      status: 'critical',
+      configured: true,
+      latest: verification.latest || null,
+      ageHours: null,
+      reason: verification.failures?.[0]?.includes(':')
+        ? verification.failures[0].slice(verification.failures[0].indexOf(':') + 1)
+        : verification.failures?.[0] || 'backup_bundle_verification_failed',
+      checked: verification.checked || 0,
+      bundlesChecked: verification.bundlesChecked || 0
+    };
+  }
+  const ageHours = Math.max(0, (now.getTime() - verification.latestMtimeMs) / 3_600_000);
+  let status = 'healthy';
+  let reason = null;
+  if (ageHours >= thresholds.backupCriticalAgeHours) {
+    status = 'critical';
+    reason = 'latest_backup_exceeds_critical_age';
+  } else if (ageHours >= thresholds.backupWarnAgeHours) {
+    status = 'warning';
+    reason = 'latest_backup_exceeds_warning_age';
+  }
+  return {
+    status,
+    configured: true,
+    latest: verification.latest,
+    ageHours: Math.round(ageHours * 10) / 10,
+    manifest: 'authenticated',
+    artifactsChecked: verification.checked,
+    bundlesChecked: verification.bundlesChecked,
+    reason
+  };
+}
+
 export async function collectOpsHealth({
   databaseUrl = process.env.DATABASE_URL,
   pool: suppliedPool,
   now = new Date(),
   thresholds = OPS_HEALTH_DEFAULTS,
+  backupBundleDir = process.env.OPS_BACKUP_BUNDLE_DIR,
+  backupManifestHmacSecret = process.env.BACKUP_MANIFEST_HMAC_SECRET,
   postgresBackupDir = process.env.OPS_POSTGRES_BACKUP_DIR,
   privatePhotoBackupDir = process.env.OPS_PRIVATE_PHOTO_BACKUP_DIR,
   privateVoiceBackupDir = process.env.OPS_PRIVATE_VOICE_BACKUP_DIR,
+  identityL3BackupDir = process.env.OPS_PRIVATE_IDENTITY_L3_BACKUP_DIR,
   requireBackups = process.env.OPS_REQUIRE_BACKUPS !== 'false'
 } = {}) {
   if (!databaseUrl && !suppliedPool) throw new Error('DATABASE_URL is required');
@@ -214,31 +296,36 @@ export async function collectOpsHealth({
   });
 
   try {
-    const [queueResult, postgresBackup, privatePhotoBackup, privateVoiceBackup] = await Promise.all([
+    const [queueResult, bundleBackup, postgresBackup, privatePhotoBackup, privateVoiceBackup, identityL3Backup] = await Promise.all([
       pool.query(QUEUE_SQL),
+      inspectBackupBundleDirectory(backupBundleDir, { manifestHmacSecret: backupManifestHmacSecret, now, thresholds }),
       inspectBackupDirectory(postgresBackupDir, { archivePattern: /^vow-postgres-.*\.dump\.age$/, now, thresholds }),
       inspectBackupDirectory(privatePhotoBackupDir, { archivePattern: /^vow-private-media-.*\.tar\.age$/, now, thresholds }),
-      inspectBackupDirectory(privateVoiceBackupDir, { archivePattern: /^vow-private-media-.*\.tar\.age$/, now, thresholds })
+      inspectBackupDirectory(privateVoiceBackupDir, { archivePattern: /^vow-private-media-.*\.tar\.age$/, now, thresholds }),
+      inspectBackupDirectory(identityL3BackupDir, { archivePattern: /^vow-private-media-.*\.tar\.age$/, now, thresholds })
     ]);
     const queues = queueResult.rows.map(row => evaluateQueueHealth(row, { now, thresholds }));
     const backups = {
+      bundle: bundleBackup,
       postgres: postgresBackup,
       privatePhoto: privatePhotoBackup,
-      privateVoice: privateVoiceBackup
+      privateVoice: privateVoiceBackup,
+      identityL3: identityL3Backup
     };
-    const unconfiguredBackups = Object.entries(backups)
-      .filter(([, backup]) => backup.status === 'not_configured')
-      .map(([name]) => name);
+    const unconfiguredBackups = bundleBackup.status === 'not_configured' ? ['bundle'] : [];
+    const configuredBackupStatuses = Object.values(backups)
+      .filter(backup => backup.status !== 'not_configured')
+      .map(backup => backup.status);
     const status = combineStatus([
       ...queues.map(queue => queue.status),
-      ...Object.values(backups).filter(backup => backup.status !== 'not_configured').map(backup => backup.status),
+      ...configuredBackupStatuses,
       ...(requireBackups && unconfiguredBackups.length > 0 ? ['critical'] : [])
     ]);
     return {
       generatedAt: now.toISOString(),
       status,
       configurationIssues: requireBackups && unconfiguredBackups.length > 0
-        ? ['backup_locations_not_configured:' + unconfiguredBackups.join(',')]
+        ? ['backup_bundle_not_configured']
         : [],
       queues,
       backups
@@ -283,6 +370,7 @@ export async function sendHealthchecksSignal(report, {
       due: queue.due,
       retrying: queue.retrying,
       failed: queue.failed,
+      acknowledgedAwaitingApply: queue.acknowledgedAwaitingApply,
       oldestMinutes: queue.oldestMinutes
     })),
     backups: Object.fromEntries(Object.entries(report?.backups || {}).map(([name, backup]) => [

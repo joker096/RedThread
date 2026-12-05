@@ -1,3 +1,5 @@
+import { assertPrivacyRecoveryAdmission } from './privacyRecoveryAdmissionGuard.js';
+assertPrivacyRecoveryAdmission();
 import 'dotenv/config';
 import { unlink } from 'node:fs/promises';
 import path from 'node:path';
@@ -18,7 +20,7 @@ export async function runPrivateVoiceIntroPurge({
     throw new Error('VOICE_INTRO_STORAGE_DIR is required; refusing to purge without the mounted private volume');
   }
 
-  const resolvedStorageRoot = await ensurePrivateVoiceIntroStorageRoot(storageRoot);
+  const resolvedStorageRoot = await ensurePrivateVoiceIntroStorageRoot(storageRoot, { create: true, mode: 0o700 });
 
   const pool = suppliedPool || new Pool({
     connectionString: databaseUrl,

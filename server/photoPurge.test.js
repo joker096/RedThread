@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import path from 'node:path';
-import { mkdtemp, rm, symlink } from 'node:fs/promises';
+import { link, mkdir, mkdtemp, rm, symlink, utimes, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import { privatePhotoPurgeExitCode } from './process-private-photo-purge.js';
 import {
@@ -13,6 +13,7 @@ import {
 
 const root = path.resolve('/srv/vow/private-photos');
 const validPath = path.join(root, '123e4567-e89b-42d3-a456-426614174000.jpg');
+const regularFileStat = async () => ({ isFile: () => true, isSymbolicLink: () => false, nlink: 1 });
 
 test('private photo purge batch size is bounded', () => {
   assert.equal(normalizePrivatePhotoPurgeBatchSize('25'), 25);
@@ -54,10 +55,12 @@ test('queueing deduplicates paths and safely handles an empty list', async () =>
 
 test('purge worker deletes a file and its queue row transactionally', async () => {
   const statements = [];
+  const operationOrder = [];
   const task = { id: 'task-1', storage_path: validPath, attempts: 0 };
   const client = {
     query: async (sql, params) => {
       statements.push({ sql: sql.replace(/\s+/g, ' ').trim(), params });
+      operationOrder.push('sql:' + sql.replace(/\s+/g, ' ').trim().split(' ')[0]);
       if (sql.includes('SELECT id, storage_path, attempts')) return { rows: [task], rowCount: 1 };
       return { rows: [], rowCount: 1 };
     },
@@ -70,11 +73,15 @@ test('purge worker deletes a file and its queue row transactionally', async () =
   const removed = [];
   const { processPrivatePhotoPurgeBatch } = await import('./photoPurge.js');
   const summary = await processPrivatePhotoPurgeBatch(pool, {
+    syncDirectory: async () => { operationOrder.push('fsync'); },
+    statFile: regularFileStat,
     storageRoot: root,
-    unlinkFile: async file => removed.push(file)
+    unlinkFile: async file => { operationOrder.push('unlink'); removed.push(file); }
   });
   assert.deepEqual(summary, { scanned: 1, deleted: 1, retried: 0, failures: 0 });
   assert.deepEqual(removed, [validPath]);
+  assert.ok(operationOrder.indexOf('fsync') > operationOrder.indexOf('unlink'));
+  assert.ok(operationOrder.indexOf('fsync') < operationOrder.indexOf('sql:INSERT'));
   const completionIndex = statements.findIndex(item => item.sql.startsWith('INSERT INTO privacy_recovery_replay_purge_completions'));
   const deleteIndex = statements.findIndex(item => item.sql.startsWith('DELETE FROM private_photo_purge_queue'));
   assert.ok(completionIndex >= 0, 'successful unlink must create an immutable recovery completion when an obligation exists');
@@ -99,6 +106,8 @@ test('purge worker retains failed tasks and schedules a retry', async () => {
   };
   const { processPrivatePhotoPurgeBatch } = await import('./photoPurge.js');
   const summary = await processPrivatePhotoPurgeBatch(pool, {
+    syncDirectory: async () => {},
+    statFile: regularFileStat,
     storageRoot: root,
     unlinkFile: async () => { const error = new Error('permission denied'); error.code = 'EACCES'; throw error; }
   });
@@ -122,7 +131,7 @@ test('photo purge runner rejects a symlinked storage root and accepts a real dir
     await symlink(realRoot, linkedRoot, 'dir');
     await assert.rejects(
       runPrivatePhotoPurge({ storageRoot: linkedRoot, pool }),
-      /not a real directory/
+      /private_media_storage_root_unsafe/
     );
     const summary = await runPrivatePhotoPurge({ storageRoot: realRoot, pool });
     assert.deepEqual(summary, { scanned: 0, deleted: 0, retried: 0, failures: 0 });
@@ -157,6 +166,8 @@ test('photo purge skips a queue row already locked by another worker', async () 
   let unlinkCalls = 0;
   const { processPrivatePhotoPurgeBatch } = await import('./photoPurge.js');
   const summary = await processPrivatePhotoPurgeBatch(pool, {
+    syncDirectory: async () => {},
+    statFile: regularFileStat,
     storageRoot: root,
     unlinkFile: async () => { unlinkCalls += 1; }
   });
@@ -210,6 +221,8 @@ test('photo purge safely resumes when the worker loses its commit after unlink',
     }
   };
   const first = await processPrivatePhotoPurgeBatch(pool, {
+    syncDirectory: async () => {},
+    statFile: regularFileStat,
     storageRoot: root,
     unlinkFile: async () => { unlinkCount += 1; }
   });
@@ -218,6 +231,8 @@ test('photo purge safely resumes when the worker loses its commit after unlink',
   assert.equal(unlinkCount, 1);
 
   const second = await processPrivatePhotoPurgeBatch(pool, {
+    syncDirectory: async () => {},
+    statFile: regularFileStat,
     storageRoot: root,
     unlinkFile: async () => {
       const error = new Error('file was already removed by the previous worker');
@@ -229,4 +244,109 @@ test('photo purge safely resumes when the worker loses its commit after unlink',
   assert.equal(queueExists, false);
   assert.equal(completionExists, true, 'retry after ENOENT must durably record the purge completion');
   assert.equal(unlinkCount, 1);
+});
+
+
+test('photo purge destroys its client when BEGIN acknowledgement is lost', async () => {
+  const calls = [];
+  const beginFailure = new Error('begin acknowledgement lost');
+  let releasedWith;
+  const client = {
+    async query(sql) {
+      calls.push(sql);
+      if (sql === 'BEGIN') throw beginFailure;
+      return { rows: [], rowCount: 0 };
+    },
+    release(error) { releasedWith = error; }
+  };
+  const pool = {
+    async query() { return { rows: [{ id: 'begin-lost' }] }; },
+    async connect() { return client; }
+  };
+  const { processPrivatePhotoPurgeBatch } = await import('./photoPurge.js');
+  const result = await processPrivatePhotoPurgeBatch(pool, {
+    syncDirectory: async () => {},
+    statFile: regularFileStat,
+    storageRoot: root, unlinkFile: async () => assert.fail('must not unlink')
+  });
+  assert.deepEqual(result, { scanned: 1, deleted: 0, retried: 0, failures: 1 });
+  assert.deepEqual(calls, ['BEGIN']);
+  assert.equal(releasedWith, beginFailure);
+});
+
+test('photo purge destroys its client after an ambiguous COMMIT without retry writes or rollback', async () => {
+  const calls = [];
+  const commitFailure = new Error('commit acknowledgement lost');
+  let releasedWith;
+  let unlinkCalls = 0;
+  const client = {
+    async query(sql) {
+      calls.push(sql);
+      if (sql.includes('SELECT id, storage_path, attempts')) {
+        return { rows: [{ id: 'commit-lost', storage_path: validPath, attempts: 0 }], rowCount: 1 };
+      }
+      if (sql === 'COMMIT') throw commitFailure;
+      return { rows: [], rowCount: 1 };
+    },
+    release(error) { releasedWith = error; }
+  };
+  const pool = {
+    async query() { return { rows: [{ id: 'commit-lost' }] }; },
+    async connect() { return client; }
+  };
+  const { processPrivatePhotoPurgeBatch } = await import('./photoPurge.js');
+  const result = await processPrivatePhotoPurgeBatch(pool, {
+    syncDirectory: async () => {},
+    statFile: regularFileStat,
+    storageRoot: root,
+    unlinkFile: async () => { unlinkCalls += 1; }
+  });
+  assert.deepEqual(result, { scanned: 1, deleted: 0, retried: 0, failures: 1 });
+  assert.equal(unlinkCalls, 1);
+  assert.equal(calls.at(-1), 'COMMIT');
+  assert.equal(calls.includes('ROLLBACK'), false);
+  assert.equal(calls.some(sql => sql.startsWith('UPDATE private_photo_purge_queue')), false);
+  assert.equal(releasedWith, commitFailure);
+});
+
+
+test('photo purge retains a hardlinked file and schedules retry instead of claiming deletion', async () => {
+  const parent = await mkdtemp(path.join(os.tmpdir(), 'vow-photo-hardlink-'));
+  const storageRoot = path.join(parent, 'private');
+  const storagePath = path.join(storageRoot, '123e4567-e89b-42d3-a456-426614174090.jpg');
+  const aliasPath = path.join(parent, 'outside-alias');
+  await mkdir(storageRoot);
+  await writeFile(storagePath, 'private photo', { mode: 0o600 });
+  await link(storagePath, aliasPath);
+  const old = new Date(Date.now() - 2 * 60 * 60 * 1000);
+  await utimes(storagePath, old, old);
+  const task = { id: 'hardlinked-photo', storage_path: storagePath, attempts: 0 };
+  const statements = [];
+  let unlinkCalls = 0;
+  const client = {
+    async query(sql) {
+      statements.push(String(sql));
+      if (String(sql).includes('SELECT id, storage_path, attempts')) return { rows: [task], rowCount: 1 };
+      return { rows: [], rowCount: 1 };
+    },
+    release() {}
+  };
+  const pool = {
+    async query() { return { rows: [{ id: task.id }] }; },
+    async connect() { return client; }
+  };
+  try {
+    const { processPrivatePhotoPurgeBatch } = await import('./photoPurge.js');
+    const result = await processPrivatePhotoPurgeBatch(pool, {
+    syncDirectory: async () => {},
+      storageRoot,
+      unlinkFile: async () => { unlinkCalls += 1; }
+    });
+    assert.deepEqual(result, { scanned: 1, deleted: 0, retried: 1, failures: 1 });
+    assert.equal(unlinkCalls, 0);
+    assert.equal((await (await import('node:fs/promises')).lstat(storagePath)).nlink, 2);
+    assert.equal(statements.some(sql => sql.startsWith('UPDATE private_photo_purge_queue')), true);
+  } finally {
+    await rm(parent, { recursive: true, force: true });
+  }
 });

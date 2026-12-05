@@ -21,11 +21,15 @@ function makePool({ ledgerStatus = 'active', revokeReason = null, fullRefund = f
       if (statement.includes('SELECT user_id, plan,') && statement.includes('bool_or(status = \'linked\')')) {
         return { rowCount: linkedRowCount, rows: linkedRowCount ? [{ user_id: userId, plan: linkedPlan, status: linkedStatus }] : [] };
       }
-      if (statement.includes('SELECT id, status, premium_lifetime FROM users')) {
-        return { rowCount: 1, rows: [{ id: userId, status: userStatus, premium_lifetime: true }] };
+      if (statement.includes('SELECT id, status FROM users')) {
+        return { rowCount: 1, rows: [{ id: userId, status: userStatus }] };
       }
-      if (statement.includes('SELECT status, revoke_reason FROM paddle_lifetime_entitlements')) {
-        return { rowCount: 1, rows: [{ status: ledgerStatus, revoke_reason: revokeReason }] };
+      if (statement.includes('SELECT status, revoke_reason, expires_at FROM paddle_fixed_term_entitlements')) {
+        return { rowCount: 1, rows: [{
+          status: ledgerStatus,
+          revoke_reason: revokeReason,
+          expires_at: '2027-11-03T10:00:00.000Z'
+        }] };
       }
       if (statement.includes('WITH latest_per_adjustment AS')) {
         return { rowCount: 1, rows: [{ full_refund_active: fullRefund, chargeback_active: chargeback, full_refund_reversed: fullRefundReversed, chargeback_reversed: chargebackReversed }] };
@@ -192,7 +196,7 @@ test('invalid Paddle refund type is retained without inferring a refund scope', 
     call.statement.includes('INSERT INTO paddle_adjustment_reconciliation_cases') &&
     call.params[1] === 'invalid_adjustment_payload'
   ));
-  assert.equal(calls.some(call => call.statement.includes('UPDATE paddle_lifetime_entitlements')), false,
+  assert.equal(calls.some(call => call.statement.includes('UPDATE paddle_fixed_term_entitlements')), false,
     'an unclassified refund must not revoke lifetime access');
 });
 
@@ -219,7 +223,7 @@ test('refunds missing an explicit full/partial type are retained for manual reco
     call.statement.includes('INSERT INTO paddle_adjustment_reconciliation_cases') &&
     call.params[1] === 'invalid_adjustment_payload'
   ));
-  assert.equal(calls.some(call => call.statement.includes('UPDATE paddle_lifetime_entitlements')), false,
+  assert.equal(calls.some(call => call.statement.includes('UPDATE paddle_fixed_term_entitlements')), false,
     'a refund with no scope must not revoke lifetime access');
 });
 
@@ -237,7 +241,7 @@ test('unclassified refund reversals cannot restore a previously revoked entitlem
     type: 'unexpected-provider-value'
   });
   assert.equal(result.premiumRevoked, true);
-  assert.equal(calls.some(call => call.statement.includes('UPDATE paddle_lifetime_entitlements')), false,
+  assert.equal(calls.some(call => call.statement.includes('UPDATE paddle_fixed_term_entitlements')), false,
     'an unclassified refund event cannot act as reversal evidence');
   const stateQuery = calls.find(call => call.statement.includes('WITH latest_per_adjustment AS'));
   assert.match(stateQuery.statement, /AND NOT \(action = 'refund' AND adjustment_type IS NULL\)/,
@@ -261,7 +265,7 @@ test('chargebacks still revoke lifetime access when unrelated type metadata is m
     call.params[1] === 'invalid_adjustment_payload'
   ), 'malformed type metadata must remain visible for manual review');
   const entitlementUpdate = calls.find(call =>
-    call.statement.includes('UPDATE paddle_lifetime_entitlements') &&
+    call.statement.includes('UPDATE paddle_fixed_term_entitlements') &&
     call.params[2] === 'revoked'
   );
   assert.ok(entitlementUpdate,
@@ -330,7 +334,7 @@ test('adjustments for recurring transactions use the transaction ledger and neve
   assert.equal(result.entitlementChanged, false);
   assert.equal(result.reconciliationRequired, undefined);
   assert.equal(calls.some(call => call.statement.includes('INSERT INTO paddle_adjustment_reconciliation_cases')), false);
-  assert.equal(calls.some(call => call.statement.includes('UPDATE paddle_lifetime_entitlements')), false);
+  assert.equal(calls.some(call => call.statement.includes('UPDATE paddle_fixed_term_entitlements')), false);
 });
 
 test('pending and rejected full refunds never revoke lifetime Premium', async () => {
@@ -338,7 +342,7 @@ test('pending and rejected full refunds never revoke lifetime Premium', async ()
     const { pool, calls } = makePool({ ledgerStatus: 'active' });
     const result = await sendAdjustment(pool, { action: 'refund', status, type: 'full' });
     assert.equal(result.handled, true);
-    assert.equal(calls.some(call => call.statement.includes('UPDATE paddle_lifetime_entitlements')), false);
+    assert.equal(calls.some(call => call.statement.includes('UPDATE paddle_fixed_term_entitlements')), false);
     assert.equal(calls.some(call => call.statement.includes('UPDATE users')), false);
   }
 });
@@ -358,7 +362,7 @@ test('approved full refunds revoke the matching lifetime entitlement', async () 
   const adjustmentLedger = calls.find(call => call.statement.includes('INSERT INTO paddle_adjustment_events'));
   assert.equal(adjustmentLedger.params[6], '500');
   assert.equal(adjustmentLedger.params[7], 'USD');
-  const update = calls.find(call => call.statement.includes('UPDATE paddle_lifetime_entitlements'));
+  const update = calls.find(call => call.statement.includes('UPDATE paddle_fixed_term_entitlements'));
   assert.deepEqual(update.params, [transactionId, userId, 'revoked', 'paddle_full_refund']);
   assert.ok(calls.some(call => call.statement.includes('UPDATE users')));
 });
@@ -368,7 +372,7 @@ test('partial refunds and chargeback warnings do not revoke lifetime Premium', a
     const { pool, calls } = makePool({ ledgerStatus: 'active' });
     const result = await sendAdjustment(pool, { action, status, type: 'partial' });
     assert.equal(result.entitlementChanged, false);
-    assert.equal(calls.some(call => call.statement.includes('UPDATE paddle_lifetime_entitlements')), false);
+    assert.equal(calls.some(call => call.statement.includes('UPDATE paddle_fixed_term_entitlements')), false);
   }
 });
 
@@ -411,7 +415,7 @@ test('chargebacks revoke lifetime Premium and chargeback reversals restore it', 
   const restored = await sendAdjustment(reversal.pool, { action: 'chargeback_reverse', status: 'approved' });
   assert.equal(restored.entitlementChanged, true);
   assert.equal(restored.premiumRevoked, false);
-  const update = reversal.calls.find(call => call.statement.includes('UPDATE paddle_lifetime_entitlements'));
+  const update = reversal.calls.find(call => call.statement.includes('UPDATE paddle_fixed_term_entitlements'));
   assert.deepEqual(update.params, [transactionId, userId, 'active', null]);
 });
 
@@ -423,7 +427,7 @@ test('one approved chargeback reversal cannot clear another active chargeback', 
   });
   const result = await sendAdjustment(pool, { action: 'chargeback_reverse', status: 'approved' });
   assert.equal(result.entitlementChanged, false);
-  assert.equal(calls.some(call => call.statement.includes('UPDATE paddle_lifetime_entitlements')), false);
+  assert.equal(calls.some(call => call.statement.includes('UPDATE paddle_fixed_term_entitlements')), false);
 });
 
 test('chargeback_reverse is authoritative reversal evidence without requiring adjustment.updated for the original chargeback', async () => {
@@ -439,7 +443,7 @@ test('chargeback_reverse is authoritative reversal evidence without requiring ad
   assert.equal(restored.entitlementChanged, true);
   assert.equal(restored.premiumRevoked, false);
   assert.deepEqual(
-    reversal.calls.find(call => call.statement.includes('UPDATE paddle_lifetime_entitlements')).params,
+    reversal.calls.find(call => call.statement.includes('UPDATE paddle_fixed_term_entitlements')).params,
     [transactionId, userId, 'active', null]
   );
   const stateQuery = reversal.calls.find(call => call.statement.includes('WITH latest_per_adjustment AS'));
@@ -462,7 +466,7 @@ test('a delayed chargeback.created event observes an earlier recorded chargeback
   assert.equal(result.entitlementChanged, true);
   assert.equal(result.premiumRevoked, false);
   assert.deepEqual(
-    calls.find(call => call.statement.includes('UPDATE paddle_lifetime_entitlements')).params,
+    calls.find(call => call.statement.includes('UPDATE paddle_fixed_term_entitlements')).params,
     [transactionId, userId, 'active', null]
   );
 });
@@ -478,7 +482,7 @@ test('one chargeback_reverse cannot restore access while another chargeback rema
     action: 'chargeback_reverse', status: 'approved'
   });
   assert.equal(result.entitlementChanged, false);
-  assert.equal(calls.some(call => call.statement.includes('UPDATE paddle_lifetime_entitlements')), false,
+  assert.equal(calls.some(call => call.statement.includes('UPDATE paddle_fixed_term_entitlements')), false,
     'a reversal must not restore the purchase while any transaction chargeback remains outstanding');
   const stateQuery = calls.find(call => call.statement.includes('WITH latest_per_adjustment AS'));
   assert.match(stateQuery.statement, /COUNT\(\*\)[\s\S]*chargeback_reverse/,
@@ -497,7 +501,7 @@ test('a refund status of reversed cannot restore a full-refund-revoked entitleme
     action: 'refund', status: 'reversed', type: 'full', eventType: 'adjustment.updated'
   });
   assert.equal(result.entitlementChanged, false);
-  assert.equal(calls.some(call => call.statement.includes('UPDATE paddle_lifetime_entitlements')), false,
+  assert.equal(calls.some(call => call.statement.includes('UPDATE paddle_fixed_term_entitlements')), false,
     'Paddle exposes chargeback_reverse and credit_reverse, not a refund reversal action');
   const reconciliation = calls.find(call => call.statement.includes('INSERT INTO paddle_adjustment_reconciliation_cases'));
   assert.ok(reconciliation);
@@ -517,7 +521,7 @@ test('a refund rejection cannot restore a chargeback-revoked entitlement', async
     action: 'refund', status: 'rejected', type: 'full', eventType: 'adjustment.updated'
   });
   assert.equal(result.entitlementChanged, false);
-  assert.equal(calls.some(call => call.statement.includes('UPDATE paddle_lifetime_entitlements')), false,
+  assert.equal(calls.some(call => call.statement.includes('UPDATE paddle_fixed_term_entitlements')), false,
     'a refund rejection cannot stand in for reversal of the chargeback that revoked this purchase');
 });
 
@@ -529,7 +533,7 @@ test('a rejected chargeback reversal cannot restore lifetime Premium', async () 
   });
   const result = await sendAdjustment(pool, { action: 'chargeback_reverse', status: 'rejected' });
   assert.equal(result.entitlementChanged, false);
-  assert.equal(calls.some(call => call.statement.includes('UPDATE paddle_lifetime_entitlements')), false);
+  assert.equal(calls.some(call => call.statement.includes('UPDATE paddle_fixed_term_entitlements')), false);
 });
 
 test('a chargeback reversal cannot restore access while a full approved refund remains active', async () => {
@@ -541,7 +545,7 @@ test('a chargeback reversal cannot restore access while a full approved refund r
   });
   const result = await sendAdjustment(pool, { action: 'chargeback_reverse', status: 'approved' });
   assert.equal(result.premiumRevoked, true);
-  const update = calls.find(call => call.statement.includes('UPDATE paddle_lifetime_entitlements'));
+  const update = calls.find(call => call.statement.includes('UPDATE paddle_fixed_term_entitlements'));
   assert.deepEqual(update.params, [transactionId, userId, 'revoked', 'paddle_full_refund']);
 });
 
@@ -579,6 +583,9 @@ test('transaction completion reconciles an approved refund delivered earlier', a
       }
       if (statement.includes("SET transaction_id = $1, status = 'completed'")) {
         return { rowCount: 1, rows: [{ user_id: userId }] };
+      }
+      if (statement.includes('INSERT INTO paddle_fixed_term_entitlements')) {
+        return { rowCount: 1, rows: [{ expires_at: '2027-11-05T12:00:00.000Z', status: 'active' }] };
       }
       if (statement.includes('SELECT DISTINCT user_id') &&
           statement.includes('paddle_checkout_attempt_history')) {
@@ -623,11 +630,20 @@ test('transaction completion reconciles an approved refund delivered earlier', a
     assert.match(calls[transactionLockIndex].statement,
       /pg_advisory_xact_lock\(hashtextextended\('paddle-transaction:'/,
       'transaction completion must share the database guard\'s 64-bit advisory-lock key');
-    const revoke = calls.find(call => call.statement.includes('UPDATE paddle_lifetime_entitlements'));
+    const revoke = calls.find(call => call.statement.includes('UPDATE paddle_fixed_term_entitlements'));
     assert.deepEqual(revoke.params, [transactionId, 'paddle_full_refund', userId]);
+    const premiumProjection = calls.find(call =>
+      call.statement.includes('UPDATE users SET') && call.statement.includes('premium_until = (')
+    );
+    assert.ok(premiumProjection,
+      'an adverse adjustment delivered before transaction.completed must also clear any stale Premium projection');
+    assert.ok(premiumProjection.statement.includes('SELECT MAX(expires_at)'));
+    assert.ok(premiumProjection.statement.includes('FROM paddle_fixed_term_entitlements'));
+    assert.ok(premiumProjection.statement.includes('expires_at > statement_timestamp()'));
+    assert.deepEqual(premiumProjection.params, [userId]);
     assert.ok(calls.some(call =>
-      call.statement.includes('UPDATE users') && call.statement.includes('premium_lifetime = EXISTS')
-    ), 'the prior approved refund must be applied before the new lifetime entitlement is exposed');
+      call.statement.includes('UPDATE users') && call.statement.includes('premium_lifetime = FALSE')
+    ), 'the legacy lifetime flag must remain cleared while the prior approved refund revokes the new fixed term');
     const caseResolution = calls.find(call =>
       call.statement.includes('UPDATE paddle_adjustment_reconciliation_cases')
     );
@@ -664,7 +680,7 @@ test('adjustments for recurring Vow purchases do not touch lifetime entitlement'
   const result = await sendAdjustment(pool, { action: 'refund', status: 'approved', type: 'full' });
   assert.equal(result.adjustmentRecorded, true);
   assert.equal(result.entitlementChanged, false);
-  assert.equal(calls.some(call => call.statement.includes('UPDATE paddle_lifetime_entitlements')), false);
+  assert.equal(calls.some(call => call.statement.includes('UPDATE paddle_fixed_term_entitlements')), false);
   assert.equal(calls.some(call => call.statement.includes('INSERT INTO paddle_adjustment_reconciliation_cases')), false);
 });
 
@@ -776,7 +792,7 @@ test('refund reversal without prior approval is quarantined and remains adverse'
     action: 'refund', status: 'reversed', type: 'full', eventType: 'adjustment.updated'
   });
   assert.equal(result.entitlementChanged, false);
-  assert.equal(calls.some(call => call.statement.includes('UPDATE paddle_lifetime_entitlements')), false);
+  assert.equal(calls.some(call => call.statement.includes('UPDATE paddle_fixed_term_entitlements')), false);
   const reconciliation = calls.find(call => call.statement.includes('INSERT INTO paddle_adjustment_reconciliation_cases'));
   assert.ok(reconciliation);
   assert.equal(reconciliation.params[1], 'provider_lifecycle_conflict');
@@ -800,7 +816,7 @@ test('contradictory refund final states stay adverse and enter reconciliation', 
     action: 'refund', status: 'rejected', type: 'full', eventType: 'adjustment.updated'
   });
   assert.equal(result.entitlementChanged, false);
-  assert.equal(calls.some(call => call.statement.includes('UPDATE paddle_lifetime_entitlements')), false);
+  assert.equal(calls.some(call => call.statement.includes('UPDATE paddle_fixed_term_entitlements')), false);
   const reconciliation = calls.find(call => call.statement.includes('INSERT INTO paddle_adjustment_reconciliation_cases'));
   assert.ok(reconciliation);
   assert.equal(reconciliation.params[1], 'provider_lifecycle_conflict');

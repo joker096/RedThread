@@ -225,3 +225,41 @@ test("ledger requires a resource reference for address-draft consent withdrawal"
   assert.equal(nullResponse.status, 400, "null resource references must fail at ingress too");
   assert.deepEqual(db.rows, []);
 });
+
+
+test("ledger accepts gift-order consent withdrawal only with its exact pseudonymized order reference", async () => {
+  const db = new FakeLedgerDb();
+  const valid = eventPayload({
+    event_type: "gift_order_consent_withdrawn",
+    resource_ref: "c".repeat(64)
+  });
+  const accepted = await handleRequest(
+    await signedRequest("POST", "https://ledger.test/v1/events", valid),
+    { ...env, LEDGER_DB: db }
+  );
+  assert.equal(accepted.status, 201);
+  assert.equal(db.rows[0].event_type, "gift_order_consent_withdrawn");
+  assert.equal(db.rows[0].resource_ref, "c".repeat(64));
+
+  for (const resource of [undefined, null, "not-a-pseudonym", "g".repeat(64)]) {
+    const invalidDb = new FakeLedgerDb();
+    const body = eventPayload({
+      event_type: "gift_order_consent_withdrawn",
+      ...(resource === undefined ? {} : { resource_ref: resource })
+    });
+    const response = await handleRequest(
+      await signedRequest("POST", "https://ledger.test/v1/events", body),
+      { ...env, LEDGER_DB: invalidDb }
+    );
+    assert.equal(response.status, 400);
+    assert.deepEqual(invalidDb.rows, []);
+  }
+});
+
+test("ledger rejects a non-hexadecimal subject reference before persistence", async () => {
+  const db = new FakeLedgerDb();
+  const body = eventPayload({ subject_ref: "g".repeat(64) });
+  const response = await handleRequest(await signedRequest("POST", "https://ledger.test/v1/events", body), { ...env, LEDGER_DB: db });
+  assert.equal(response.status, 400);
+  assert.deepEqual(db.rows, []);
+});

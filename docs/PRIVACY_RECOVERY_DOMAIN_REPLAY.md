@@ -1,19 +1,19 @@
 # Privacy recovery domain replay: workflow gates
 
-This document records the domain-level constraints that a future replay executor must preserve. The current inventory remains read-only. No function in this stage changes consent, account status, gift orders, database rows, or media.
+This document records the domain-level constraints and current disposition of the isolated restore replay executor. The executor is restricted to a newly restored, non-production database with services, workers, webhooks and egress disabled. It does not run against the live application database and never unlinks media files.
 
 ## Event-to-workflow matrix
 
 | Ledger event | Required domain workflow | Current replay disposition |
 | --- | --- | --- |
 | `account_erasure_requested` | Full account deletion orchestration, including Paddle reconciliation/cancellation, session revocation, gift suspension/payment reconciliation, profile anonymization, consent-history purge, and durable media purge queues | **Manual reconciliation required.** Do not translate this event into a direct `users.status` update. The live HTTP workflow can make an external Paddle call and has safety-lock and checkout-state prerequisites. |
-| `voice_intro_consent_withdrawn` | Lock account; append withdrawal history; revoke access by withdrawing consent; queue every owned voice clip for purge; delete clip metadata | Eligible only after all clips for the mapped user are enumerated and queue insertion can be verified in the same transaction. |
-| `voice_intro_erasure_requested` | Resolve the exact clip; queue its validated private storage path; delete that clip's metadata | Eligible only when the exact clip belongs to the mapped subject and the path is validated by the existing voice-intro storage policy. |
-| `private_photo_erasure_requested` | Resolve exact photo; queue its private storage path; remove the profile URL and photo metadata | Eligible only when exact ownership is verified and the path passes the existing private-photo path guard. Queue worker deletion is a separate operation. |
-| `identity_l3_consent_withdrawn` | Lock account; withdraw consent and append immutable history; revoke unused upload tokens; transition all eligible submissions to terminal withdrawn/revoked states; let the database trigger create purge jobs | Eligible only after enumerating every L3 submission for the user. A subject-level event does not identify one submission. Never insert directly into the L3 purge queue: its guarded trigger is the enqueue authority. |
+| `voice_intro_consent_withdrawn` | Lock account; append withdrawal history; revoke access by withdrawing consent; queue every owned voice clip for purge; delete clip metadata | **Implemented in the isolated executor.** Each event commits atomically with its receipt; exact retries are idempotent. |
+| `voice_intro_erasure_requested` | Resolve the exact clip; queue its validated private storage path; delete that clip's metadata | **Implemented in the isolated executor.** Requires a unique subject/resource mapping and the existing voice-intro path guard. |
+| `private_photo_erasure_requested` | Resolve exact photo; queue its private storage path; remove the profile URL and photo metadata | **Implemented in the isolated executor.** Requires exact ownership and the existing private-photo path guard. Queue worker deletion remains separate. |
+| `identity_l3_consent_withdrawn` | Lock account; withdraw consent and append immutable history; revoke unused upload tokens; transition all eligible submissions to terminal withdrawn/revoked states; let the database trigger create purge jobs | **Implemented in the isolated executor.** It enumerates all eligible submissions and relies on the database transition trigger for purge-job creation; it never inserts directly into that queue. |
 | `ad_consent_revoked` | Apply the master opt-out to all purposes/categories; append a new consent-history snapshot; ensure ad eligibility reads the revoked state | Eligible only as a full opt-out. The external event has no category/resource detail, so replay must not infer a narrower set of revoked categories. |
 | `gift_order_consent_withdrawn` | Resolve exact order; check both accounts and locks; re-evaluate status/payment/dispatched eligibility; cancel only eligible orders; clear address-vault reference; append order event; run payment reconciliation if required | **Blocked unless the current order state passes the existing withdrawal policy.** Never cancel dispatched, paid/reconciling, or otherwise ineligible orders by replay assumption. |
-| `gift_address_draft_consent_withdrawn` | Resolve the exact temporary address draft by order ID and recipient; confirm the same consent grant lifecycle; delete the live ciphertext row and append the local withdrawal event | **Inventory-only; replay is not authorized.** This event is distinct from gift-order consent withdrawal. Do not cancel the order or touch the verified address vault. |
+| `gift_address_draft_consent_withdrawn` | Resolve the exact temporary address draft by order ID and recipient; confirm the same consent grant lifecycle; delete the live ciphertext row and append the local withdrawal event | **Implemented in the isolated executor, with receipt/effect schema support added by migration 252.** It deletes only the temporary draft and appends withdrawal history; it does not cancel the order or touch the verified-address Vault. |
 
 ## Findings from existing workflows
 
@@ -26,7 +26,7 @@ This document records the domain-level constraints that a future replay executor
 
 ## Replay release gates
 
-A future executor must refuse the entire batch unless all of the following are true:
+The isolated coordinator must refuse the selected range unless all of the following are true:
 
 1. The source export signature/checksum, sequence range, event IDs, schema versions, timestamps, and snapshot watermark have been verified.
 2. The target database is a newly restored, isolated, non-production environment, with no public ingress, background workers, payment webhooks, or outbound notifications enabled.
@@ -39,18 +39,22 @@ A future executor must refuse the entire batch unless all of the following are t
 
 No account erasure or gift-order cancellation is currently replayable solely from the privacy ledger event. The ledger records a privacy intent, not all business/payment facts needed to safely repeat the original operation.
 
-## Transactional executor design: private photo and voice events
+## Implemented isolated replay executor
 
-The first executable domain-replay slice is limited to:
+The current coordinator supports exactly these seven event types:
 - `private_photo_erasure_requested`
 - `voice_intro_erasure_requested`
 - `voice_intro_consent_withdrawn`
+- `identity_l3_consent_withdrawn`
+- `gift_address_draft_consent_withdrawn`
+- `gift_order_consent_withdrawn`
+- `ad_consent_revoked`
 
-It must enqueue database-backed deletion obligations only. It must never unlink media during event replay. The existing purge workers remain the only file-deletion authority and are not started by replay.
+Photo, voice and L3 events create database-backed purge obligations only. The executor never unlinks media; existing purge workers remain the only file-deletion authority. Gift-address-draft withdrawal has no media purge obligation and never mutates the gift order or verified-address Vault. Gift-order withdrawal clears the address pointer and records the order event only after exact recipient/order mapping and current status/payment/dispatched-state checks. Ad-consent replay applies a conservative full opt-out because the external event does not identify individual purposes.
 
 ### Durable idempotency receipt
 
-Before implementing the executor, add an append-only `privacy_recovery_replay_receipts` table in a new migration. Each receipt must bind:
+The append-only `privacy_recovery_replay_receipts` table is already implemented. Each receipt binds:
 - the original `event_id` and `ledger_sequence`;
 - a SHA-256 digest of the canonical staged event fields;
 - the event type and a non-sensitive outcome code;
@@ -67,7 +71,7 @@ Enforce uniqueness on both event ID and ledger sequence. Prevent UPDATE/DELETE w
 5. Validate every storage path with the exact live storage-path guard before queue insertion. For photos, reuse the private-photo worker's root/UUID/extension policy; for voice, reuse `resolvePrivateVoiceIntroPath`. Never normalize an unsafe path into an accepted path.
 6. For photo erasure, remove the matching `/api/photos/<uuid>` entry from the owner's `profiles.photo_urls`, insert the exact storage path into `private_photo_purge_queue`, then delete the `photo_assets` row. All three operations must commit together.
 7. For one voice-clip erasure, insert its exact storage path into `private_voice_intro_purge_queue`, then delete only the mapped `profile_voice_intros` row. For subject-level voice-consent withdrawal, lock the consent row and every owned clip, queue every clip, delete the clip rows, set `withdrawn_at`, and append the immutable withdrawal-history event in the same transaction. A missing consent row or unexpected already-withdrawn state without a matching receipt is a conflict requiring inventory review.
-8. Insert receipts only after each event's domain operations have succeeded, but before commit. Any failure rolls back all queue changes, metadata changes, consent-history changes, and receipts in the batch.
+8. Insert the receipt, effect and any purge obligations in the same transaction as that event's domain operations. Each event is individually atomic. If a later event fails, earlier committed events remain safely resumable through their immutable receipts; the coordinator stops at the first failure.
 9. After commit, run a fresh read-only inventory and compare expected queue obligations and consent state. File deletion remains a separately approved maintenance operation; no replay code invokes a worker or filesystem unlink.
 
 ### Required test matrix before enabling writes
@@ -83,14 +87,14 @@ Enforce uniqueness on both event ID and ledger sequence. Prevent UPDATE/DELETE w
 - A failed purge worker leaves its queue row retryable; replay never attempts direct file deletion.
 - The test suite uses disposable PostgreSQL and temporary private-media roots only. No VPS, external ledger, Paddle, webhook, or production resource is involved.
 
-The executor remains disabled until the receipt migration, lock integration, path-guard reuse, full PostgreSQL concurrency/rollback tests, and exact-HEAD six-check validation are complete. This design does not authorize account erasure, L3 replay, advertising preference replay, or gift/payment actions.
+The executor remains restricted to isolated, non-production restores. `account_erasure_requested` is the remaining explicitly unsupported event: it returns `manual_reconciliation_required` and blocks the whole selected range before any write. Advertising consent is replayed as a conservative master opt-out. Gift-order withdrawal is replayed only when the restored order is still recipient-accepted/address-verified, not dispatched, not previously withdrawn, and its payment state is `not_started`, `failed`, or `voided`; the executor never calls Paddle or invents a refund/void result. Host-wide writer isolation, an approved gift-audit identifier/retention design, provider-document physical purge, and a successful exact-HEAD CI/browser/mobile/virtual-device verification remain release gates.
 
 
 ## Implemented first media-replay executor slice
 
 `server/privacyRecoveryMediaExecutor.js` now exposes `applyPrivateMediaPrivacyRecoveryEvent`. It is deliberately a single-event transaction rather than a multi-event transaction: each event's domain mutation, purge-queue obligation and immutable receipt commit atomically. The recovery coordinator must invoke events in ascending ledger sequence and stop on the first conflict. Successfully committed earlier events remain safely resumable because their exact receipts make retries no-ops.
 
-Supported event types are restricted to photo erasure, one voice-intro erasure, and voice-intro consent withdrawal. The executor:
+The current coordinator and executor support photo erasure, voice-intro erasure, voice-intro consent withdrawal, L3 consent withdrawal, ad-consent revocation, gift-order consent withdrawal (subject to the domain/payment checks above), and temporary gift-address-draft consent withdrawal. Account erasure remains blocked before writes. The executor:
 - checks an existing receipt before requiring a still-present resource mapping;
 - rechecks the receipt after acquiring the existing live per-user advisory lock, closing the concurrent retry race;
 - verifies subject/resource pseudonyms against the supplied HMAC key;
@@ -101,16 +105,16 @@ Supported event types are restricted to photo erasure, one voice-intro erasure, 
 - inserts the matching digest receipt before commit;
 - rolls back all database changes on any validation or domain conflict.
 
-The executor never deletes a file, starts a worker, calls an external service, or activates itself on server startup. It requires an explicit isolated recovery caller to provide a database pool, mapping, pseudonym key and the corresponding mounted private-media root. A coordinator, archive-watermark validation, post-replay inventory comparison, and real PostgreSQL concurrency/rollback integration tests are still required before the recovery workflow can be considered ready.
+The executor never deletes a file, starts a worker, calls an external service, or activates itself on server startup. It requires an explicit isolated recovery caller to provide a database pool, mapping, pseudonym key and the corresponding mounted private-media root. Historical implementation checkpoint: when this executor slice was first introduced, the coordinator, archive-watermark validation, post-replay inventory comparison, and PostgreSQL concurrency/rollback tests were still outstanding. The current branch now contains the ordered isolated coordinator, target guard, read-only inventory verifier, immutable receipts, and PostgreSQL integration coverage. These repository components do not replace external host isolation, provider snapshot identity, unsupported-event reconciliation, or a complete end-to-end restore drill.
 
 
 ## Ordered isolated media coordinator
 
 `server/privacyRecoveryMediaCoordinator.js` adds an explicit coordinator for a verified sequence range. It requires `NODE_ENV !== production`, `PRIVACY_RECOVERY_RESTORE_ISOLATED=true`, the pseudonym key, and caller-supplied snapshot and export watermarks. It reads the complete contiguous staged range in a repeatable-read, read-only transaction, resolves mappings against that snapshot, and then applies supported events in ascending ledger order.
 
-The coordinator stops before the first unsupported event (including account erasure, L3, advertising, and gift events). It does not skip over a blocked event to apply later media events. Each supported event commits independently with its immutable receipt; a later failure leaves earlier events safely resumable. A subsequent run uses the same verified watermarks and exact receipts to continue.
+The coordinator preflights the complete contiguous range before the first domain write. It reports the earliest blocking sequence across unsupported workflows and unresolved mappings; it never skips a blocked event to apply later events. An unresolved mapping is accepted only when an immutable receipt matches the exact ledger sequence, event ID, event type, and SHA-256 digest of the canonical staged event. Duplicate, stray, or mismatched receipts are conflicts. A valid receipt allows safe resumption after the resource row was removed by the first successful pass. Unsupported `account_erasure_requested` events still return `manual_reconciliation_required`. L3, advertising-consent, and gift events are supported subject to their exact mapping and domain-state checks. Each supported event commits independently with its immutable receipt; a later failure leaves earlier events safely resumable. A subsequent run uses the same verified watermarks and exact receipts to continue.
 
-This is still an isolated recovery utility, not a server route, scheduled job, or production startup hook. It does not provision or enable an isolated database, disable external egress/workers/webhooks, or guarantee the media volume is mounted read-only. Those are mandatory operator/environment controls. Post-replay inventory comparison and real PostgreSQL concurrency/rollback integration tests remain release gates.
+This is still an isolated recovery utility, not a server route, scheduled job, or production startup hook. It does not provision or enable an isolated database or disable external egress/workers/webhooks. Those remain mandatory operator/environment controls. The read-only post-replay verifier is implemented and must be run after each restore; host-wide isolation and complete PostgreSQL concurrency/rollback coverage remain release gates.
 
 
 ## Post-replay verification evidence

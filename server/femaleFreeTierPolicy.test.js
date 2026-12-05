@@ -11,10 +11,10 @@ import {
 
 const NOW = Date.parse('2026-11-05T12:00:00.000Z');
 
-test('female premium entitlement includes active trial, paid subscription and lifetime access', () => {
+test('female Premium entitlement includes active trial and finite paid access only', () => {
   assert.equal(hasFemalePremiumAccess({ gender: 'female', female_trial_ends_at: new Date(NOW + 1).toISOString() }, NOW), true);
   assert.equal(hasFemalePremiumAccess({ gender: 'female', premium_until: new Date(NOW + 1).toISOString() }, NOW), true);
-  assert.equal(hasFemalePremiumAccess({ gender: 'female', premium_lifetime: true }, NOW), true);
+  assert.equal(hasFemalePremiumAccess({ gender: 'female', premium_lifetime: true }, NOW), false, 'legacy lifetime flags never grant access');
   assert.equal(hasFemalePremiumAccess({ gender: 'female' }, NOW), false);
   assert.equal(hasFemalePremiumAccess({ gender: 'male' }, NOW), true);
 });

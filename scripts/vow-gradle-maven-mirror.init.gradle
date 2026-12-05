@@ -1,0 +1,13 @@
+// Add the Google-hosted Maven Central mirror before repositories declared by
+// generated Capacitor plugins. Some plugin buildscript classpaths are resolved
+// before the project-level mavenCentral() declarations patched by the helper.
+gradle.beforeProject { project ->
+  project.buildscript.repositories.maven {
+    name = "vowMavenCentralMirrorBuildscript"
+    url = project.uri("https://maven-central.storage-download.googleapis.com/maven2/")
+  }
+  project.repositories.maven {
+    name = "vowMavenCentralMirrorProject"
+    url = project.uri("https://maven-central.storage-download.googleapis.com/maven2/")
+  }
+}

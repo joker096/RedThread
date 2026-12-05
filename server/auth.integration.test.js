@@ -149,6 +149,7 @@ test('auth API supports registration, session lookup, logout and login', {
   }
 
   let identityGateDb;
+  let giftTestDb;
   let quotaExhaustionMaleUserId = null;
   let concurrentQuotaMaleUserId = null;
   try {
@@ -854,7 +855,7 @@ test('auth API supports registration, session lookup, logout and login', {
 
     // Exercise withdrawal against real PostgreSQL rows, not only the pure policy helper.
     // This integration case is skipped with the enclosing auth test when DATABASE_URL is absent.
-    const giftTestDb = new Pool({
+    giftTestDb = new Pool({
       connectionString: process.env.DATABASE_URL,
       connectionTimeoutMillis: 5_000,
       statement_timeout: 8_000,
@@ -1714,7 +1715,7 @@ test('auth API supports registration, session lookup, logout and login', {
       );
       assert.deepEqual(screeningEvidenceAfter.rows, screeningEvidenceBefore.rows,
         'account tombstoning must preserve immutable safety-screening evidence');
-      await giftTestDb.end();
+      // Keep this pool alive: later account-erasure scenarios reuse its fixtures.
     }
 
     const unauthenticatedAdConsentRead = await request('/api/ads/consent');
@@ -2027,11 +2028,20 @@ test('auth API supports registration, session lookup, logout and login', {
       const waitForQueuedProfileOperations = async expected => {
         for (let attempt = 0; attempt < 100; attempt += 1) {
           const blocked = await photoRaceDb.query(
-            `SELECT COUNT(*)::int AS count
-             FROM pg_stat_activity
-             WHERE datname = current_database()
-               AND wait_event_type = 'Lock'
-               AND query LIKE '%gift-safety-user:%'`
+            `WITH lock_key AS (
+               SELECT hashtext('gift-safety-user:' || $1::uuid::text)::bigint AS key
+             )
+             SELECT COUNT(*)::int AS count
+               FROM pg_locks l
+               JOIN pg_stat_activity a ON a.pid = l.pid
+               CROSS JOIN lock_key k
+              WHERE a.datname = current_database()
+                AND l.locktype = 'advisory'
+                AND l.granted = FALSE
+                AND l.classid = ((k.key >> 32) & 4294967295)::oid
+                AND l.objid = (k.key & 4294967295)::oid
+                AND l.objsubid = 1`,
+            [registered.user.id]
           );
           if (blocked.rows[0].count >= expected) return;
           await new Promise(resolve => setTimeout(resolve, 50));
@@ -4130,6 +4140,141 @@ test('auth API supports registration, session lookup, logout and login', {
     });
     assert.equal(deleteWrongPassword.status, 401);
 
+    // An unexplained future Premium projection without a subscription ID
+    // or fixed-term purchase provenance must remain a fail-closed billing hold.
+    const timedPremiumGuardDb = new Pool({ connectionString: process.env.DATABASE_URL });
+    const timedPremiumGuardUser = await registerGiftFixtureUser('female', 'Timed Premium deletion guard fixture');
+    try {
+      await timedPremiumGuardDb.query(
+        "UPDATE users SET premium_until = statement_timestamp() + INTERVAL '1 day' WHERE id = $1",
+        [timedPremiumGuardUser.user.id]
+      );
+      const blockedTimedPremiumDeletion = await request('/api/account', {
+        method: 'DELETE',
+        headers: { Cookie: timedPremiumGuardUser.cookie },
+        body: JSON.stringify({ password: 'Gift Fixture Password 2026!' })
+      });
+      assert.equal(blockedTimedPremiumDeletion.status, 409);
+      assert.deepEqual(await blockedTimedPremiumDeletion.json(),
+        { error: 'paddle_subscription_reconciliation_required' });
+      const stillActive = await timedPremiumGuardDb.query(
+        "SELECT status FROM users WHERE id = $1",
+        [timedPremiumGuardUser.user.id]
+      );
+      assert.equal(stillActive.rows[0]?.status, 'active',
+        'an unexplained timed entitlement must not be erased before billing reconciliation');
+    } finally {
+      await timedPremiumGuardDb.query(
+        'UPDATE users SET premium_until = NULL WHERE id = $1',
+        [timedPremiumGuardUser.user.id]
+      );
+      await timedPremiumGuardDb.end();
+    }
+
+    // A Didit reservation with an ambiguous provider outcome creates a durable
+    // erasure job. Billing-safe deletion suspends the account; only this exact
+    // endpoint can retry after the worker's provider receipt is complete.
+    const diditPendingDeletionUser = await registerGiftFixtureUser('female', 'Didit erasure pending deletion fixture');
+    await giftTestDb.query(
+      `INSERT INTO identity_verification_session_reservations (user_id, environment, status)
+       VALUES ($1, 'sandbox', 'reserved')`,
+      [diditPendingDeletionUser.user.id]
+    );
+    const diditPendingDeleteResponse = await request('/api/account', {
+      method: 'DELETE',
+      headers: { Cookie: diditPendingDeletionUser.cookie },
+      body: JSON.stringify({ password: 'Gift Fixture Password 2026!' })
+    });
+    assert.equal(diditPendingDeleteResponse.status, 409);
+    assert.deepEqual(await diditPendingDeleteResponse.json(),
+      { error: 'identity_verification_provider_purge_pending' });
+    const diditPendingAccount = await giftTestDb.query(
+      'SELECT status, deletion_pending_at FROM users WHERE id = $1',
+      [diditPendingDeletionUser.user.id]
+    );
+    assert.equal(diditPendingAccount.rows[0]?.status, 'suspended');
+    assert.ok(diditPendingAccount.rows[0]?.deletion_pending_at,
+      'the account is suspended after the deletion request, not left active while provider erasure runs');
+    const diditJob = await giftTestDb.query(
+      'SELECT status, instruction_id FROM identity_verification_erasure_jobs WHERE vendor_data = $1',
+      [diditPendingDeletionUser.user.id]
+    );
+    assert.equal(diditJob.rows[0]?.status, 'queued');
+    assert.equal(diditJob.rows[0]?.instruction_id,
+      `vow-account-erasure:${diditPendingDeletionUser.user.id}:g1`);
+
+    // Simulate the isolated worker's successful provider receipts without
+    // making a live Didit request; the job trigger enforces the same receipt
+    // and absence preconditions as the production worker.
+    const diditLeaseToken = randomUUID();
+    const diditProviderSessionId = randomUUID();
+    await giftTestDb.query(
+      `UPDATE identity_verification_session_reservations
+          SET status = 'created', provider_session_id = $2,
+              provider_confirmed_at = statement_timestamp()
+        WHERE user_id = $1`,
+      [diditPendingDeletionUser.user.id, diditProviderSessionId]
+    );
+    await giftTestDb.query(
+      `UPDATE identity_verification_erasure_jobs
+          SET status = 'processing', attempts = 1, lease_token = $2,
+              lease_expires_at = statement_timestamp() + INTERVAL '5 minutes'
+        WHERE vendor_data = $1`,
+      [diditPendingDeletionUser.user.id, diditLeaseToken]
+    );
+    await giftTestDb.query(
+      `INSERT INTO identity_verification_erasure_session_receipts
+         (vendor_data, session_id, instruction_id, deletion_generation, status)
+       VALUES ($1, $2, $3, 1, 'requested')`,
+      [diditPendingDeletionUser.user.id, diditProviderSessionId, diditJob.rows[0].instruction_id]
+    );
+    await giftTestDb.query(
+      `UPDATE identity_verification_erasure_session_receipts
+          SET status = 'provider_accepted', provider_response_received = TRUE,
+              face_retention_outcome = 'deleted',
+              biometric_template_uuid_is_null = TRUE,
+              biometric_template_expires_at_is_null = TRUE,
+              deleted_child_verifications = 0
+        WHERE vendor_data = $1 AND session_id = $2`,
+      [diditPendingDeletionUser.user.id, diditProviderSessionId]
+    );
+    await giftTestDb.query(
+      `UPDATE identity_verification_erasure_session_receipts
+          SET status = 'absence_verified', absence_verified_at = statement_timestamp()
+        WHERE vendor_data = $1 AND session_id = $2`,
+      [diditPendingDeletionUser.user.id, diditProviderSessionId]
+    );
+    await giftTestDb.query(
+      `INSERT INTO identity_verification_erasure_user_receipts
+         (vendor_data, attempt, instruction_id, deletion_generation, provider_deleted_count)
+       VALUES ($1, 1, $2, 1, 0)`,
+      [diditPendingDeletionUser.user.id, diditJob.rows[0].instruction_id]
+    );
+    await giftTestDb.query(
+      `UPDATE identity_verification_erasure_jobs
+          SET status = 'completed', lease_token = NULL, lease_expires_at = NULL,
+              completed_at = statement_timestamp(), sessions_deleted = 1
+        WHERE vendor_data = $1`,
+      [diditPendingDeletionUser.user.id]
+    );
+    const diditRetriedDelete = await request('/api/account', {
+      method: 'DELETE',
+      headers: { Cookie: diditPendingDeletionUser.cookie },
+      body: JSON.stringify({ password: 'Gift Fixture Password 2026!' })
+    });
+    assert.equal(diditRetriedDelete.status, 204,
+      'account deletion can finish only after the durable Didit erasure job is completed');
+    const retainedDiditReservation = await giftTestDb.query(
+      `SELECT status, provider_session_id
+         FROM identity_verification_session_reservations
+        WHERE user_id = $1`,
+      [diditPendingDeletionUser.user.id]
+    );
+    assert.deepEqual(retainedDiditReservation.rows[0], {
+      status: 'created',
+      provider_session_id: diditProviderSessionId
+    }, 'the account tombstone retains provider reservation evidence instead of deleting its locator');
+
     // Account deletion must not erase the only database reference to encrypted
     // identity video while the private-media purge has not been confirmed.
     const l3DeletionGuardDb = new Pool({ connectionString: process.env.DATABASE_URL });
@@ -4453,24 +4598,9 @@ test('auth API supports registration, session lookup, logout and login', {
         'INSERT INTO identity_l3_submissions (id, user_id) VALUES ($1, $2)',
         [l3DraftId, registered.user.id]
       );
-      const diditSessionId = randomUUID();
-      const diditEventId = randomUUID();
-      await deletionSafetyDb.query(
-        "INSERT INTO identity_verifications (user_id, provider, provider_session_id, workflow_id, status, provider_status, provider_environment) VALUES ($1, 'didit', $2, $3, 'pending', 'Approved', 'sandbox')",
-        [registered.user.id, diditSessionId, randomUUID()]
-      );
-      await deletionSafetyDb.query(
-        "INSERT INTO identity_verification_events (event_id, user_id, provider_session_id, provider_event_at) VALUES ($1, $2, $3, NOW())",
-        [diditEventId, registered.user.id, diditSessionId]
-      );
-      await deletionSafetyDb.query(
-        "INSERT INTO identity_verification_consents (user_id, consent_version, provider, environment) VALUES ($1, 'didit-kyc-v1', 'didit', 'sandbox')",
-        [registered.user.id]
-      );
-      await deletionSafetyDb.query(
-        "INSERT INTO identity_verification_session_reservations (user_id, provider_session_id, environment, status) VALUES ($1, $2, 'sandbox', 'reserved')",
-        [registered.user.id, randomUUID()]
-      );
+      // External Didit session handles are covered by the dedicated purge-gate
+      // tests. This account-deletion happy-path fixture intentionally has no
+      // unresolved provider session, so it exercises the completed local erase.
       const staleMessageCountBefore = await deletionSafetyDb.query(
         'SELECT COUNT(*)::int AS count FROM messages WHERE match_id = $1 AND sender_id = $2',
         [matchPayload.match.id, registered.user.id]
@@ -4650,10 +4780,6 @@ test('auth API supports registration, session lookup, logout and login', {
           method: 'DELETE',
           headers: { Cookie: secondCookie }
         });
-        // Unlike shares the profile-action limiter with the preceding stale
-        // profile requests. Reset only this isolated test-IP bucket after those
-        // requests have passed the limiter so the race reaches the account lock.
-        await deletionSafetyDb.query("DELETE FROM api_rate_limit_counters WHERE key LIKE 'profile:%'");
         staleUnlikePromise = request(`/api/likes/${maleRegistered.user.id}`, {
           method: 'DELETE',
           headers: { Cookie: secondCookie }
@@ -4765,10 +4891,10 @@ test('auth API supports registration, session lookup, logout and login', {
         'billing status must not disclose deleted account entitlements to a stale session');
       assert.ok([401, 402, 403].includes(staleProfileSearch.status),
         'profile search must not disclose discovery results to a deleted or feature-gated account');
-      assert.equal(staleUnblock.status, 401,
-        'a stale session must not mutate block relationships after account deletion');
+      assert.ok([401, 409].includes(staleUnblock.status),
+        'a stale session must be rejected after deletion or while deletion is pending');
       assert.ok([401, 402].includes(staleUnlike.status),
-        `a stale session must not mutate likes after account deletion (HTTP ${staleUnlike.status})`);
+        'a stale session must not mutate likes after account deletion');
       const staleLoginSessions = await deletionSafetyDb.query(
         'SELECT COUNT(*)::int AS count FROM sessions WHERE user_id = $1',
         [registered.user.id]
@@ -5130,6 +5256,7 @@ test('auth API supports registration, session lookup, logout and login', {
     if (concurrentQuotaMaleUserId && identityGateDb) {
       await identityGateDb.query('DELETE FROM users WHERE id = $1', [concurrentQuotaMaleUserId]).catch(() => {});
     }
+    await giftTestDb?.end().catch(() => {});
     await identityGateDb?.end().catch(() => {});
     await ledger.close().catch(() => {});
     if (child.exitCode === null && child.signalCode === null) {

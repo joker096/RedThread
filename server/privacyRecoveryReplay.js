@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto';
+import { assertPrivacyRecoveryReplayTarget } from './privacyRecoveryTargetGuard.js';
 
 const EVENT_TYPES = new Set([
   'account_erasure_requested',
@@ -20,6 +20,7 @@ function validEvent(event, expectedSequence) {
     typeof event.subject_ref === 'string' && /^[a-f0-9]{64}$/i.test(event.subject_ref) &&
     (event.resource_ref === null || event.resource_ref === undefined ||
       (typeof event.resource_ref === 'string' && /^[a-f0-9]{64}$/i.test(event.resource_ref))) &&
+    (!['gift_order_consent_withdrawn', 'gift_address_draft_consent_withdrawn'].includes(event.event_type) || typeof event.resource_ref === 'string') &&
     typeof event.occurred_at === 'string' && Number.isFinite(Date.parse(event.occurred_at)) &&
     typeof event.received_at === 'string' && Number.isFinite(Date.parse(event.received_at)));
 }
@@ -34,7 +35,9 @@ function canonicalEvent(event) {
 
 export async function stagePrivacyRecoveryEvents(client, {
   snapshotLedgerSequence,
-  events
+  events,
+  env = process.env,
+  verifiedLedger
 }) {
   if (!client || typeof client.query !== 'function' ||
       !Number.isSafeInteger(snapshotLedgerSequence) || snapshotLedgerSequence < 0 ||
@@ -53,21 +56,78 @@ export async function stagePrivacyRecoveryEvents(client, {
   if (snapshotLedgerSequence > watermark) {
     throw new Error('privacy_recovery_snapshot_watermark_ahead_of_archive');
   }
+  if (verifiedLedger !== undefined) {
+    if (!verifiedLedger || !/^[A-Za-z0-9_-]{1,64}$/.test(verifiedLedger.snapshotId || '') ||
+        !/^[a-f0-9]{64}$/i.test(verifiedLedger.manifestSha256 || '') ||
+        !/^[a-f0-9]{64}$/i.test(verifiedLedger.ledgerArchiveSha256 || '') ||
+        verifiedLedger.snapshotLedgerSequence !== snapshotLedgerSequence ||
+        verifiedLedger.throughSequence !== watermark ||
+        verifiedLedger.eventCount !== watermark ||
+        !Array.isArray(verifiedLedger.events) || verifiedLedger.events.length !== events.length ||
+        verifiedLedger.events.some((event, index) =>
+          JSON.stringify(canonicalEvent(event)) !== JSON.stringify(canonicalEvent(events[index])))) {
+      throw new Error('privacy_recovery_stage_verified_bundle_metadata_invalid');
+    }
+  }
+  // Verify the actual PostgreSQL session identity on the same client that will
+  // perform staging. Recovery staging is never permitted against an implicit target.
+  await assertPrivacyRecoveryReplayTarget(client, env);
   const pending = events.filter(event => event.sequence > snapshotLedgerSequence);
-  if (pending.length === 0) {
-    return { snapshotLedgerSequence, stagedCount: 0, throughSequence: watermark };
+  if (pending.length === 0 && verifiedLedger === undefined) {
+    return { snapshotLedgerSequence, stagedCount: 0, alreadyPresentCount: 0, throughSequence: watermark };
   }
 
-  await client.query('BEGIN');
+  let transactionOpen = true; // BEGIN may have reached PostgreSQL even if its acknowledgement is lost.
+  let commitAttempted = false;
   let insertedCount = 0;
   let alreadyPresentCount = 0;
   try {
+    try { await client.query('BEGIN'); }
+    catch (error) { error.discardClient = true; throw error; }
+    if (verifiedLedger) {
+      const marker = await client.query(
+        `SELECT manifest_sha256, ledger_archive_sha256, snapshot_ledger_sequence,
+                through_sequence, event_count
+           FROM privacy_recovery_restore_imports
+          WHERE snapshot_id = $1`,
+        [verifiedLedger.snapshotId]
+      );
+      const row = marker.rows?.[0];
+      const actual = row && [
+        String(row.manifest_sha256).toLowerCase(),
+        String(row.ledger_archive_sha256).toLowerCase(),
+        String(row.snapshot_ledger_sequence),
+        String(row.through_sequence),
+        String(row.event_count)
+      ];
+      const expected = [
+        verifiedLedger.manifestSha256.toLowerCase(),
+        verifiedLedger.ledgerArchiveSha256.toLowerCase(),
+        String(snapshotLedgerSequence),
+        String(watermark),
+        String(verifiedLedger.eventCount)
+      ];
+      if (!actual || JSON.stringify(actual) !== JSON.stringify(expected)) {
+        throw new Error('privacy_recovery_stage_restore_snapshot_marker_missing_or_mismatched');
+      }
+    }
+
     for (const event of pending) {
       const values = [
         event.sequence, event.event_id, event.schema_version, event.event_type,
         event.subject_ref.toLowerCase(), event.resource_ref?.toLowerCase() ?? null,
         event.occurred_at, event.received_at
       ];
+      // Serialize idempotent staging by immutable identity. The ledger table
+      // is append-only, so SELECT FOR SHARE would incorrectly require UPDATE.
+      await client.query(
+        "SELECT pg_advisory_xact_lock(hashtext('privacy-recovery-stage-event:' || $1::uuid::text))",
+        [event.event_id]
+      );
+      await client.query(
+        "SELECT pg_advisory_xact_lock(hashtext('privacy-recovery-stage-sequence:' || $1::text))",
+        [event.sequence]
+      );
       const inserted = await client.query(
         `INSERT INTO privacy_recovery_events
           (ledger_sequence, event_id, schema_version, event_type, subject_ref, resource_ref, occurred_at, received_at)
@@ -86,7 +146,7 @@ export async function stagePrivacyRecoveryEvents(client, {
                 resource_ref, occurred_at, received_at
            FROM privacy_recovery_events
           WHERE ledger_sequence = $1 OR event_id = $2
-          FOR SHARE`,
+`,
         [event.sequence, event.event_id]
       );
       if (existing.rowCount !== 1) throw new Error('privacy_recovery_stage_conflict_unresolved');
@@ -102,15 +162,26 @@ export async function stagePrivacyRecoveryEvents(client, {
       }
       alreadyPresentCount += 1;
     }
+    commitAttempted = true;
     await client.query('COMMIT');
+    transactionOpen = false;
+    commitAttempted = false;
   } catch (error) {
-    try { await client.query('ROLLBACK'); } catch { /* preserve the original failure */ }
+    if (commitAttempted) error.discardClient = true;
+    // Once COMMIT has been sent its outcome is unknown. Never issue ROLLBACK:
+    // it cannot establish whether the transaction committed, and the caller
+    // must destroy this connection rather than reuse an uncertain session.
+    if (transactionOpen && !commitAttempted && !error.discardClient) {
+      try { await client.query('ROLLBACK'); }
+      catch (rollbackError) { error.rollbackError = rollbackError; error.discardClient = true; }
+    }
     throw error;
   }
   return {
     snapshotLedgerSequence,
     stagedCount: insertedCount,
     alreadyPresentCount,
-    throughSequence: watermark
+    throughSequence: watermark,
+    ...(verifiedLedger !== undefined ? { restoreSnapshotMarkerVerified: true } : {})
   };
 }

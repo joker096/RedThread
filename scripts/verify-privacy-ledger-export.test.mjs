@@ -48,6 +48,32 @@ test('rejects sequence gaps, duplicate event IDs and unsupported event types', a
   await assert.rejects(verifyLedgerExportStream(streamOf(manifest(1), event(1, { event_type: 'unknown_event' }))), /event_invalid/);
 });
 
+test('rejects non-v4 event identifiers', async () => {
+  await assert.rejects(verifyLedgerExportStream(streamOf(
+    manifest(1), event(1, { event_id: '123e4567-e89b-12d3-a456-426614174001' })
+  )), /event_invalid/);
+});
+
+test('enforces archive event-count and decrypted-byte limits', async () => {
+  await assert.rejects(
+    verifyLedgerExportStream(streamOf(manifest(1), event(1)), { maxEventCount: 0 }),
+    /event_limit_exceeded|manifest_invalid/
+  );
+  await assert.rejects(
+    verifyLedgerExportStream(streamOf(manifest(1), event(1)), { maxPlaintextBytes: 10 }),
+    /plaintext_limit_exceeded/
+  );
+});
+
+test('returns validated events only when explicitly requested', async () => {
+  const result = await verifyLedgerExportStream(streamOf(manifest(1), event(1)), {
+    includeEvents: true,
+    maxEventCount: 1
+  });
+  assert.equal(result.events.length, 1);
+  assert.equal(result.events[0].sequence, 1);
+});
+
 test('rejects incomplete count, malformed manifest and invalid JSON', async () => {
   await assert.rejects(verifyLedgerExportStream(streamOf(manifest(2), event(1))), /incomplete/);
   await assert.rejects(verifyLedgerExportStream(streamOf({ ...manifest(0), last_sequence: 1 })), /manifest_invalid/);
@@ -114,6 +140,44 @@ test('rejects a tampered ciphertext before invoking age', async () => {
   }
 });
 
+test('rejects oversized or permissively accessible Ledger restore inputs before invoking age', async () => {
+  const directory = await mkdtemp(path.join(os.tmpdir(), 'vow-ledger-input-limits-'));
+  const archivePath = path.join(directory, 'ledger.ndjson.age');
+  const identityFile = path.join(directory, 'identity.txt');
+  const checksumPath = archivePath + '.sha256';
+  const digest = createHash('sha256').update('ciphertext').digest('hex');
+  let invoked = false;
+  const spawnImpl = () => { invoked = true; throw new Error('age must not run for unsafe inputs'); };
+  try {
+    await writeFile(archivePath, 'ciphertext', { mode: 0o600 });
+    await writeFile(identityFile, 'AGE-SECRET-KEY-1TEST', { mode: 0o600 });
+    await writeFile(checksumPath, digest + '  ledger.ndjson.age\n', { mode: 0o600 });
+
+    await writeFile(identityFile, Buffer.alloc(65537, 65), { mode: 0o600 });
+    await assert.rejects(
+      verifyEncryptedLedgerExport({ archivePath, identityFile, spawnImpl }),
+      /privacy_ledger_verify_input_invalid/
+    );
+    await writeFile(identityFile, 'AGE-SECRET-KEY-1TEST', { mode: 0o600 });
+
+    await writeFile(checksumPath, Buffer.alloc(4097, 65), { mode: 0o600 });
+    await assert.rejects(
+      verifyEncryptedLedgerExport({ archivePath, identityFile, spawnImpl }),
+      /privacy_ledger_verify_input_invalid/
+    );
+    await writeFile(checksumPath, digest + '  ledger.ndjson.age\n', { mode: 0o600 });
+
+    await chmod(identityFile, 0o644);
+    await assert.rejects(
+      verifyEncryptedLedgerExport({ archivePath, identityFile, spawnImpl }),
+      /privacy_ledger_verify_input_invalid/
+    );
+    assert.equal(invoked, false);
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
 test('accepts address-draft consent withdrawal in encrypted ledger archives', async () => {
   const result = await verifyLedgerExportStream(streamOf(
     manifest(1),
@@ -121,6 +185,18 @@ test('accepts address-draft consent withdrawal in encrypted ledger archives', as
   ));
   assert.equal(result.eventCount, 1);
   assert.equal(result.lastSequence, 1);
+});
+
+test('archive verifier rejects gift-order withdrawal without its order reference', async () => {
+  for (const resource of [undefined, null]) {
+    await assert.rejects(
+      verifyLedgerExportStream(streamOf(
+        manifest(1),
+        event(1, { event_type: 'gift_order_consent_withdrawn', resource_ref: resource })
+      )),
+      /event_invalid/
+    );
+  }
 });
 
 test('archive verifier rejects address-draft withdrawal without an order reference', async () => {

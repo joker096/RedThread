@@ -82,8 +82,8 @@ test('pooled transaction destroys a client when BEGIN fails', async () => {
   assert.equal(fixture.releaseError, failure);
 });
 
-test('pooled transaction rolls back a failed COMMIT and preserves its original error', async () => {
-  const failure = new Error('commit failed');
+test('pooled transaction destroys a client after a failed COMMIT without attempting rollback', async () => {
+  const failure = new Error('commit outcome unknown');
   const fixture = createPool({ commitError: failure });
 
   await assert.rejects(
@@ -91,32 +91,34 @@ test('pooled transaction rolls back a failed COMMIT and preserves its original e
     error => error === failure
   );
 
-  assert.deepEqual(fixture.calls, ['BEGIN', 'COMMIT', 'ROLLBACK']);
+  assert.deepEqual(fixture.calls, ['BEGIN', 'COMMIT']);
   assert.equal(fixture.released, true);
-  assert.equal(fixture.releaseError, undefined);
+  assert.equal(fixture.releaseError, failure,
+    'a COMMIT with no confirmed response must destroy the pooled client');
 });
 
-test('manual rollback helper destroys a client when rollback fails', async () => {
+test('manual transaction failure helper destroys a client without sending follow-up SQL', async () => {
   const { rollbackPooledTransaction } = await import('./withPooledTransaction.js');
-  const failure = new Error('rollback connection lost');
+  const calls = [];
   let releasedWith;
   const client = {
-    async query(sql) { assert.equal(sql, 'ROLLBACK'); throw failure; },
+    async query(sql) { calls.push(sql); },
     release(error) { releasedWith = error; }
   };
   assert.equal(await rollbackPooledTransaction(client), false);
-  assert.equal(releasedWith, failure);
+  assert.deepEqual(calls, []);
+  assert.match(releasedWith.message, /discard pooled client/);
 });
 
-test('manual rollback helper keeps a client reusable after successful rollback', async () => {
+test('manual transaction failure helper closes the client even when ROLLBACK would have succeeded', async () => {
   const { rollbackPooledTransaction } = await import('./withPooledTransaction.js');
   const calls = [];
-  let released = false;
+  let releasedWith;
   const client = {
     async query(sql) { calls.push(sql); },
-    release() { released = true; }
+    release(error) { releasedWith = error; }
   };
-  assert.equal(await rollbackPooledTransaction(client), true);
-  assert.deepEqual(calls, ['ROLLBACK']);
-  assert.equal(released, false);
+  assert.equal(await rollbackPooledTransaction(client), false);
+  assert.deepEqual(calls, []);
+  assert.match(releasedWith.message, /discard pooled client/);
 });

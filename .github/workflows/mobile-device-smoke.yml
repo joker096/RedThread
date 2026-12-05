@@ -2,7 +2,7 @@ name: Virtual device smoke tests
 
 on:
   push:
-    branches: ["feat/**", "fix/**"]
+    branches: [main]
     paths:
       - "src/**"
       - "capacitor.config.ts"
@@ -14,13 +14,16 @@ on:
       - "scripts/**"
       # Backup/recovery documentation changes require native regression coverage too.
       - "docs/OPERATIONS_BACKUPS.md"
+      - "docs/PRIVACY_RECOVERY_RESTORE_ISOLATION.md"
+      - "docs/DELETED_ACCOUNT_DATA_ERASURE.md"
+      - "Dockerfile"
       - "server/**"
       - "android/**"
       - "ios/**"
       - ".github/workflows/mobile-device-smoke.yml"
       - ".github/workflows/mobile-build.yml"
   pull_request:
-    branches: [main, "feat/**", "fix/**"]
+    branches: [main, "feat/**"]
     paths:
       - "src/**"
       - "capacitor.config.ts"
@@ -31,6 +34,9 @@ on:
       - "package-lock.json"
       - "scripts/**"
       - "docs/OPERATIONS_BACKUPS.md"
+      - "docs/PRIVACY_RECOVERY_RESTORE_ISOLATION.md"
+      - "docs/DELETED_ACCOUNT_DATA_ERASURE.md"
+      - "Dockerfile"
       - "server/**"
       - "android/**"
       - "ios/**"
@@ -42,7 +48,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: virtual-device-smoke-${{ github.event_name }}-${{ github.ref }}
+  group: virtual-device-smoke-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -52,15 +58,18 @@ jobs:
     env:
       VOW_APP_LINK_HOST: ${{ vars.VOW_APP_LINK_HOST }}
       VITE_APP_LINK_HOST: ${{ vars.VOW_APP_LINK_HOST }}
-      VITE_API_BASE_URL: ${{ vars.VOW_API_BASE_URL }}
+      # CI-only fixture; no real Vow domain, credentials or user records.
+      VITE_API_BASE_URL: http://10.0.2.2:4178
+      VITE_ALLOW_INSECURE_API: 'true'
+      VOW_ALLOW_INSECURE_MOBILE_DEV: 'true'
     timeout-minutes: 55
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ github.sha }}
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
       - name: Verify exact checked-out commit
         env:
-          EXPECTED_SHA: ${{ github.sha }}
+          EXPECTED_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
         run: test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
       - uses: actions/setup-node@v4
         with:
@@ -71,22 +80,41 @@ jobs:
           java-version: "21"
       - uses: android-actions/setup-android@v4.0.4
       - run: npm install --no-audit --no-fund
-      - run: npm run build
+      - name: Start isolated API fixture for native integration smoke
+        run: |
+          set -Eeuo pipefail
+          node scripts/mobile-smoke-api.mjs > "$RUNNER_TEMP/vow-mobile-smoke-api.log" 2>&1 &
+          echo $! > "$RUNNER_TEMP/vow-mobile-smoke-api.pid"
+          ready=0
+          for attempt in $(seq 1 30); do
+            if curl --fail --silent http://127.0.0.1:4178/api/profiles/search >/dev/null; then
+              ready=1
+              break
+            fi
+            sleep 1
+          done
+          if [[ "$ready" -ne 1 ]]; then
+            cat "$RUNNER_TEMP/vow-mobile-smoke-api.log" >&2 || true
+            exit 1
+          fi
+      - name: Build native app against CI-only API fixture
+        run: npm run build -- --mode mobile-dev
       - name: Generate and sync Android project
         run: |
           npm run cap:ensure:android
           npx cap sync android
+          node scripts/configure-android-maven-mirror.mjs android
       - name: Build debug APK
         run: |
           cd android
           chmod +x gradlew
-          ./gradlew assembleDebug
+          bash ../scripts/gradle-build-with-retry.sh assembleDebug
       - name: Validate Android emulator smoke script
         run: bash -n scripts/android-emulator-smoke.sh
       - name: Install Android 15 emulator image
         run: |
-          yes | sdkmanager --licenses >/dev/null
-          sdkmanager "platform-tools" "emulator" "platforms;android-35" "system-images;android-35;default;x86_64"
+          bash scripts/android-sdkmanager-with-retry.sh --licenses < <(yes) >/dev/null
+          bash scripts/android-sdkmanager-with-retry.sh "platform-tools" "emulator" "platforms;android-35" "system-images;android-35;default;x86_64"
       - name: Grant runner access to hardware acceleration
         run: |
           set -Eeuo pipefail
@@ -133,6 +161,7 @@ jobs:
             tail -n 160 "$RUNNER_TEMP/android-emulator.log" >&2 || true
             exit 1
           fi
+          # Wait for the input and package services before running the app smoke test.
           services_ready=0
           for attempt in $(seq 1 60); do
             package_service="$(adb shell service check package 2>&1 || true)"
@@ -152,12 +181,16 @@ jobs:
           fi
       - name: Install, launch Vow and verify microphone permission
         run: bash scripts/android-emulator-smoke.sh
+      - name: Verify Android app reached the isolated API fixture
+        run: node scripts/assert-mobile-smoke-api.mjs
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: android-emulator-logcat-${{ github.sha }}
           path: |
             android-emulator-logcat.txt
+            android-emulator-screen.png
+            android-emulator-ui.xml
           if-no-files-found: ignore
           retention-days: 7
 
@@ -167,25 +200,52 @@ jobs:
     env:
       VOW_APP_LINK_HOST: ${{ vars.VOW_APP_LINK_HOST }}
       VITE_APP_LINK_HOST: ${{ vars.VOW_APP_LINK_HOST }}
-      VITE_API_BASE_URL: ${{ vars.VOW_API_BASE_URL }}
+      # CI-only fixture; no real Vow domain, credentials or user records.
+      VITE_API_BASE_URL: http://127.0.0.1:4178
+      VITE_ALLOW_INSECURE_API: 'true'
+      VOW_ALLOW_INSECURE_MOBILE_DEV: 'true'
     timeout-minutes: 50
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ github.sha }}
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
       - name: Verify exact checked-out commit
         env:
-          EXPECTED_SHA: ${{ github.sha }}
+          EXPECTED_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
         run: test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
       - uses: actions/setup-node@v4
         with:
           node-version: 22
       - run: npm install --no-audit --no-fund
-      - run: npm run build
+      - name: Start isolated API fixture for native integration smoke
+        run: |
+          set -Eeuo pipefail
+          node scripts/mobile-smoke-api.mjs > "$RUNNER_TEMP/vow-mobile-smoke-api.log" 2>&1 &
+          echo $! > "$RUNNER_TEMP/vow-mobile-smoke-api.pid"
+          ready=0
+          for attempt in $(seq 1 30); do
+            if curl --fail --silent http://127.0.0.1:4178/api/profiles/search >/dev/null; then
+              ready=1
+              break
+            fi
+            sleep 1
+          done
+          if [[ "$ready" -ne 1 ]]; then
+            cat "$RUNNER_TEMP/vow-mobile-smoke-api.log" >&2 || true
+            exit 1
+          fi
+      - name: Build native app against CI-only API fixture
+        run: npm run build -- --mode mobile-dev
       - name: Generate and sync iOS project
         run: |
           npm run cap:ensure:ios
           npx cap sync ios
+      - name: Clear stale SwiftPM binary artifact caches
+        run: |
+          rm -rf \
+            "$HOME/Library/Caches/org.swift.swiftpm/artifacts" \
+            "$HOME/Library/Developer/Xcode/DerivedData/SourcePackages/artifacts" \
+            "$RUNNER_TEMP/vow-source-packages"
       - name: Build iOS Simulator app
         run: |
           xcodebuild \
@@ -195,6 +255,7 @@ jobs:
             -configuration Debug \
             -destination 'generic/platform=iOS Simulator' \
             -derivedDataPath ios/build \
+            -clonedSourcePackagesDirPath "$RUNNER_TEMP/vow-source-packages" \
             build
       - name: Boot simulator, grant microphone permission and launch Vow
         run: |
@@ -213,6 +274,8 @@ jobs:
           xcrun simctl terminate "$DEVICE_ID" com.vow.app
           xcrun simctl launch "$DEVICE_ID" com.vow.app
           xcrun simctl spawn "$DEVICE_ID" launchctl list | grep -F com.vow.app
+      - name: Verify iOS app reached the isolated API fixture
+        run: node scripts/assert-mobile-smoke-api.mjs
       - name: Verify privacy manifest in simulator bundle
         run: |
           manifest="ios/build/Build/Products/Debug-iphonesimulator/App.app/PrivacyInfo.xcprivacy"

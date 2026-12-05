@@ -1,9 +1,12 @@
+import { assertPrivacyRecoveryAdmission } from './privacyRecoveryAdmissionGuard.js';
+assertPrivacyRecoveryAdmission();
 import 'dotenv/config';
-import { lstat, unlink } from 'node:fs/promises';
+import { unlink } from 'node:fs/promises';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import pg from 'pg';
 import { processPrivatePhotoPurgeBatch } from './photoPurge.js';
+import { ensurePrivateMediaStorageRoot } from './privateMediaStorage.js';
 
 const { Pool } = pg;
 
@@ -25,11 +28,11 @@ export async function runPrivatePhotoPurge({
     ssl: process.env.PGSSL === 'true' ? { rejectUnauthorized: true } : undefined
   });
   try {
-    const resolvedStorageRoot = path.resolve(storageRoot);
-    const rootInfo = await lstat(resolvedStorageRoot);
-    if (!rootInfo.isDirectory() || rootInfo.isSymbolicLink()) {
-      throw new Error('private photo storage root is not a real directory');
-    }
+    const resolvedStorageRoot = await ensurePrivateMediaStorageRoot(path.resolve(storageRoot), {
+      create: true,
+      mode: 0o700,
+      requireMount: process.env.PRIVATE_MEDIA_REQUIRE_MOUNT === 'true' || process.env.NODE_ENV === 'production'
+    });
     return await processPrivatePhotoPurgeBatch(pool, {
       storageRoot: resolvedStorageRoot,
       batchSize,

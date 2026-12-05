@@ -1,14 +1,18 @@
 import pg from 'pg';
+import { createHash } from 'node:crypto';
 import { resolvePrivacyRecoveryMappings } from './privacyRecoveryMapping.js';
 import { applyPrivateMediaPrivacyRecoveryEvent } from './privacyRecoveryMediaExecutor.js';
-import { assertPrivacyRecoveryRestoreTarget, assertPrivacyRecoveryRestoreTargetConfig } from './privacyRecoveryTargetGuard.js';
+import { assertPrivacyRecoveryReplayTarget, assertPrivacyRecoveryRestoreTargetConfig } from './privacyRecoveryTargetGuard.js';
 
 const { Pool } = pg;
-const SUPPORTED_MEDIA_EVENTS = new Set([
+const SUPPORTED_PRIVACY_EVENTS = new Set([
   'private_photo_erasure_requested',
   'voice_intro_erasure_requested',
   'voice_intro_consent_withdrawn',
-  'identity_l3_consent_withdrawn'
+  'identity_l3_consent_withdrawn',
+  'gift_address_draft_consent_withdrawn',
+  'gift_order_consent_withdrawn',
+  'ad_consent_revoked'
 ]);
 
 function assertIsolatedRestore(env) {
@@ -20,6 +24,15 @@ function assertIsolatedRestore(env) {
       env.PRIVACY_RECOVERY_LEDGER_PSEUDONYM_KEY.length < 32) {
     throw new Error('privacy_recovery_executor_pseudonym_key_required');
   }
+}
+
+function canonicalEventDigest(event) {
+  const canonical = [
+    String(event.sequence), event.event_id, String(event.schema_version), event.event_type,
+    String(event.subject_ref).toLowerCase(), event.resource_ref?.toLowerCase() ?? null,
+    new Date(event.occurred_at).toISOString(), new Date(event.received_at).toISOString()
+  ];
+  return createHash('sha256').update(JSON.stringify(canonical)).digest('hex');
 }
 
 function validateWatermarks(snapshotLedgerSequence, throughSequence) {
@@ -49,14 +62,19 @@ export async function runPrivateMediaPrivacyRecovery({
 
   const client = await pool.connect();
   let transactionOpen = false;
+  let commitAttempted = false;
+  let releaseError;
   let events;
   let mappings;
+  let replayReceipts = [];
   try {
-    await client.query('BEGIN TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY');
-    transactionOpen = true;
-    await assertPrivacyRecoveryRestoreTarget(client, env);
+    transactionOpen = true; // BEGIN may have reached PostgreSQL even if its acknowledgement is lost.
+    try { await client.query('BEGIN TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY'); }
+    catch (error) { releaseError = error; throw error; }
+    await assertPrivacyRecoveryReplayTarget(client, env);
     const staged = await client.query(
-      `SELECT ledger_sequence AS sequence, event_id, event_type, subject_ref, resource_ref
+      `SELECT ledger_sequence AS sequence, event_id, schema_version, event_type, subject_ref, resource_ref,
+                occurred_at, received_at
          FROM privacy_recovery_events
         WHERE ledger_sequence > $1 AND ledger_sequence <= $2
         ORDER BY ledger_sequence ASC`,
@@ -85,28 +103,99 @@ export async function runPrivateMediaPrivacyRecovery({
       photos: photos.rows || [],
       giftOrders: giftOrders.rows || []
     });
+    const unresolvedMappings = mappings.filter(mapping => mapping.status !== 'matched');
+    if (unresolvedMappings.length) {
+      const receipts = await client.query(
+        `SELECT ledger_sequence, event_id, event_digest, event_type
+           FROM privacy_recovery_replay_receipts
+          WHERE ledger_sequence = ANY($1::bigint[])
+             OR event_id = ANY($2::uuid[])
+          ORDER BY ledger_sequence`,
+        [
+          unresolvedMappings.map(mapping => Number(mapping.sequence)),
+          unresolvedMappings.map(mapping => mapping.eventId)
+        ]
+      );
+      replayReceipts = receipts.rows || [];
+    }
+    commitAttempted = true;
     await client.query('COMMIT');
     transactionOpen = false;
+    commitAttempted = false;
   } catch (error) {
-    if (transactionOpen) {
-      try { await client.query('ROLLBACK'); } catch { /* preserve original error */ }
+    if (commitAttempted || releaseError) releaseError ||= error;
+    else if (transactionOpen) {
+      try { await client.query('ROLLBACK'); }
+      catch (rollbackError) { releaseError = rollbackError; }
     }
     throw error;
   } finally {
-    client.release();
+    client.release(releaseError);
   }
 
   // Validate the entire ordered range before the first write. A supported
   // media event followed by an unsupported domain event must not partially
   // replay the prefix of a batch whose full domain semantics are unavailable.
-  const firstUnsupported = mappings.find(mapping => !SUPPORTED_MEDIA_EVENTS.has(mapping.eventType));
-  if (firstUnsupported) {
+  // Resolve every ambiguous/unmatched mapping before the first domain write.
+  // A missing resource is acceptable only when an immutable replay receipt
+  // proves this exact event was already committed and its resource removed.
+  const unresolvedMappings = mappings.filter(mapping => mapping.status !== 'matched');
+  let firstUnresolvedWithoutReceipt = null;
+  if (unresolvedMappings.length) {
+    if (replayReceipts.length > unresolvedMappings.length) {
+      throw new Error('privacy_recovery_replay_receipt_conflict');
+    }
+    const eventBySequence = new Map(events.map(event => [String(event.sequence), event]));
+    const unresolvedBySequence = new Map(
+      unresolvedMappings.map(mapping => [String(mapping.sequence), mapping])
+    );
+    const receiptBySequence = new Map();
+    for (const receipt of replayReceipts) {
+      const key = String(receipt.ledger_sequence);
+      const mapping = unresolvedBySequence.get(key);
+      if (!mapping || String(receipt.event_id) !== mapping.eventId || receiptBySequence.has(key)) {
+        throw new Error('privacy_recovery_replay_receipt_conflict');
+      }
+      receiptBySequence.set(key, receipt);
+    }
+    for (const mapping of unresolvedMappings) {
+      const event = eventBySequence.get(String(mapping.sequence));
+      const receipt = receiptBySequence.get(String(mapping.sequence));
+      if (!event) throw new Error('privacy_recovery_executor_sequence_range_incomplete');
+      if (!receipt) {
+        if (!firstUnresolvedWithoutReceipt ||
+            Number(mapping.sequence) < Number(firstUnresolvedWithoutReceipt.sequence)) {
+          firstUnresolvedWithoutReceipt = mapping;
+        }
+        continue;
+      }
+      if (String(receipt.event_id) !== mapping.eventId ||
+          receipt.event_type !== mapping.eventType ||
+          receipt.event_digest !== canonicalEventDigest(event)) {
+        throw new Error('privacy_recovery_replay_receipt_conflict');
+      }
+    }
+  }
+
+  // Report the earliest blocking event in ledger order, regardless of whether
+  // the blocker is an unsupported domain workflow or an unresolved mapping.
+  const firstUnsupported = mappings.find(mapping => !SUPPORTED_PRIVACY_EVENTS.has(mapping.eventType));
+  const blockers = [firstUnsupported, firstUnresolvedWithoutReceipt].filter(Boolean);
+  blockers.sort((left, right) => Number(left.sequence) - Number(right.sequence));
+  const firstBlocker = blockers[0];
+  if (firstBlocker) {
+    const unsupported = !SUPPORTED_PRIVACY_EVENTS.has(firstBlocker.eventType);
     return {
       complete: false,
       processedCount: 0,
       alreadyAppliedCount: 0,
-      blockedSequence: Number(firstUnsupported.sequence),
-      blockedEventType: firstUnsupported.eventType,
+      blockedSequence: Number(firstBlocker.sequence),
+      blockedEventType: firstBlocker.eventType,
+      blockedReason: unsupported
+        ? (firstBlocker.eventType === 'account_erasure_requested'
+          ? 'manual_reconciliation_required'
+          : 'unsupported_domain_workflow')
+        : 'mapping_' + firstBlocker.status,
       throughSequence
     };
   }

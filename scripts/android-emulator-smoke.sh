@@ -4,6 +4,9 @@ set -Eeuo pipefail
 LOG_FILE="android-emulator-logcat.txt"
 capture_logcat() {
   adb logcat -d -t 5000 > "$LOG_FILE" 2>/dev/null || true
+  # Keep a visual artifact alongside logcat so a foreground Activity with a
+  # blank WebView cannot be mistaken for a successfully rendered application.
+  adb exec-out screencap -p > android-emulator-screen.png 2>/dev/null || true
 }
 finish() {
   local status=$?
@@ -130,6 +133,105 @@ done
 if [[ "$activity_ready" -ne 1 ]]; then
   echo "Vow did not reach the resumed foreground state within 90 seconds" >&2
   adb shell dumpsys activity activities >&2 || true
+  exit 1
+fi
+
+# Foreground Activity alone only proves that Android launched the native shell.
+# Capacitor's splash screen can still cover a WebView that has not rendered yet.
+# Allow the native splash auto-hide and the bundled React app to finish startup,
+# then verify the process and foreground Activity again before collecting evidence.
+echo "Waiting for Capacitor splash dismissal and WebView first render"
+sleep 15
+app_pid="$(adb shell pidof com.vow.app | tr -d '\r')"
+if [[ -z "$app_pid" ]]; then
+  echo "Vow process exited before the WebView startup check" >&2
+  adb shell dumpsys activity activities >&2 || true
+  exit 1
+fi
+activity_state="$(adb shell dumpsys activity activities 2>&1 || true)"
+if ! grep -E 'ResumedActivity|topResumedActivity|mResumedActivity' <<< "$activity_state" | grep -Fq com.vow.app; then
+  echo "Vow left the foreground before the WebView startup check" >&2
+  printf '%s\n' "$activity_state" >&2
+  exit 1
+fi
+
+# Verify that the WebView has exposed rendered application controls to Android
+# accessibility, not merely that a native Activity/WebView container exists.
+# A splash-only or blank WebView has no populated app accessibility subtree.
+ui_ready=0
+for attempt in $(seq 1 30); do
+  if adb shell uiautomator dump /sdcard/vow-window.xml >/dev/null 2>&1; then
+    adb shell cat /sdcard/vow-window.xml | tr -d '\r' > android-emulator-ui.xml
+    if python3 - <<'PY'
+import xml.etree.ElementTree as ET
+root = ET.parse("android-emulator-ui.xml").getroot()
+nodes = [
+    node for node in root.iter("node")
+    if node.attrib.get("package") == "com.vow.app"
+    and (node.attrib.get("text", "").strip()
+         or node.attrib.get("content-desc", "").strip())
+]
+texts = [
+    value
+    for node in nodes
+    for value in (node.attrib.get("text", "").strip(),
+                  node.attrib.get("content-desc", "").strip())
+    if value
+]
+# A visible discovery heading is not enough: the native app must also complete
+# its API request against the isolated CI fixture, rather than render a
+# connection-error state while the shell remains alive.
+connection_failures = (
+    "Could not connect to the server.",
+    "Не удалось подключиться к серверу.",
+    "სერვერთან დაკავშირება ვერ მოხერხდა.",
+    "Could not search profiles. Check server configuration and migrations.",
+    "Не удалось выполнить поиск. Проверьте настройки сервера и применённые миграции.",
+)
+if any(marker in value for marker in connection_failures for value in texts):
+    raise SystemExit("Native app rendered an API transport or server error")
+expected_api_success = (
+    "No matching profiles yet. Try changing filters.",
+    "Подходящих анкет пока нет. Попробуйте изменить фильтры.",
+)
+if not any(marker in value for marker in expected_api_success for value in texts):
+    raise SystemExit("Native app did not render the successful empty response from the API fixture")
+# Native configuration and transport failures must never leak internal details
+# into the rendered accessibility tree or user-visible UI.
+forbidden_details = (
+    "mobile_api_base_url_not_configured",
+    "mobile_api_base_url_invalid",
+    "mobile_api_https_required",
+    "session_refresh_unavailable",
+    "internal_database_connection_failed",
+    "ECONNREFUSED",
+)
+if any(secret in value for secret in forbidden_details for value in texts):
+    raise SystemExit("Internal API/transport error leaked into rendered UI")
+# Require a real discovery-screen heading, not only the always-present
+# accessibility labels from the native shell's bottom navigation.
+expected_headings = {
+    "Registered accounts",
+    "Режим зарегистрированных аккаунтов",
+    "რეგისტრირებული ანგარიშები",
+}
+has_discovery_content = any(
+    heading in value
+    for heading in expected_headings
+    for value in texts
+)
+raise SystemExit(0 if len(nodes) >= 4 and has_discovery_content else 1)
+PY
+    then
+      ui_ready=1
+      break
+    fi
+  fi
+  sleep 2
+done
+if [[ "$ui_ready" -ne 1 ]]; then
+  echo "Vow native Activity is foreground, but its WebView did not expose a rendered app UI" >&2
+  cat android-emulator-ui.xml >&2 || true
   exit 1
 fi
 

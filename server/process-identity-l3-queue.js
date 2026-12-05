@@ -1,3 +1,5 @@
+import { assertPrivacyRecoveryAdmission } from './privacyRecoveryAdmissionGuard.js';
+assertPrivacyRecoveryAdmission();
 import 'dotenv/config';
 import { createHash, randomUUID } from 'node:crypto';
 import { pathToFileURL } from 'node:url';
@@ -6,7 +8,7 @@ import {
   IdentityL3MediaProcessingError,
   processIdentityL3Media
 } from './identityL3MediaProcessing.js';
-import { assertIdentityL3StorageReady, assertIdentityL3StorageRootReady, clearIdentityL3TemporaryFiles, deleteIdentityL3Object, openIdentityL3Stream, parseIdentityL3EncryptionKey, sweepIdentityL3OrphanObjects } from './identityL3Storage.js';
+import { assertIdentityL3StorageReady, assertIdentityL3StorageRootReady, clearIdentityL3TemporaryFiles, deleteIdentityL3Object, openIdentityL3Stream, parseIdentityL3EncryptionKeyring, sweepIdentityL3OrphanObjects } from './identityL3Storage.js';
 
 const { Pool } = pg;
 export const IDENTITY_L3_WORKER_LEASE_MS = 180_000;
@@ -91,6 +93,18 @@ async function beginWorkerTransaction(client) {
   }
 }
 
+
+async function commitWorkerTransaction(client) {
+  try {
+    await client.query('COMMIT');
+  } catch (error) {
+    // COMMIT may have succeeded even when its acknowledgement was lost.
+    // A later ROLLBACK cannot prove otherwise.
+    error.discardClient = true;
+    throw error;
+  }
+}
+
 async function rollbackWorkerTransaction(client, error) {
   try {
     await client.query('ROLLBACK');
@@ -136,9 +150,9 @@ export async function claimIdentityL3Submission(pool, {
   let discardConnection = false;
   try {
     const lockKey = `gift-safety-user:${selected.user_id}`;
+    lockAcquired = true; // acquisition may succeed even if its acknowledgement is lost.
     await client.query('SELECT pg_advisory_lock(hashtext($1))', [lockKey]);
-    lockAcquired = true;
-    await client.query('BEGIN');
+    await beginWorkerTransaction(client);
     transactionOpen = true;
 
     const active = await client.query(
@@ -146,7 +160,9 @@ export async function claimIdentityL3Submission(pool, {
       [selected.user_id]
     );
     if (!active.rowCount) {
-      await client.query('ROLLBACK');
+      const rollbackError = new Error('identity_l3_worker_rollback_failed');
+      await rollbackWorkerTransaction(client, rollbackError);
+      if (rollbackError.discardClient) throw rollbackError;
       transactionOpen = false;
       await releaseAccountLock(client, selected.user_id);
       lockAcquired = false;
@@ -173,7 +189,9 @@ export async function claimIdentityL3Submission(pool, {
     );
     const row = locked.rows[0];
     if (!row || !row.storage_object_key || !row.media_mime_type) {
-      await client.query('ROLLBACK');
+      const rollbackError = new Error('identity_l3_worker_rollback_failed');
+      await rollbackWorkerTransaction(client, rollbackError);
+      if (rollbackError.discardClient) throw rollbackError;
       transactionOpen = false;
       await releaseAccountLock(client, selected.user_id);
       lockAcquired = false;
@@ -203,7 +221,7 @@ export async function claimIdentityL3Submission(pool, {
         [row.id, row.user_id, IDENTITY_L3_WORKER_MAX_ATTEMPTS]
       );
       if (!exhausted.rowCount) throw new Error('identity_l3_worker_lease_lost');
-      await client.query('COMMIT');
+      await commitWorkerTransaction(client);
       transactionOpen = false;
       await releaseAccountLock(client, selected.user_id);
       lockAcquired = false;
@@ -227,18 +245,15 @@ export async function claimIdentityL3Submission(pool, {
                  processing_attempts, processing_lease_expires_at`,
       [row.id, leaseToken, leaseMs]
     );
-    await client.query('COMMIT');
+    await commitWorkerTransaction(client);
     transactionOpen = false;
     return { client, row: claimed.rows[0], leaseToken, lockKey };
   } catch (error) {
-    if (transactionOpen) {
-      try {
-        await client.query('ROLLBACK');
-        transactionOpen = false;
-      } catch (rollbackError) {
-        discardConnection = true;
-        error.rollbackError = rollbackError;
-      }
+    if (error?.discardClient) discardConnection = true;
+    if (transactionOpen && !discardConnection) {
+      if (!error?.discardClient) await rollbackWorkerTransaction(client, error);
+      transactionOpen = false;
+      if (error?.discardClient) discardConnection = true;
     }
     if (lockAcquired && !discardConnection) {
       try {
@@ -260,16 +275,20 @@ export async function claimIdentityL3Submission(pool, {
 export async function processClaimedIdentityL3Submission(pool, claim, {
   storageRoot = process.env.IDENTITY_L3_STORAGE_DIR,
   tempRoot = process.env.IDENTITY_L3_TEMP_DIR,
-  encryptionKey = process.env.IDENTITY_L3_ENCRYPTION_KEY,
+  encryptionKey = null,
   leaseMs = IDENTITY_L3_WORKER_LEASE_MS,
   heartbeatMs = IDENTITY_L3_WORKER_HEARTBEAT_MS,
   processMedia = processIdentityL3Media
 } = {}) {
   const { client, row, leaseToken } = claim;
-  if (!storageRoot || !tempRoot || !encryptionKey) {
+  if (!storageRoot || !tempRoot) {
     throw new Error('identity_l3_worker_storage_not_configured');
   }
-  const parsedKey = parseIdentityL3EncryptionKey(encryptionKey);
+  const parsedKey = encryptionKey === null || encryptionKey === undefined
+    ? parseIdentityL3EncryptionKeyring()
+    : typeof encryptionKey === 'string'
+      ? parseIdentityL3EncryptionKeyring({ legacyKeyValue: encryptionKey })
+      : encryptionKey;
   let heartbeatRunning = false;
   let leaseLost = false;
   const heartbeat = setInterval(async () => {
@@ -339,10 +358,10 @@ export async function processClaimedIdentityL3Submission(pool, claim, {
         [row.id, leaseToken, processingResult.durationSeconds]
       );
       if (!completed.rowCount) throw new Error('identity_l3_worker_lease_lost');
-      await client.query('COMMIT');
+      await commitWorkerTransaction(client);
       return { status: 'pending_review', durationSeconds: processingResult.durationSeconds };
     } catch (error) {
-      await rollbackWorkerTransaction(client, error);
+      if (!error?.discardClient) await rollbackWorkerTransaction(client, error);
       throw error;
     }
   }
@@ -370,10 +389,10 @@ export async function processClaimedIdentityL3Submission(pool, claim, {
       [row.id, leaseToken, terminal, retryDelay, errorCode]
     );
     if (!failed.rowCount) throw new Error('identity_l3_worker_lease_lost');
-    await client.query('COMMIT');
+    await commitWorkerTransaction(client);
     return { status: terminal ? 'failed' : 'retry_scheduled', errorCode, retryDelay };
   } catch (error) {
-    await rollbackWorkerTransaction(client, error);
+    if (!error?.discardClient) await rollbackWorkerTransaction(client, error);
     throw error;
   }
 }
@@ -407,19 +426,55 @@ export async function runIdentityL3WorkerOnce(pool, options = {}) {
 }
 
 
+export const IDENTITY_L3_ORPHAN_SWEEP_LOCK_KEY = 'identity-l3-orphan-sweep';
+
+/**
+ * Serialize the orphan inventory and filesystem deletion against every L3 upload.
+ * Upload transactions hold the matching shared transaction lock until their
+ * published object reference is committed or rolled back.
+ */
 export async function sweepIdentityL3Orphans(pool, {
   storageRoot = process.env.IDENTITY_L3_STORAGE_DIR,
   olderThanMs
 } = {}) {
   if (!storageRoot) throw Object.assign(new Error('l3_storage_root_missing'), { code: 'l3_storage_root_missing' });
-  const referenced = await pool.query(
-    'SELECT storage_object_key FROM identity_l3_submissions WHERE storage_object_key IS NOT NULL'
-  );
-  return sweepIdentityL3OrphanObjects({
-    root: storageRoot,
-    referencedObjectKeys: referenced.rows.map(row => row.storage_object_key),
-    ...(olderThanMs === undefined ? {} : { olderThanMs })
-  });
+  const client = await pool.connect();
+  let lockAcquired = false;
+  let releaseError;
+  try {
+    // A lost lock acknowledgement is handled by destroying this session below:
+    // PostgreSQL then releases any lock that may have been acquired.
+    await client.query('SELECT pg_advisory_lock(hashtext($1))', [IDENTITY_L3_ORPHAN_SWEEP_LOCK_KEY]);
+    lockAcquired = true;
+    const referenced = await client.query(
+      'SELECT storage_object_key FROM identity_l3_submissions WHERE storage_object_key IS NOT NULL'
+    );
+    return await sweepIdentityL3OrphanObjects({
+      root: storageRoot,
+      referencedObjectKeys: referenced.rows.map(row => row.storage_object_key),
+      ...(olderThanMs === undefined ? {} : { olderThanMs })
+    });
+  } catch (error) {
+    if (!lockAcquired) releaseError = error;
+    throw error;
+  } finally {
+    if (lockAcquired) {
+      try {
+        const unlocked = await client.query(
+          'SELECT pg_advisory_unlock(hashtext($1))',
+          [IDENTITY_L3_ORPHAN_SWEEP_LOCK_KEY]
+        );
+        if (unlocked.rows[0]?.pg_advisory_unlock !== true) {
+          throw new Error('identity_l3_orphan_sweep_lock_not_owned');
+        }
+      } catch (error) {
+        // Never return a session that may still own the exclusive sweep lock.
+        releaseError = error;
+      }
+    }
+    client.release(releaseError);
+    if (lockAcquired && releaseError) throw releaseError;
+  }
 }
 
 export const IDENTITY_L3_PURGE_MAX_ATTEMPTS = 5;
@@ -471,11 +526,11 @@ export async function runIdentityL3PurgeOnce(pool, {
   let transactionOpen = false;
   let discardError = null;
   try {
+    lockAcquired = true; // acquisition may succeed even if its acknowledgement is lost.
     await client.query('SELECT pg_advisory_lock(hashtext($1))', [
       `gift-safety-user:${selected.user_id}`
     ]);
-    lockAcquired = true;
-    await client.query('BEGIN');
+    await beginWorkerTransaction(client);
     transactionOpen = true;
     const locked = await client.query(
       `SELECT j.id, j.submission_id, j.user_id, j.attempts, j.status,
@@ -498,7 +553,9 @@ export async function runIdentityL3PurgeOnce(pool, {
     );
     const job = locked.rows[0];
     if (!job) {
-      await client.query('ROLLBACK');
+      const rollbackError = new Error('identity_l3_worker_rollback_failed');
+      await rollbackWorkerTransaction(client, rollbackError);
+      if (rollbackError.discardClient) throw rollbackError;
       transactionOpen = false;
       await releaseAccountLock(client, selected.user_id);
       lockAcquired = false;
@@ -527,7 +584,7 @@ export async function runIdentityL3PurgeOnce(pool, {
         [job.id, IDENTITY_L3_PURGE_MAX_ATTEMPTS]
       );
       if (!exhausted.rowCount) throw new Error('identity_l3_purge_lease_lost');
-      await client.query('COMMIT');
+      await commitWorkerTransaction(client);
       transactionOpen = false;
       return {
         processed: true,
@@ -546,7 +603,7 @@ export async function runIdentityL3PurgeOnce(pool, {
        WHERE id = $1`,
       [job.id, attempt, leaseToken, IDENTITY_L3_PURGE_LEASE_MS]
     );
-    await client.query('COMMIT');
+    await commitWorkerTransaction(client);
     transactionOpen = false;
 
     try {
@@ -555,7 +612,7 @@ export async function runIdentityL3PurgeOnce(pool, {
         await deleteObject({ objectKey: job.storage_object_key, root: storageRoot });
       }
 
-      await client.query('BEGIN');
+      await beginWorkerTransaction(client);
       transactionOpen = true;
       await client.query(
         "SELECT set_config('app.identity_l3_actor_user_id', '', true), set_config('app.identity_l3_reason_code', 'media_purged', true)"
@@ -599,18 +656,21 @@ export async function runIdentityL3PurgeOnce(pool, {
       // has been physically removed and the purge job is durably completed.
       // Active accounts keep their decision history after ordinary media expiry.
       await purgeDeletedAccountL3SubmissionMetadata(client, job.submission_id, job.user_id);
-      await client.query('COMMIT');
+      await commitWorkerTransaction(client);
       transactionOpen = false;
       return { processed: true, purgeJobId: job.id, status: 'completed' };
     } catch (error) {
-      if (transactionOpen) {
-        await client.query('ROLLBACK');
+      // BEGIN/COMMIT acknowledgement loss marks the session unusable. In
+      // particular, never issue ROLLBACK after an ambiguous completion COMMIT.
+      if (transactionOpen && !error?.discardClient) {
+        if (!error?.discardClient) await rollbackWorkerTransaction(client, error);
         transactionOpen = false;
       }
+      if (error?.discardClient) throw error;
       const code = safeErrorCode(error);
       const terminal = attempt >= IDENTITY_L3_PURGE_MAX_ATTEMPTS;
       const delay = terminal ? 0 : identityL3PurgeRetryDelayMs(attempt);
-      await client.query('BEGIN');
+      await beginWorkerTransaction(client);
       transactionOpen = true;
       await client.query(
         `UPDATE identity_l3_media_purge_jobs
@@ -620,7 +680,7 @@ export async function runIdentityL3PurgeOnce(pool, {
          WHERE id = $1 AND status = 'processing' AND lease_token = $2`,
         [job.id, leaseToken, terminal ? 'failed' : 'queued', delay, code]
       );
-      await client.query('COMMIT');
+      await commitWorkerTransaction(client);
       transactionOpen = false;
       const errorDiagnostic = typeof error?.message === 'string' &&
         /^[a-zA-Z0-9 _.:()'-]{1,180}$/.test(error.message)
@@ -634,14 +694,11 @@ export async function runIdentityL3PurgeOnce(pool, {
       };
     }
   } catch (error) {
-    if (transactionOpen) {
-      try {
-        await client.query('ROLLBACK');
-        transactionOpen = false;
-      } catch (rollbackError) {
-        error.rollbackError = rollbackError;
-        discardError = error;
-      }
+    if (error?.discardClient) discardError = error;
+    if (transactionOpen && !discardError) {
+      if (!error?.discardClient) await rollbackWorkerTransaction(client, error);
+      transactionOpen = false;
+      if (error?.discardClient) discardError = error;
     }
     throw error;
   } finally {
@@ -659,14 +716,18 @@ export async function runIdentityL3PurgeOnce(pool, {
 async function main() {
   const purgeOnly = process.argv.includes('--purge-only');
   if (!process.env.DATABASE_URL) throw new Error('DATABASE_URL is required for the identity L3 worker');
-  if (!process.env.IDENTITY_L3_STORAGE_DIR || (!purgeOnly && (!process.env.IDENTITY_L3_TEMP_DIR || !process.env.IDENTITY_L3_ENCRYPTION_KEY))) {
+  const hasL3EncryptionConfig = Boolean(
+    (process.env.IDENTITY_L3_ENCRYPTION_KEYRING && process.env.IDENTITY_L3_ACTIVE_KEY_ID) ||
+    process.env.IDENTITY_L3_ENCRYPTION_KEY
+  );
+  if (!process.env.IDENTITY_L3_STORAGE_DIR || (!purgeOnly && (!process.env.IDENTITY_L3_TEMP_DIR || !hasL3EncryptionConfig))) {
     throw new Error('identity L3 encrypted storage is not configured');
   }
   if (!purgeOnly) {
     await assertIdentityL3StorageReady({
       root: process.env.IDENTITY_L3_STORAGE_DIR,
       tempRoot: process.env.IDENTITY_L3_TEMP_DIR,
-      key: process.env.IDENTITY_L3_ENCRYPTION_KEY
+      key: parseIdentityL3EncryptionKeyring()
     });
     await clearIdentityL3TemporaryFiles({ root: process.env.IDENTITY_L3_TEMP_DIR });
   } else {

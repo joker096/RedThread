@@ -26,13 +26,15 @@ export async function releaseDiditSessionReservation(client, { userId, reservati
   const reservation = found.rows[0];
   if (!reservation) return false;
 
-  const deleted = await client.query(
-    `DELETE FROM identity_verification_session_reservations
-     WHERE id = $1 AND user_id = $2
-       AND status = 'reserved' AND provider_session_id IS NULL`,
+  const rejected = await client.query(
+    `UPDATE identity_verification_session_reservations
+        SET status = 'rejected', resolved_at = statement_timestamp()
+      WHERE id = $1 AND user_id = $2
+        AND status = 'reserved' AND provider_session_id IS NULL
+      RETURNING id`,
     [reservationId, userId]
   );
-  if (deleted.rowCount !== 1) return false;
+  if (rejected.rowCount !== 1) return false;
 
   if (reservation.environment === 'live') {
     const quota = await client.query(

@@ -1,11 +1,15 @@
+import { assertPrivacyRecoveryAdmission } from './privacyRecoveryAdmissionGuard.js';
+import { hasProviderVerificationDocumentsForUser } from './providerVerificationDocumentPurge.js';
+import { ensureDiditErasureJobForUser, hasDiditErasureJobForUser, hasUnpurgedIdentityProviderSessionsForUser } from './identityVerificationProviderPurge.js';
+assertPrivacyRecoveryAdmission();
 import 'dotenv/config';
-import { lstat, mkdir, readFile, unlink, writeFile } from 'node:fs/promises';
+import { lstat, readFile, unlink } from 'node:fs/promises';
 import { queuePrivatePhotoPurges } from './photoPurge.js';
 import { decryptVoiceIntro, encryptVoiceIntro, parseVoiceIntroEncryptionKeyring, persistVoiceIntroReview, queuePrivateVoiceIntroPurges, resolvePrivateVoiceIntroPath, validateVoiceIntro, ensurePrivateVoiceIntroStorageRoot } from './voiceIntroStorage.js';
 import { VOICE_INTRO_CONSENT_VERSION, isCurrentVoiceIntroConsentVersion } from './voiceIntroConsent.js';
 import { pipeline } from 'node:stream/promises';
 import path from 'node:path';
-import { randomBytes, randomUUID } from 'node:crypto';
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { validateAdEventPayload, classifyDuplicateAdEvent, hasExplicitAdConsent, evaluateAdEventFrequency, isAdEventCollectionEnabled } from './adEvents.js';
 import { evaluateAdCampaignEligibility, isCampaignCountryAllowed, resolveProfileCountryCode } from './adCampaignRegistry.js';
 import { AD_EVENT_FREQUENCY_COUNTS_SQL } from './adEventFrequencyQuery.js';
@@ -21,9 +25,12 @@ import { normalizeAdConsentPreferences, serializeAdConsentPreferences, hasAdCons
 import { derivePrivacyRecoveryOperationId, runAckGatedPrivacyRecoveryOperation, runAckGatedPrivacyRecoveryBatch } from './privacyRecoveryOperations.js';
 import { resumePendingPrivacyRecoveryLedgerAcks } from './privacyRecoveryAckResumer.js';
 import { consumeIdentityL3UploadCapability, IDENTITY_L3_CONSENT_NOTICE, IDENTITY_L3_CONSENT_VERSION, IdentityL3UploadTokenError, issueIdentityL3UploadCapability } from './identityL3UploadTokens.js';
-import { assertIdentityL3StorageReady, assertIdentityL3TemporaryStorageReady, clearIdentityL3TemporaryFiles, deleteIdentityL3Object, IDENTITY_L3_MAX_MEDIA_BYTES, IdentityL3StorageError, openIdentityL3Stream, parseIdentityL3EncryptionKey, storeIdentityL3Stream } from './identityL3Storage.js';
+import { assertIdentityL3StorageReady, assertIdentityL3TemporaryStorageReady, clearIdentityL3TemporaryFiles, deleteIdentityL3Object, IDENTITY_L3_MAX_MEDIA_BYTES, IdentityL3StorageError, openIdentityL3Stream, parseIdentityL3EncryptionKeyring, storeIdentityL3Stream } from './identityL3Storage.js';
 import { sanitizeProfileImage } from './photoSecurity.js';
-import { moderateProfilePhoto } from './photoModeration.js';
+import { cleanupPrivateMediaUploadAfterFailure } from './privateMediaUploadCleanup.js';
+import { acquirePrivateMediaObjectLock, releasePrivateMediaObjectLock } from './privateMediaObjectLock.js';
+import { ensurePrivateMediaStorageRoot, writePrivateMediaFileDurably } from './privateMediaStorage.js';
+import { moderateProfilePhoto, canModeratorViewPendingPhoto } from './photoModeration.js';
 import { createDiditSession, DiditSessionNotCreatedError, isDiditConfigured, isDiditStatus, projectDiditStatus, shouldApplyDiditStatusUpdate, verifyDiditWebhook, isDiditUuid } from './diditIdentity.js';
 import { canInteract as canIdentityInteract } from './identityAccessPolicy.js';
 import { DIDIT_FREE_MONTHLY_SESSION_LIMIT, releaseDiditSessionReservation } from './diditQuota.js';
@@ -35,6 +42,8 @@ import { verifyGoogleIdTokenClaims } from './googleIdToken.js';
 import { buildUserDataExport } from './userDataExport.js';
 import { screenProfilePrivate, screenTextPrivate } from './privacyScreening.js';
 import { withPooledTransaction, rollbackPooledTransaction } from './withPooledTransaction.js';
+import { isUnresolvedTimedPremiumWithoutProvider } from './paddleBilling.js';
+import { recordDiditSessionDuringErasure } from './diditErasureReservation.js';
 import { normalizeMatchMessageHistoryOptions, matchMessageHistoryOrder, toChronologicalMessageHistory } from './matchMessageHistory.js';
 import { FEMALE_FREE_DAILY_PROFILE_LIMIT, canCreateFemaleFreeMatch, hasFemalePremiumAccess, remainingFemaleDailyProfiles } from './femaleFreeTierPolicy.js';
 import rateLimit from 'express-rate-limit';
@@ -226,7 +235,7 @@ app.post('/api/paddle/checkout', validateRequestOrigin, requireSession, async (r
   }
   if (req.authUser.gender !== 'female') return res.status(403).json({ error: 'premium_checkout_not_available' });
 
-  const { isPremiumCheckoutBlocked } = await import('./paddleBilling.js');
+  const { isPremiumCheckoutBlocked, getPaddlePrice } = await import('./paddleBilling.js');
   if (isPremiumCheckoutBlocked(req.authUser)) {
     return res.status(409).json({ error: 'premium_already_active' });
   }
@@ -235,15 +244,31 @@ app.post('/api/paddle/checkout', validateRequestOrigin, requireSession, async (r
   const plans = {
     '1month': process.env.PADDLE_PRICE_ID_1MONTH,
     '3months': process.env.PADDLE_PRICE_ID_3MONTHS,
-    lifetime: process.env.PADDLE_PRICE_ID_LIFETIME
+    '12months': process.env.PADDLE_PRICE_ID_12MONTHS
   };
   const priceId = plans[plan];
   if (!priceId || !/^pri_[A-Za-z0-9]+$/.test(priceId)) return res.status(503).json({ error: 'paddle_price_not_configured' });
+  if (plan === '12months') {
+    try {
+      const providerPrice = await getPaddlePrice({
+        apiKey: process.env.PADDLE_API_KEY,
+        environment: process.env.PADDLE_ENVIRONMENT,
+        priceId
+      });
+      if (providerPrice.billingCycle !== null) {
+        return res.status(503).json({ error: 'paddle_12month_price_must_be_one_time' });
+      }
+    } catch (error) {
+      console.error('Paddle annual price verification failed:', error?.message || 'unknown_error');
+      return res.status(503).json({ error: 'paddle_12month_price_not_verified' });
+    }
+  }
 
   let client;
   let attemptStarted = false;
   let checkoutAttemptId = null;
   let providerTransactionId = null;
+  let providerRequestStarted = false;
   try {
     const {
       isPremiumCheckoutBlocked,
@@ -355,8 +380,12 @@ app.post('/api/paddle/checkout', validateRequestOrigin, requireSession, async (r
       await client.query('COMMIT');
       return res.status(409).json({ error: 'paddle_checkout_already_pending' });
     }
-    await client.query('COMMIT');
+    // Set this before sending COMMIT: a lost response can mean the durable
+    // creating attempt was committed even though this request sees an error.
+    // The catch path reconnects: it cancels this attempt if Paddle was never
+    // called, and requires reconciliation if a provider request may have run.
     attemptStarted = true;
+    await client.query('COMMIT');
 
     // Do not pin a database connection while waiting on Paddle's network API.
     // The durable creating attempt is already committed and webhook races are
@@ -364,6 +393,9 @@ app.post('/api/paddle/checkout', validateRequestOrigin, requireSession, async (r
     client.release();
     client = null;
 
+    // Paddle may have created a transaction once the request is sent, even if
+    // its response is lost or malformed; retain the attempt for reconciliation.
+    providerRequestStarted = true;
     const response = await fetch('https://sandbox-api.paddle.com/transactions', {
       method: 'POST',
       headers: {
@@ -527,10 +559,11 @@ app.post('/api/paddle/checkout', validateRequestOrigin, requireSession, async (r
         }
         await reconciliationClient.query(
           `UPDATE paddle_checkout_attempts
-           SET transaction_id = COALESCE(transaction_id, $3),
-               status = 'reconciliation_required', updated_at = NOW()
-           WHERE user_id = $1 AND attempt_id = $2 AND status = 'creating'`,
-          [req.authUser.id, checkoutAttemptId, providerTransactionId]
+            SET transaction_id = COALESCE(transaction_id, $3),
+                status = CASE WHEN $4::boolean THEN 'reconciliation_required' ELSE 'canceled' END,
+                updated_at = NOW()
+            WHERE user_id = $1 AND attempt_id = $2 AND status = 'creating'`,
+          [req.authUser.id, checkoutAttemptId, providerTransactionId, providerRequestStarted]
         );
       } catch {
         // Preserve the original checkout error; the attempt remains fail-closed.
@@ -673,7 +706,7 @@ app.get('/api/paddle/config', requireSession, (req, res) => {
   const plans = [
     { id: '1month', priceId: process.env.PADDLE_PRICE_ID_1MONTH || null, billing: 'month' },
     { id: '3months', priceId: process.env.PADDLE_PRICE_ID_3MONTHS || null, billing: 'quarter' },
-    { id: 'lifetime', priceId: process.env.PADDLE_PRICE_ID_LIFETIME || null, billing: 'one-time' }
+    { id: '12months', priceId: process.env.PADDLE_PRICE_ID_12MONTHS || null, billing: 'one-time' }
   ].filter(plan => plan.priceId && /^pri_[A-Za-z0-9]+$/.test(plan.priceId));
   return res.json({ configured: Boolean(process.env.PADDLE_API_KEY && process.env.PADDLE_WEBHOOK_SECRET && process.env.PADDLE_CLIENT_TOKEN && plans.length), environment: 'sandbox', clientToken: process.env.PADDLE_CLIENT_TOKEN, plans });
 });
@@ -708,7 +741,7 @@ const userDataExportLimiter = rateLimit({
 const profileActionLimiter = rateLimit({
   ...(pool ? { store: new PostgresRateLimitStore(pool, 'profile') } : {}),
   windowMs: 15 * 60 * 1000,
-  limit: 60,
+  limit: Math.max(1, Math.min(1000, Number.parseInt(process.env.PROFILE_ACTION_RATE_LIMIT || '60', 10) || 60)),
   standardHeaders: true,
   legacyHeaders: false,
   message: { error: 'too_many_profile_actions' }
@@ -1104,7 +1137,7 @@ async function femaleExposurePolicyChangedAtCommit(client, user, snapshot) {
 
 function requirePaidFeatures(req, res, next) {
   // Men retain the current free access model. Safety, account settings, and reports are never paywalled.
-  if (req.authUser.gender !== 'female' || req.authUser.premium_lifetime === true) return next();
+  if (req.authUser.gender !== 'female') return next();
   const trialEndsAt = req.authUser.female_trial_ends_at ? new Date(req.authUser.female_trial_ends_at).getTime() : 0;
   const premiumUntil = req.authUser.premium_until ? new Date(req.authUser.premium_until).getTime() : 0;
   const now = Date.now();
@@ -1257,7 +1290,6 @@ app.post('/api/auth/google', validateRequestOrigin, authLimiter, requireDatabase
   }
 
   let client;
-  let discardClientError = null;
   try {
     client = await pool.connect();
     await client.query('BEGIN');
@@ -1318,14 +1350,17 @@ app.post('/api/auth/google', validateRequestOrigin, authLimiter, requireDatabase
     });
   } catch (error) {
     if (client) {
-      try { await client.query('ROLLBACK'); }
-      catch (rollbackError) { error.rollbackError = rollbackError; discardClientError = error; }
+      // A failed COMMIT has an unknown outcome. ROLLBACK may succeed as a
+      // no-op after a committed transaction, so discard every client from this
+      // transaction error path rather than returning it to the pool.
+      client.release(error);
+      client = null;
     }
     if (error?.code === '23505') return res.status(409).json({ error: 'google_account_exists' });
     console.error('Google sign-in failed:', error?.message || 'unknown error');
     return res.status(500).json({ error: 'google_sign_in_failed' });
   } finally {
-    client?.release(discardClientError || undefined);
+    client?.release();
   }
 });
 
@@ -1966,6 +2001,8 @@ app.delete('/api/account', validateRequestOrigin, requireSession, async (req, re
   let checkoutLockAcquired = false;
   let safetyLockAcquired = false;
   let paddleSubscriptionCancellation = null;
+  let diditErasureStatus = 'not_required';
+  let diditErasureRequired = false;
   const checkoutLockKey = `paddle-checkout:${req.authUser.id}`;
   const safetyLockKey = `gift-safety-user:${req.authUser.id}`;
   try {
@@ -1976,8 +2013,8 @@ app.delete('/api/account', validateRequestOrigin, requireSession, async (req, re
     // the remote privacy Ledger ACK.
     checkoutLockAcquired = true;
     await client.query('SELECT pg_advisory_lock(hashtext($1))', [checkoutLockKey]);
+    safetyLockAcquired = true; // the lock may be granted even if its acknowledgement is lost.
     await client.query('SELECT pg_advisory_lock(hashtext($1))', [safetyLockKey]);
-    safetyLockAcquired = true;
 
     const account = await client.query(
       `SELECT u.password_hash, u.email, u.created_at::text AS account_created_at
@@ -2023,10 +2060,31 @@ app.delete('/api/account', validateRequestOrigin, requireSession, async (req, re
     if (l3MediaPreflight.rowCount) {
       return res.status(409).json({ error: 'identity_l3_media_purge_unavailable' });
     }
+    // Do not cancel Paddle or tombstone the account while a provider document
+    // still has an external-object locator but no durable physical-purge path.
+    if (await hasProviderVerificationDocumentsForUser(client, req.authUser.id)) {
+      return res.status(409).json({ error: 'provider_verification_document_purge_unavailable' });
+    }
+    const existingDiditErasure = await client.query(
+      'SELECT status FROM identity_verification_erasure_jobs WHERE vendor_data = $1',
+      [req.authUser.id]
+    );
+    if (existingDiditErasure.rowCount) {
+      diditErasureStatus = existingDiditErasure.rows[0].status;
+      diditErasureRequired = diditErasureStatus !== 'completed';
+    } else {
+      diditErasureRequired = await hasUnpurgedIdentityProviderSessionsForUser(client, req.authUser.id);
+    }
 
     const billingStateResult = await client.query(
       `SELECT paddle_customer_id, paddle_subscription_id, paddle_subscription_status,
-              premium_until, premium_lifetime, statement_timestamp() AS billing_snapshot_at
+              premium_until, premium_lifetime, statement_timestamp() AS billing_snapshot_at,
+              EXISTS (
+                SELECT 1 FROM paddle_fixed_term_entitlements AS term
+                WHERE term.user_id = users.id
+                  AND term.status = 'active'
+                  AND term.expires_at > statement_timestamp()
+              ) AS has_active_fixed_term_entitlement
        FROM users WHERE id = $1
          AND (status = 'active' OR (status = 'suspended' AND deletion_pending_at IS NOT NULL))`,
       [req.authUser.id]
@@ -2037,11 +2095,13 @@ app.delete('/api/account', validateRequestOrigin, requireSession, async (req, re
     const subscriptionStatus = String(billingState?.paddle_subscription_status || '').toLowerCase();
     const billingSnapshotTime = billingState?.billing_snapshot_at
       ? new Date(billingState.billing_snapshot_at).getTime() : Date.now();
-    const premiumUntilTime = billingState?.premium_until == null
-      ? null : new Date(billingState.premium_until).getTime();
-    const unresolvedTimedPremium = premiumUntilTime !== null &&
-      (!Number.isFinite(premiumUntilTime) || !Number.isFinite(billingSnapshotTime) ||
-        premiumUntilTime > billingSnapshotTime);
+    const hasActiveFixedTermEntitlement = billingState?.has_active_fixed_term_entitlement === true;
+    const unresolvedTimedPremium = isUnresolvedTimedPremiumWithoutProvider({
+      premiumUntil: billingState?.premium_until,
+      hasActiveFixedTermEntitlement,
+      subscriptionId,
+      now: billingSnapshotTime
+    });
 
     // A pending checkout must be canceled at Paddle before the account can be deleted.
     const checkoutAttemptResult = await client.query(
@@ -2093,7 +2153,7 @@ app.delete('/api/account', validateRequestOrigin, requireSession, async (req, re
           // A completed recurring transaction is not safe to delete around until
           // subscription.created has linked its exact provider subscription ID.
           // A stale prior subscription ID must not make this check pass.
-          if (checkoutAttempt.plan !== 'lifetime') {
+          if (!['lifetime', '12months'].includes(checkoutAttempt.plan)) {
             return res.status(409).json({ error: 'paddle_checkout_processing' });
           }
         } else {
@@ -2108,11 +2168,11 @@ app.delete('/api/account', validateRequestOrigin, requireSession, async (req, re
         console.error('Paddle checkout cancellation before account deletion failed:', error?.message || 'unknown error');
         return res.status(502).json({ error: 'paddle_checkout_cancellation_failed' });
       }
-    } else if (checkoutAttempt?.status === 'completed' && checkoutAttempt.plan !== 'lifetime') {
+    } else if (checkoutAttempt?.status === 'completed' && !['lifetime', '12months'].includes(checkoutAttempt.plan)) {
       // completed means transaction confirmed, but the subscription lifecycle
       // webhook has not yet durably linked the new subscription to this account.
       return res.status(409).json({ error: 'paddle_checkout_processing' });
-    } else if (checkoutAttempt?.status === 'linked' && checkoutAttempt.plan !== 'lifetime' && !subscriptionId) {
+    } else if (checkoutAttempt?.status === 'linked' && !['lifetime', '12months'].includes(checkoutAttempt.plan) && !subscriptionId) {
       return res.status(409).json({ error: 'paddle_subscription_reconciliation_required' });
     }
 
@@ -2139,7 +2199,7 @@ app.delete('/api/account', validateRequestOrigin, requireSession, async (req, re
       }
     } else if (!subscriptionId && (
       (subscriptionStatus && !['canceled', 'completed'].includes(subscriptionStatus)) ||
-      (billingState?.premium_lifetime !== true && unresolvedTimedPremium)
+      unresolvedTimedPremium
     )) {
       // An unresolved provider status or timed Premium without its provider ID
       // cannot be safely canceled; never delete the account and leave renewal behind.
@@ -2182,6 +2242,31 @@ app.delete('/api/account', validateRequestOrigin, requireSession, async (req, re
       return res.status(409).json({ error: 'account_deletion_identity_changed_retry' });
     }
 
+    // Only start external Didit erasure after recurring billing is canceled
+    // and the account is suspended. The per-account lock is still held, so no
+    // new Didit reservation can slip between this queue insert and lock release.
+    if (diditErasureRequired && diditErasureStatus === 'not_required') {
+      const diditErasure = await ensureDiditErasureJobForUser(client, req.authUser.id);
+      diditErasureStatus = diditErasure.status;
+    }
+
+    // Paddle cancellation is completed before a provider-erasure wait. Keep
+    // the account suspended and deletion-pending while Didit finishes, then
+    // allow only this exact DELETE route to retry the same lifecycle.
+    if (['queued', 'processing', 'review'].includes(diditErasureStatus)) {
+      await client.query('SELECT pg_advisory_unlock(hashtext($1))', [safetyLockKey]);
+      safetyLockAcquired = false;
+      await client.query('SELECT pg_advisory_unlock(hashtext($1))', [checkoutLockKey]);
+      checkoutLockAcquired = false;
+      client.release();
+      client = null;
+      return res.status(409).json({
+        error: diditErasureStatus === 'review'
+          ? 'identity_verification_provider_purge_review_required'
+          : 'identity_verification_provider_purge_pending'
+      });
+    }
+
     // The external Ledger ACK must not be awaited while either session-level
     // advisory lock is held. Paddle reconciliation above is complete; release
     // both locks, then reacquire transaction-scoped locks and revalidate every
@@ -2214,7 +2299,13 @@ app.delete('/api/account', validateRequestOrigin, requireSession, async (req, re
 
         const currentAccount = await transactionClient.query(
           `SELECT email, status, deletion_pending_at, created_at::text AS account_created_at,
-                  paddle_subscription_id, paddle_subscription_status, premium_until, premium_lifetime
+                  paddle_subscription_id, paddle_subscription_status, premium_until, premium_lifetime,
+                  EXISTS (
+                    SELECT 1 FROM paddle_fixed_term_entitlements AS term
+                    WHERE term.user_id = users.id
+                      AND term.status = 'active'
+                      AND term.expires_at > statement_timestamp()
+                  ) AS has_active_fixed_term_entitlement
              FROM users
             WHERE id = $1
             FOR UPDATE`,
@@ -2235,8 +2326,8 @@ app.delete('/api/account', validateRequestOrigin, requireSession, async (req, re
             WHERE user_id = $1
               AND (
                 status IN ('creating', 'pending', 'reconciliation_required')
-                OR (status = 'completed' AND plan <> 'lifetime')
-                OR (status = 'linked' AND plan <> 'lifetime' AND NOT EXISTS (
+                OR (status = 'completed' AND plan NOT IN ('lifetime', '12months'))
+                OR (status = 'linked' AND plan NOT IN ('lifetime', '12months') AND NOT EXISTS (
                   SELECT 1 FROM users u
                    WHERE u.id = $1 AND u.paddle_subscription_id IS NOT NULL
                 ))
@@ -2248,16 +2339,37 @@ app.delete('/api/account', validateRequestOrigin, requireSession, async (req, re
           throw new Error('account_deletion_billing_state_changed_retry');
         }
         const currentSubscriptionStatus = String(current.paddle_subscription_status || '').toLowerCase();
-        const currentPremiumUntil = current.premium_until == null
-          ? null : new Date(current.premium_until).getTime();
+        const unresolvedTimedPremiumWithoutProvider = isUnresolvedTimedPremiumWithoutProvider({
+          premiumUntil: current.premium_until,
+          hasActiveFixedTermEntitlement: current.has_active_fixed_term_entitlement === true,
+          subscriptionId: current.paddle_subscription_id,
+          now: Date.now()
+        });
         if ((current.paddle_subscription_id &&
               !['canceled', 'completed'].includes(currentSubscriptionStatus)) ||
             (currentSubscriptionStatus && !['canceled', 'completed'].includes(currentSubscriptionStatus)) ||
-            (current.premium_lifetime !== true && currentPremiumUntil !== null &&
-              (!Number.isFinite(currentPremiumUntil) || currentPremiumUntil > Date.now()))) {
+            unresolvedTimedPremiumWithoutProvider) {
           throw new Error('account_deletion_billing_state_changed_retry');
         }
 
+        // Recheck after locking the account row: provider/document inserts
+        // must not race the destructive ACK-gated transaction.
+        if (await hasProviderVerificationDocumentsForUser(transactionClient, req.authUser.id)) {
+          throw new Error('provider_verification_document_purge_unavailable');
+        }
+        const diditErasureState = await transactionClient.query(
+          'SELECT status FROM identity_verification_erasure_jobs WHERE vendor_data = $1',
+          [req.authUser.id]
+        );
+        if (diditErasureState.rows[0]?.status === 'review') {
+          throw new Error('identity_verification_provider_purge_review_required');
+        }
+        if (['queued', 'processing'].includes(diditErasureState.rows[0]?.status)) {
+          throw new Error('identity_verification_provider_purge_pending');
+        }
+        if (await hasUnpurgedIdentityProviderSessionsForUser(transactionClient, req.authUser.id)) {
+          throw new Error('identity_verification_provider_purge_unavailable');
+        }
         const l3Media = await transactionClient.query(
           'SELECT id FROM identity_l3_submissions WHERE user_id = $1 AND storage_object_key IS NOT NULL FOR UPDATE',
           [req.authUser.id]
@@ -2281,7 +2393,7 @@ app.delete('/api/account', validateRequestOrigin, requireSession, async (req, re
         await transactionClient.query('DELETE FROM sessions WHERE user_id = $1', [req.authUser.id]);
         await transactionClient.query('DELETE FROM relationship_assessments WHERE user_id = $1', [req.authUser.id]);
         await transactionClient.query('DELETE FROM identity_verification_consents WHERE user_id = $1', [req.authUser.id]);
-        await transactionClient.query('DELETE FROM identity_verification_session_reservations WHERE user_id = $1', [req.authUser.id]);
+        // Keep provider-session reservation receipts as non-PII erasure evidence.
         await transactionClient.query('DELETE FROM identity_verification_events WHERE user_id = $1', [req.authUser.id]);
         await transactionClient.query('DELETE FROM identity_verifications WHERE user_id = $1', [req.authUser.id]);
         await transactionClient.query('DELETE FROM likes WHERE sender_id = $1 OR target_id = $1', [req.authUser.id]);
@@ -2355,7 +2467,11 @@ app.delete('/api/account', validateRequestOrigin, requireSession, async (req, re
     if ([
       'account_deletion_identity_changed_retry',
       'account_deletion_billing_state_changed_retry',
-      'identity_l3_media_purge_unavailable'
+      'identity_l3_media_purge_unavailable',
+      'provider_verification_document_purge_unavailable',
+      'identity_verification_provider_purge_pending',
+      'identity_verification_provider_purge_review_required',
+      'identity_verification_provider_purge_unavailable'
     ].includes(error?.message)) {
       return res.status(409).json({ error: error.message });
     }
@@ -2401,12 +2517,12 @@ app.get('/api/billing/status', requireSession, async (req, res) => {
     const now = Date.now();
     const isTrialActive = user.gender === 'female' && trialEndsAt && trialEndsAt.getTime() > now;
     const hasTimedPremium = premiumUntil && premiumUntil.getTime() > now;
-    const hasPremium = Boolean(user.premium_lifetime || hasTimedPremium);
+    const hasPremium = Boolean(hasTimedPremium);
     const paddlePlans = process.env.PADDLE_ENVIRONMENT === 'sandbox' && process.env.PADDLE_CLIENT_TOKEN?.startsWith('test_')
       ? [
           ...(process.env.PADDLE_PRICE_ID_1MONTH ? ['1month'] : []),
           ...(process.env.PADDLE_PRICE_ID_3MONTHS ? ['3months'] : []),
-          ...(process.env.PADDLE_PRICE_ID_LIFETIME ? ['lifetime'] : [])
+          ...(process.env.PADDLE_PRICE_ID_12MONTHS ? ['12months'] : [])
         ]
       : [];
     const paymentConfigured = Boolean(
@@ -2421,8 +2537,8 @@ app.get('/api/billing/status', requireSession, async (req, res) => {
       : 'Paddle Sandbox is not fully configured. No payment will be collected until its sandbox credentials and price IDs are configured.';
     return res.json({
       gender: user.gender, trialEndsAt: trialEndsAt?.toISOString() || null,
-      premiumUntil: user.premium_lifetime ? null : premiumUntil?.toISOString() || null,
-      premiumLifetime: Boolean(user.premium_lifetime),
+      premiumUntil: premiumUntil?.toISOString() || null,
+      premiumLifetime: false,
       access: user.gender !== 'female' || isTrialActive || hasPremium ? 'full' : 'premium_required',
       trialActive: Boolean(isTrialActive), premiumActive: hasPremium,
       billingManageable: Boolean(user.paddle_customer_id),
@@ -2563,7 +2679,6 @@ app.get('/api/profiles/search', requireSession, async (req, res) => {
            AND issued.profile_user_id = p.user_id
            AND issued.exposure_date = $12::date
            AND quota_actor.status = 'active'
-           AND quota_actor.premium_lifetime IS NOT TRUE
            AND COALESCE(quota_actor.premium_until <= statement_timestamp(), TRUE)
            AND COALESCE(quota_actor.female_trial_ends_at <= statement_timestamp(), TRUE)
        ) THEN 0 ELSE 1 END,
@@ -2774,9 +2889,13 @@ app.post('/api/photos', validateRequestOrigin, requireSession, profileActionLimi
     }
     return res.status(422).json({ error: 'photo_rejected_by_automated_review' });
   }
-  let client, fileWritten=false;
+  let client, fileWriteCompleted=false, commitAttempted=false, uploadLockHeld=false;
+  const uploadLockKey = 'private-media-upload:private_photo:' + id;
   try {
-    client=await pool.connect(); await client.query('BEGIN');
+    client=await pool.connect();
+    uploadLockHeld = true; // acquisition acknowledgement can be lost after the server grants the lock.
+    await acquirePrivateMediaObjectLock(client, 'private_photo', id);
+    await client.query('BEGIN');
     // Serialize uploads with account deletion and reject requests authenticated
     // before deletion that only reach this transaction after the account closes.
     await acquireGiftSafetyUserLocks(client, req.authUser.id);
@@ -2789,19 +2908,38 @@ app.post('/api/photos', validateRequestOrigin, requireSession, profileActionLimi
     );
     if(!profile.rows[0]){await client.query('ROLLBACK');return res.status(404).json({error:'profile_not_found'});}
     if((profile.rows[0].photo_urls||[]).length>=6){await client.query('ROLLBACK');return res.status(400).json({error:'photo_limit_reached'});}
-    await mkdir(photoStorageDir,{recursive:true,mode:0o700});
-    await writeFile(filePath,clean.buffer,{flag:'wx',mode:0o600}); fileWritten=true;
+    const photoRoot = await ensurePrivateMediaStorageRoot(photoStorageDir, { create: true });
+    await writePrivateMediaFileDurably({
+      filePath, storageRoot: photoRoot, mediaKind: 'private_photo', bytes: clean.buffer
+    });
+    // Only claim ownership after O_EXCL publication succeeds. If the helper
+    // rejects EEXIST, outer rollback must never unlink the pre-existing object.
+    fileWriteCompleted = true;
     await client.query('INSERT INTO photo_assets (id,user_id,storage_path,mime_type,byte_size,width,height,review_status) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)',[id,req.authUser.id,filePath,clean.mimeType,clean.buffer.length,clean.width,clean.height,moderation.status]);
     if (moderation.status === 'approved') await client.query('INSERT INTO moderation_audit_log (action,target_type,target_id,reason,details) VALUES ($1,$2,$3,$4,$5::jsonb)', ['photo_ai_approved', 'photo', id, moderation.reason, JSON.stringify({ userId: req.authUser.id, engine: moderation.engine, confidence: moderation.confidence, flags: moderation.flags })]);
     await client.query("UPDATE profiles SET photo_urls=COALESCE(photo_urls,'{}') || ARRAY[$2]::text[],updated_at=statement_timestamp() WHERE user_id=$1",[req.authUser.id,photoUrl]);
+    commitAttempted = true;
     await client.query('COMMIT');
     return res.status(201).json({photoUrl,mimeType:clean.mimeType,width:clean.width,height:clean.height,reviewStatus:moderation.status,moderationEngine:moderation.engine});
   } catch(error) {
     if (client && !await rollbackPooledTransaction(client)) client = null;
-    if(fileWritten) await unlink(filePath).catch(()=>{});
+    const cleanup = await cleanupPrivateMediaUploadAfterFailure({
+      fileWriteCompleted, commitAttempted, filePath, unlinkFile: unlink
+    });
+    if (cleanup === 'retained_commit_outcome_unknown') {
+      console.warn('Photo upload file retained for operator orphan reconciliation');
+    } else if (cleanup === 'cleanup_failed') {
+      console.error('Photo upload rollback cleanup failed');
+    }
     console.error('Photo upload failed:',error?.message||'unknown error');
     return res.status(500).json({error:'photo_upload_failed'});
-  } finally { client?.release(); }
+  } finally {
+    if (client && uploadLockHeld) {
+      try { await releasePrivateMediaObjectLock(client, uploadLockKey); }
+      catch (error) { client.release(error); client = null; }
+    }
+    client?.release();
+  }
 });
 
 app.put('/api/profiles/me/voice-intro', validateRequestOrigin, requireSession, profileActionLimiter,
@@ -2826,9 +2964,14 @@ app.put('/api/profiles/me/voice-intro', validateRequestOrigin, requireSession, p
     const filePath = path.join(voiceIntroStorageDir, id + '.enc');
     const encrypted = encryptVoiceIntro(req.body, key);
     let client;
-    let fileWritten = false;
+    let fileWriteCompleted = false;
+    let commitAttempted = false;
+    let uploadLockHeld = false;
+    const uploadLockKey = 'private-media-upload:private_voice_intro:' + id;
     try {
       client = await pool.connect();
+      uploadLockHeld = true; // acquisition acknowledgement can be lost after the server grants the lock.
+      await acquirePrivateMediaObjectLock(client, 'private_voice_intro', id);
       await client.query('BEGIN');
       await acquireGiftSafetyUserLocks(client, req.authUser.id);
       const profile = await client.query(
@@ -2862,8 +3005,12 @@ app.put('/api/profiles/me/voice-intro', validateRequestOrigin, requireSession, p
         [req.authUser.id]
       );
       await ensurePrivateVoiceIntroStorageDirectory();
-      await writeFile(filePath, encrypted, { flag: 'wx', mode: 0o600 });
-      fileWritten = true;
+      await writePrivateMediaFileDurably({
+        filePath, storageRoot: voiceIntroStorageDir, mediaKind: 'private_voice_intro', bytes: encrypted
+      });
+      // The helper owns partial-write cleanup; outer cleanup owns only a file
+      // whose exclusive durable publication returned successfully.
+      fileWriteCompleted = true;
       if (previous.rows[0]?.storage_path) {
         await queuePrivateVoiceIntroPurges(client, [previous.rows[0].storage_path]);
       }
@@ -2879,14 +3026,26 @@ app.put('/api/profiles/me/voice-intro', validateRequestOrigin, requireSession, p
            created_at = statement_timestamp(), updated_at = statement_timestamp()`,
         [id, req.authUser.id, filePath, media.mimeType, media.byteSize, media.durationMs]
       );
+      commitAttempted = true;
       await client.query('COMMIT');
       return res.status(201).json({ voiceIntro: { id, status: 'pending', durationMs: media.durationMs } });
     } catch (error) {
       if (client && !await rollbackPooledTransaction(client)) client = null;
-      if (fileWritten) await unlink(filePath).catch(() => {});
+      const cleanup = await cleanupPrivateMediaUploadAfterFailure({
+        fileWriteCompleted, commitAttempted, filePath, unlinkFile: unlink
+      });
+      if (cleanup === 'retained_commit_outcome_unknown') {
+        console.warn('Voice intro upload file retained for operator orphan reconciliation');
+      } else if (cleanup === 'cleanup_failed') {
+        console.error('Voice intro upload rollback cleanup failed');
+      }
       console.error('Voice intro upload failed:', error?.message || 'unknown error');
       return res.status(500).json({ error: 'voice_intro_upload_failed' });
     } finally {
+      if (client && uploadLockHeld) {
+        try { await releasePrivateMediaObjectLock(client, uploadLockKey); }
+        catch (error) { client.release(error); client = null; }
+      }
       client?.release();
     }
   });
@@ -3077,6 +3236,10 @@ app.delete('/api/profiles/me/voice-intro', validateRequestOrigin, requireSession
     if (error?.message === 'account_not_active') {
       return res.status(401).json({ error: 'account_not_active' });
     }
+    if (error?.message === 'identity_l3_consent_lifecycle_missing_reconciliation_required') {
+      console.error('L3 consent withdrawal requires lifecycle reconciliation:', error.message);
+      return res.status(503).json({ error: 'identity_l3_consent_lifecycle_reconciliation_required' });
+    }
     if (String(error?.message || '').startsWith('privacy_recovery_ledger_') ||
         String(error?.message || '').startsWith('privacy_recovery_operation_')) {
       console.error('Privacy recovery ledger rejected voice intro erasure:', error?.message || 'unknown error');
@@ -3203,30 +3366,50 @@ app.get('/api/photos/:photoId', requireSession, async (req,res) => {
   try {
     client = await pool.connect();
     await client.query('BEGIN');
-    const owner = await client.query('SELECT user_id FROM photo_assets WHERE id = $1', [req.params.photoId]);
+    const owner = await client.query('SELECT user_id, review_status FROM photo_assets WHERE id = $1', [req.params.photoId]);
     if (!owner.rowCount) {
       await client.query('ROLLBACK');
       return res.status(404).end();
     }
-    // Serialize the complete private-file read with account deletion and
-    // pair blocking. Keep the transaction open until bytes are loaded so a
-    // deletion cannot unlink the file between authorization and readFile().
-    await acquireGiftSafetyUserLocks(client, req.authUser.id, owner.rows[0].user_id);
+    // Serialize authorization, audit and the complete private-file read with
+    // account deletion and pair blocking. Keep the transaction open until the
+    // bytes are loaded so deletion cannot unlink the file after authorization.
+    const ownerId = owner.rows[0].user_id;
+    await acquireGiftSafetyUserLocks(client, req.authUser.id, ownerId);
+    const viewer = await client.query(
+      "SELECT role FROM users WHERE id = $1 AND status = 'active' FOR SHARE",
+      [req.authUser.id]
+    );
+    if (!viewer.rows[0]) {
+      await client.query('ROLLBACK');
+      return res.status(401).end();
+    }
+    const moderatorAccess = canModeratorViewPendingPhoto({
+      role: viewer.rows[0].role,
+      viewerId: req.authUser.id,
+      ownerId,
+      reviewStatus: owner.rows[0].review_status
+    });
     const result=await client.query(
       `SELECT a.storage_path AS "storagePath",a.mime_type AS "mimeType"
        FROM photo_assets a JOIN profiles p ON p.user_id=a.user_id JOIN users u ON u.id=a.user_id
-       JOIN users viewer ON viewer.id=$2 AND viewer.status='active'
        WHERE a.id=$1 AND u.status='active'
          AND ('/api/photos/' || a.id::text)=ANY(COALESCE(p.photo_urls,'{}'))
-         AND (a.user_id=$2 OR ($3::boolean AND a.review_status IN ('pending','approved','rejected')) OR (a.review_status='approved' AND p.is_visible=TRUE AND (p.gender <> 'male' OR EXISTS (SELECT 1 FROM identity_verifications iv WHERE iv.user_id = p.user_id AND iv.provider = 'didit' AND iv.status = 'verified' AND iv.provider_environment = 'live') AND identity_l3_has_active_approval(p.user_id)) AND NOT EXISTS (
+         AND (a.user_id=$2 OR ($3::boolean AND a.review_status='pending') OR (a.review_status='approved' AND p.is_visible=TRUE AND (p.gender <> 'male' OR EXISTS (SELECT 1 FROM identity_verifications iv WHERE iv.user_id = p.user_id AND iv.provider = 'didit' AND iv.status = 'verified' AND iv.provider_environment = 'live') AND identity_l3_has_active_approval(p.user_id)) AND NOT EXISTS (
            SELECT 1 FROM user_blocks b WHERE (b.blocker_id=$2 AND b.blocked_id=a.user_id) OR (b.blocker_id=a.user_id AND b.blocked_id=$2)
          ))) LIMIT 1`,
-      [req.params.photoId,req.authUser.id,['admin','moderator'].includes(req.authUser.role)]
+      [req.params.photoId,req.authUser.id,moderatorAccess]
     );
     const asset=result.rows[0];
     if(!asset) {
       await client.query('ROLLBACK');
       return res.status(404).end();
+    }
+    if (moderatorAccess) {
+      await client.query(
+        'INSERT INTO moderation_audit_log (moderator_id, action, target_type, target_id, details) VALUES ($1, $2, $3, $4, $5::jsonb)',
+        [req.authUser.id, 'photo_media_viewed', 'photo_asset', req.params.photoId, JSON.stringify({ userId: ownerId })]
+      );
     }
     const bytes=await readFile(asset.storagePath);
     await client.query('COMMIT');
@@ -3321,6 +3504,9 @@ app.post('/api/identity/didit/session', validateRequestOrigin, requireSession, p
         [req.authUser.id]
       );
       if (!account.rowCount) return { kind: 'inactive' };
+      if (await hasDiditErasureJobForUser(client, req.authUser.id)) {
+        return { kind: 'erasure_pending' };
+      }
       const current = await client.query(
         'SELECT status, provider_status, provider_session_id FROM identity_verifications WHERE user_id = $1 FOR UPDATE',
         [req.authUser.id]
@@ -3370,6 +3556,7 @@ app.post('/api/identity/didit/session', validateRequestOrigin, requireSession, p
     if (reservation.kind === 'inactive') return res.status(401).json({ error: 'account_not_active' });
     if (reservation.kind === 'verified') return res.status(409).json({ error: 'identity_already_verified' });
     if (reservation.kind === 'in_progress') return res.status(409).json({ error: 'identity_verification_in_progress' });
+    if (reservation.kind === 'erasure_pending') return res.status(409).json({ error: 'identity_verification_provider_purge_pending' });
     if (reservation.kind === 'quota') return res.status(429).json({ error: 'didit_monthly_free_quota_reached', monthlyLimit: DIDIT_FREE_MONTHLY_SESSION_LIMIT });
 
     // An ambiguous timeout deliberately keeps the reservation, preventing a retry
@@ -3381,9 +3568,25 @@ app.post('/api/identity/didit/session', validateRequestOrigin, requireSession, p
         "SELECT id FROM users WHERE id = $1 AND status = 'active' FOR SHARE",
         [req.authUser.id]
       );
+      const erasureJob = await client.query(
+        'SELECT status FROM identity_verification_erasure_jobs WHERE vendor_data = $1',
+        [req.authUser.id]
+      );
+      if (erasureJob.rowCount) {
+        // The provider create call may have completed after account erasure
+        // started. Preserve its opaque session locator before reopening a
+        // completed erasure generation; never restore a live identity link.
+        await recordDiditSessionDuringErasure(client, {
+          reservationId: reservation.id,
+          userId: req.authUser.id,
+          environment: session.environment,
+          sessionId: session.sessionId
+        });
+        return 'erasure_pending';
+      }
       if (!account.rowCount) return 'inactive';
       const reserved = await client.query(
-        "UPDATE identity_verification_session_reservations SET provider_session_id = $2, status = 'created' WHERE id = $1 AND user_id = $3 AND environment = $4 AND status = 'reserved' RETURNING id",
+        "UPDATE identity_verification_session_reservations SET provider_session_id = $2, status = 'created', provider_confirmed_at = statement_timestamp() WHERE id = $1 AND user_id = $3 AND environment = $4 AND status = 'reserved' RETURNING id",
         [reservation.id, session.sessionId, req.authUser.id, session.environment]
       );
       if (!reserved.rowCount) return 'reservation_lost';
@@ -3394,6 +3597,7 @@ app.post('/api/identity/didit/session', validateRequestOrigin, requireSession, p
       return savedIdentity.rowCount === 1 ? 'saved' : 'verified';
     });
     if (saved === 'inactive') return res.status(401).json({ error: 'account_not_active' });
+    if (saved === 'erasure_pending') return res.status(409).json({ error: 'identity_verification_provider_purge_pending' });
     if (saved === 'verified') return res.status(409).json({ error: 'identity_already_verified' });
     if (saved !== 'saved') return res.status(503).json({ error: 'didit_session_persistence_unavailable' });
     return res.json({
@@ -7027,7 +7231,7 @@ app.get('/api/moderation/identity-l3/submissions/:submissionId/media', requireSe
   }
   let encryptionKey;
   try {
-    encryptionKey = parseIdentityL3EncryptionKey(process.env.IDENTITY_L3_ENCRYPTION_KEY);
+    encryptionKey = parseIdentityL3EncryptionKeyring();
   } catch {
     return res.status(503).json({ error: 'l3_media_unavailable' });
   }
@@ -7036,8 +7240,9 @@ app.get('/api/moderation/identity-l3/submissions/:submissionId/media', requireSe
   let mediaStream = null;
   try {
     client = await pool.connect();
-    await client.query('BEGIN');
+    // BEGIN may have reached PostgreSQL even if its acknowledgement is lost.
     transactionOpen = true;
+    await client.query('BEGIN');
     await acquireGiftSafetyUserLocks(client, req.authUser.id);
     const moderator = await client.query(
       "SELECT role FROM users WHERE id = $1 AND status = 'active' FOR SHARE",
@@ -7104,7 +7309,11 @@ app.get('/api/moderation/identity-l3/submissions/:submissionId/media', requireSe
     await pipeline(mediaStream, res);
   } catch (error) {
     if (transactionOpen && client) {
-      try { await client.query('ROLLBACK'); } catch { client.release(error); client = null; }
+      // This catch also handles a lost COMMIT response. A successful ROLLBACK
+      // would not prove that the access-audit transaction did not commit, so
+      // discard the connection instead of returning it to the pool.
+      client.release(error);
+      client = null;
       transactionOpen = false;
     }
     if (!res.headersSent) {
@@ -7264,7 +7473,7 @@ app.post('/api/identity/l3/upload', validateRequestOrigin, requireSession, ident
   const storageRoot = process.env.IDENTITY_L3_STORAGE_DIR;
   let encryptionKey;
   try {
-    encryptionKey = parseIdentityL3EncryptionKey(process.env.IDENTITY_L3_ENCRYPTION_KEY);
+    encryptionKey = parseIdentityL3EncryptionKeyring();
   } catch {
     return res.status(503).json({ error: 'l3_upload_unavailable' });
   }
@@ -7274,6 +7483,11 @@ app.post('/api/identity/l3/upload', validateRequestOrigin, requireSession, ident
   let committed = false;
   try {
     const uploaded = await withPooledTransaction(pool, async client => {
+      // Shared transaction lock excludes the exclusive orphan sweep from the
+      // moment before publication until the DB reference is committed/rolled back.
+      await client.query(
+        "SELECT pg_advisory_xact_lock_shared(hashtext('identity-l3-orphan-sweep'))"
+      );
       const { submissionId } = await consumeIdentityL3UploadCapability(client, {
         userId: req.authUser.id,
         uploadToken: token
@@ -7313,21 +7527,12 @@ app.post('/api/identity/l3/upload', validateRequestOrigin, requireSession, ident
       uploadedAt: uploaded.uploaded_at
     });
   } catch (error) {
-    // The transaction helper rolls back token consumption and submission metadata.
-    // Delete any atomically published encrypted object unless the database actually
-    // committed its reference (the commit result can be ambiguous after a connection loss).
+    // A failed COMMIT has an ambiguous outcome: a separate pooled SELECT can
+    // race the original transaction and report no reference before it commits.
+    // Never unlink here. The hourly orphan sweeper waits its age grace period and
+    // removes this encrypted object only after confirming no submission references it.
     if (storedObject && !committed) {
-      try {
-        const reference = await pool.query(
-          'SELECT 1 FROM identity_l3_submissions WHERE user_id = $1 AND storage_object_key = $2 LIMIT 1',
-          [req.authUser.id, storedObject.objectKey]
-        );
-        if (!reference.rowCount) {
-          await deleteIdentityL3Object({ objectKey: storedObject.objectKey, root: storageRoot });
-        }
-      } catch (cleanupError) {
-        console.error('L3 upload orphan cleanup deferred:', cleanupError?.code || 'storage_cleanup_failed');
-      }
+      console.warn('L3 upload object retained for delayed orphan verification');
     }
     if (error instanceof IdentityL3UploadTokenError) {
       return res.status(error.code === 'l3_consent_required' ? 403
@@ -7337,7 +7542,7 @@ app.post('/api/identity/l3/upload', validateRequestOrigin, requireSession, ident
     if (error instanceof IdentityL3StorageError) {
       const status = error.code === 'l3_media_too_large' ? 413
         : error.code === 'l3_media_empty' ? 400
-          : error.code === 'l3_storage_key_invalid' || error.code === 'l3_storage_root_missing' ? 503 : 400;
+          : ['l3_storage_key_invalid', 'l3_storage_keyring_invalid', 'l3_storage_key_unavailable', 'l3_storage_root_missing'].includes(error.code) ? 503 : 400;
       return res.status(status).json({ error: error.code });
     }
     console.error('L3 encrypted upload failed:', error?.code || 'upload_failed');
@@ -7480,10 +7685,21 @@ app.delete('/api/identity/l3/consent', validateRequestOrigin, requireSession, id
       : Boolean(current &&
           current.consent_version === expectedConsent.consent_version &&
           current.granted_at === expectedConsent.granted_at &&
-          (current.withdrawn_at === expectedConsent.withdrawn_at ||
-            (!expectedActive && Boolean(current.withdrawn_at))));
+          current.withdrawn_at === expectedConsent.withdrawn_at);
     if (!sameLifecycle || Boolean(current && !current.withdrawn_at) !== expectedActive) {
       throw new Error('identity_l3_consent_state_changed_retry');
+    }
+    if (expectedConsent === null) {
+      const residual = await transactionClient.query(
+        `SELECT
+           (SELECT COUNT(*) FROM identity_l3_upload_tokens WHERE user_id = $1) +
+           (SELECT COUNT(*) FROM identity_l3_submissions WHERE user_id = $1) +
+           (SELECT COUNT(*) FROM identity_l3_media_purge_jobs WHERE user_id = $1) AS residual_count`,
+        [userId]
+      );
+      if (Number(residual.rows[0]?.residual_count || 0) > 0) {
+        throw new Error('identity_l3_consent_lifecycle_missing_reconciliation_required');
+      }
     }
 
     // Revoke every outstanding upload capability before changing submissions.
@@ -7525,26 +7741,6 @@ app.delete('/api/identity/l3/consent', validateRequestOrigin, requireSession, id
         );
       }
 
-      if (submission.storage_object_key) {
-        // Terminal transitions create the durable purge job through the DB
-        // trigger. Only failed jobs are requeued explicitly here.
-        const requeued = await transactionClient.query(
-          `UPDATE identity_l3_media_purge_jobs
-              SET status = 'queued',
-                  attempts = 0,
-                  next_attempt_at = statement_timestamp(),
-                  lease_token = NULL,
-                  lease_expires_at = NULL,
-                  last_error_code = NULL,
-                  updated_at = statement_timestamp()
-            WHERE submission_id = $1
-              AND user_id = $2
-              AND status = 'failed'
-            RETURNING id`,
-          [submission.id, userId]
-        );
-        queuedPurgeJobs += requeued.rowCount;
-      }
     }
 
     // The consent trigger requires every active submission to be terminal
@@ -7565,6 +7761,29 @@ app.delete('/api/identity/l3/consent', validateRequestOrigin, requireSession, id
          VALUES ($1, $1, 'withdrawn', $2, $3)`,
         [userId, withdrawn.rows[0].consent_version, withdrawn.rows[0].withdrawn_at]
       );
+    }
+
+    // Requeue only after the immutable withdrawal event and current consent
+    // state are visible to the DB guard in this same transaction. For an
+    // already-withdrawn account, the prior matching event remains the proof.
+    for (const submission of submissions.rows) {
+      if (!submission.storage_object_key) continue;
+      const requeued = await transactionClient.query(
+        `UPDATE identity_l3_media_purge_jobs
+            SET status = 'queued',
+                attempts = 0,
+                next_attempt_at = statement_timestamp(),
+                lease_token = NULL,
+                lease_expires_at = NULL,
+                last_error_code = NULL,
+                updated_at = statement_timestamp()
+          WHERE submission_id = $1
+            AND user_id = $2
+            AND status = 'failed'
+          RETURNING id`,
+        [submission.id, userId]
+      );
+      queuedPurgeJobs += requeued.rowCount;
     }
 
     const purgeCounts = await transactionClient.query(
@@ -7606,71 +7825,61 @@ app.delete('/api/identity/l3/consent', validateRequestOrigin, requireSession, id
           withdrawn_at: preflight.rows[0].withdrawn_at
         };
     const wasActive = Boolean(expectedConsent && !expectedConsent.withdrawn_at);
+    const failedPurgeSnapshot = await pool.query(
+      `SELECT id::text AS id, updated_at::text AS updated_at
+         FROM identity_l3_media_purge_jobs
+        WHERE user_id = $1 AND status = 'failed'
+        ORDER BY id`,
+      [userId]
+    );
     let result;
 
-    if (!expectedConsent) {
-      // Without a consent lifecycle there is no safe, stable identity for a
-      // withdrawal event. Do not revoke capabilities or alter residual L3 data.
-      const residual = await pool.query(
+    if (expectedConsent && (
+        typeof expectedConsent.granted_at !== 'string' ||
+        expectedConsent.granted_at.length === 0 || expectedConsent.granted_at.length > 64 ||
+        !Number.isSafeInteger(Number(expectedConsent.consent_version)))) {
+      throw new Error('identity_l3_consent_lifecycle_invalid');
+    }
+    const lifecycleGeneration = expectedConsent
+      ? `${expectedConsent.consent_version}:${expectedConsent.granted_at}`
+      : 'missing-consent-lifecycle';
+    const retryGeneration = !wasActive && failedPurgeSnapshot.rowCount > 0
+      ? `:failed-retry:${createHash('sha256')
+          .update(JSON.stringify(failedPurgeSnapshot.rows))
+          .digest('hex')}`
+      : '';
+    const operationId = derivePrivacyRecoveryOperationId({
+      eventType: 'identity_l3_consent_withdrawn',
+      userId,
+      resourceId: 'identity-l3-consent',
+      generation: `${lifecycleGeneration}${retryGeneration}`
+    });
+    const operation = await runAckGatedPrivacyRecoveryOperation({
+      pool,
+      operationId,
+      event: { eventType: 'identity_l3_consent_withdrawn', userId },
+      apply: transactionClient => applyWithdrawal(transactionClient, expectedConsent, wasActive)
+    });
+    if (operation.duplicate) {
+      const counts = await pool.query(
         `SELECT
-           EXISTS (SELECT 1 FROM identity_l3_upload_tokens WHERE user_id = $1) OR
-           EXISTS (SELECT 1 FROM identity_l3_submissions WHERE user_id = $1) OR
-           EXISTS (SELECT 1 FROM identity_l3_media_purge_jobs WHERE user_id = $1)
-           AS has_residual_l3_state`,
+           COUNT(*) FILTER (WHERE status IN ('queued', 'processing'))::int AS pending,
+           COUNT(*) FILTER (WHERE status = 'failed')::int AS failed
+         FROM identity_l3_media_purge_jobs
+        WHERE user_id = $1`,
         [userId]
       );
-      if (residual.rows[0]?.has_residual_l3_state) {
-        throw new Error('identity_l3_consent_lifecycle_missing_reconciliation_required');
-      }
+      const pendingCount = Number(counts.rows[0]?.pending || 0);
+      const failedCount = Number(counts.rows[0]?.failed || 0);
       result = {
-        withdrawn: false,
-        purgeStatus: 'complete',
-        pendingPurgeJobs: 0,
-        failedPurgeJobs: 0,
+        withdrawn: wasActive,
+        purgeStatus: failedCount > 0 ? 'failed' : pendingCount > 0 ? 'pending' : 'complete',
+        pendingPurgeJobs: pendingCount,
+        failedPurgeJobs: failedCount,
         requeuedFailedJobs: 0
       };
     } else {
-      if (typeof expectedConsent.granted_at !== 'string' ||
-          expectedConsent.granted_at.length === 0 || expectedConsent.granted_at.length > 64 ||
-          !Number.isSafeInteger(Number(expectedConsent.consent_version))) {
-        throw new Error('identity_l3_consent_lifecycle_invalid');
-      }
-      // Both first-time withdrawal and retry/cleanup of an already-withdrawn
-      // lifecycle require the same durable Ledger ACK. The operation ID is
-      // lifecycle-stable, so retries cannot manufacture a second event.
-      const operationId = derivePrivacyRecoveryOperationId({
-        eventType: 'identity_l3_consent_withdrawn',
-        userId,
-        resourceId: 'identity-l3-consent',
-        generation: `${expectedConsent.consent_version}:${expectedConsent.granted_at}`
-      });
-      const operation = await runAckGatedPrivacyRecoveryOperation({
-        pool,
-        operationId,
-        event: { eventType: 'identity_l3_consent_withdrawn', userId },
-        apply: transactionClient => applyWithdrawal(transactionClient, expectedConsent, wasActive),
-        applyDuplicate: transactionClient => applyWithdrawal(transactionClient, expectedConsent, false)
-      });
       result = operation.result;
-      if (!result) {
-        const counts = await pool.query(
-          `SELECT
-             COUNT(*) FILTER (WHERE status IN ('queued', 'processing'))::int AS pending,
-             COUNT(*) FILTER (WHERE status = 'failed')::int AS failed
-             FROM identity_l3_media_purge_jobs
-            WHERE user_id = $1`,
-          [userId]
-        );
-        const pending = Number(counts.rows[0]?.pending || 0);
-        const failed = Number(counts.rows[0]?.failed || 0);
-        result = {
-          withdrawn: wasActive,
-          purgeStatus: failed > 0 ? 'failed' : pending > 0 ? 'pending' : 'complete',
-          pendingPurgeJobs: pending,
-          failedPurgeJobs: failed,
-          requeuedFailedJobs: 0
-        };
-      }
     }
 
     return res.json({
@@ -7689,9 +7898,6 @@ app.delete('/api/identity/l3/consent', validateRequestOrigin, requireSession, id
     }
     if (error?.message === 'account_not_active') {
       return res.status(401).json({ error: 'account_not_active' });
-    }
-    if (error?.message === 'identity_l3_consent_lifecycle_missing_reconciliation_required') {
-      return res.status(503).json({ error: 'identity_l3_consent_lifecycle_reconciliation_required' });
     }
     if (String(error?.message || '').startsWith('privacy_recovery_ledger_') ||
         String(error?.message || '').startsWith('privacy_recovery_operation_')) {
@@ -7908,8 +8114,7 @@ app.post('/api/ads/events', validateRequestOrigin, requireSession, profileAction
       return res.status(401).json({ error: 'account_not_active' });
     }
     const user = account.rows[0];
-    const hasPremium = Boolean(user.premium_lifetime) ||
-      (user.premium_until && new Date(user.premium_until).getTime() > Date.now());
+    const hasPremium = Boolean(user.premium_until && new Date(user.premium_until).getTime() > Date.now());
     if (hasPremium) {
       await client.query('ROLLBACK');
       return res.status(403).json({ error: 'ads_disabled_for_premium' });
@@ -8034,6 +8239,14 @@ app.use('/api', (_req, res) => {
   res.status(404).json({ error: 'api_route_not_found' });
 });
 
+// Validate and lock down both private media roots before the API accepts traffic.
+// A missing volume must never be mistaken for an empty store, and existing
+// named volumes created by an older image must not retain permissive modes.
+if (process.env.PRIVATE_MEDIA_REQUIRE_MOUNT === 'true' || process.env.NODE_ENV === 'production') {
+  await ensurePrivateMediaStorageRoot(photoStorageDir, { create: true, mode: 0o700 });
+  await ensurePrivateVoiceIntroStorageDirectory();
+}
+
 // Decrypted moderator-review staging files live only in the API container's
 // bounded private tmpfs. Clear abandoned files on every restart, even while the
 // feature flag is off; never leave plaintext from a previous enabled process.
@@ -8041,7 +8254,7 @@ if (process.env.IDENTITY_L3_ENABLED === 'true') {
   await assertIdentityL3StorageReady({
     root: process.env.IDENTITY_L3_STORAGE_DIR,
     tempRoot: process.env.IDENTITY_L3_TEMP_DIR,
-    key: process.env.IDENTITY_L3_ENCRYPTION_KEY
+    key: parseIdentityL3EncryptionKeyring()
   });
 } else if (process.env.IDENTITY_L3_TEMP_DIR) {
   // The scratch directory is cleared even while L3 is disabled. Validate both

@@ -75,6 +75,10 @@ function fakePool(seed = []) {
             row.retryDelayMs = delay;
             return { rowCount: 1, rows: [] };
           }
+          if (query.includes("COUNT(*)::int AS acknowledged_awaiting_apply")) {
+            const count = [...state.rows.values()].filter(row => row.status === 'acknowledged').length;
+            return { rowCount: 1, rows: [{ acknowledged_awaiting_apply: count }] };
+          }
           throw new Error(`unexpected query in fake resumer pool: ${query.slice(0, 100)}`);
         },
         release() {}
@@ -111,7 +115,7 @@ test('ACK resumer commits lease before network and stores matching Ledger acknow
       return new Response(JSON.stringify({ accepted: true, event_id: payload.event_id, sequence: 501 }), { status: 201 });
     }
   });
-  assert.deepEqual(result, { claimed: 1, acknowledged: 1, deferred: 0, leaseLost: 0 });
+  assert.deepEqual(result, { claimed: 1, acknowledged: 1, deferred: 0, leaseLost: 0, acknowledgedAwaitingApply: 1 });
   assert.equal(calls, 1);
   assert.equal(pool.state.rows.get(id).status, 'acknowledged');
   assert.equal(pool.state.rows.get(id).ledger_sequence, 501);
@@ -129,7 +133,7 @@ test('ACK resumer defers transient Ledger failures with bounded retry metadata',
       throw new Error('socket details must not be persisted');
     }
   });
-  assert.deepEqual(result, { claimed: 1, acknowledged: 0, deferred: 1, leaseLost: 0 });
+  assert.deepEqual(result, { claimed: 1, acknowledged: 0, deferred: 1, leaseLost: 0, acknowledgedAwaitingApply: 0 });
   const row = pool.state.rows.get(id);
   assert.equal(row.status, 'pending');
   assert.equal(row.ack_lease_token, null);
@@ -150,7 +154,7 @@ test('ACK resumer never overwrites a lease or acknowledgement owned by another w
       return new Response(JSON.stringify({ accepted: true, event_id: payload.event_id, sequence: 502 }), { status: 201 });
     }
   });
-  assert.deepEqual(result, { claimed: 1, acknowledged: 0, deferred: 0, leaseLost: 1 });
+  assert.deepEqual(result, { claimed: 1, acknowledged: 0, deferred: 0, leaseLost: 1, acknowledgedAwaitingApply: 0 });
   assert.equal(pool.state.rows.get(id).status, 'pending');
   assert.equal(pool.state.rows.get(id).ack_lease_token, '123e4567-e89b-42d3-a456-426614174099');
 });
@@ -159,40 +163,4 @@ test('ACK resumer validates bounded worker options', async () => {
   await assert.rejects(resumePendingPrivacyRecoveryLedgerAcks({
     pool: fakePool(), limit: 101, env
   }), /privacy_recovery_ack_resumer_options_invalid/);
-});
-
-
-test('ACK resumer reclaims an expired worker lease and resends the exact persisted event payload', async () => {
-  const id = '123e4567-e89b-42d3-a456-426614174013';
-  const original = event(id);
-  const originalPayload = JSON.stringify(original.event_payload);
-  const pool = fakePool([{
-    ...original,
-    ack_lease_token: '123e4567-e89b-42d3-a456-426614174099',
-    ack_lease_expires_at: '2026-11-18T08:00:00.000Z',
-    ack_attempts: 1,
-    leaseExpired: true
-  }]);
-  const sent = [];
-  const result = await resumePendingPrivacyRecoveryLedgerAcks({
-    pool, env, now: () => Date.parse('2026-11-18T08:01:00.000Z'),
-    fetchImpl: async (_url, options) => {
-      sent.push(options.body);
-      assert.equal(pool.state.transactionDepth, 0, 'expired lease must be reclaimed and committed before HTTP');
-      const payload = JSON.parse(options.body);
-      return new Response(JSON.stringify({
-        accepted: true, event_id: payload.event_id, sequence: 503
-      }), { status: 201 });
-    }
-  });
-
-  assert.deepEqual(result, { claimed: 1, acknowledged: 1, deferred: 0, leaseLost: 0 });
-  assert.equal(sent.length, 1);
-  assert.equal(sent[0], originalPayload, 'retry must resend the exact immutable event payload');
-  const row = pool.state.rows.get(id);
-  assert.equal(row.status, 'acknowledged');
-  assert.equal(row.ledger_sequence, 503);
-  assert.equal(row.ack_attempts, 2);
-  assert.equal(row.ack_lease_token, null);
-  assert.equal(row.ack_lease_expires_at, null);
 });

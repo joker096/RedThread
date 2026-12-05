@@ -26,8 +26,9 @@ test('withdraw physically deletes ciphertext and appends a versioned withdrawal 
   assert.deepEqual(await withdrawGiftAddressDraft(client, {
     orderId: 'o1', recipientUserId: 'u1', actorUserId: 'u1', consentVersion: 1
   }), { deleted: true, withdrawn: true });
-  assert.match(calls[1].sql, /DELETE FROM gift_address_drafts/);
-  assert.match(calls[2].sql, /'withdrawn'/);
+  assert.match(calls[1].sql, /INSERT INTO gift_address_draft_consent_events/);
+  assert.match(calls[1].sql, /'withdrawn'/);
+  assert.match(calls[2].sql, /DELETE FROM gift_address_drafts/);
 });
 
 test('withdraw without an active grant still deletes any orphaned ciphertext but does not fabricate consent history', async () => {

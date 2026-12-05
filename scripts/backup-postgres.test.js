@@ -9,10 +9,18 @@ import { fileURLToPath } from 'node:url';
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const script = path.join(root, 'scripts', 'backup-postgres.sh');
 
+function runWithAdmission(env) {
+  return spawnSync('bash', ['-c', 'exec 9< "$LOCK_FILE"; flock -s 9; exec bash "$BACKUP_SCRIPT"'], {
+    encoding: 'utf8',
+    env: { ...env, LOCK_FILE: env.PRIVACY_RECOVERY_WRITER_LOCK_FILE, BACKUP_SCRIPT: script }
+  });
+}
+
 test('PostgreSQL backup streams plaintext only through age and writes a private encrypted artifact', async () => {
   const temporaryRoot = await mkdtemp(path.join(os.tmpdir(), 'vow-postgres-backup-test-'));
   const fakeBin = path.join(temporaryRoot, 'bin');
   const backupDir = path.join(temporaryRoot, 'backups');
+  const lockFile = path.join(temporaryRoot, 'writers.lock');
   await mkdir(fakeBin);
   try {
     const pgDump = path.join(fakeBin, 'pg_dump');
@@ -39,22 +47,23 @@ rm -f "$temporary_input"
     await chmod(pgDump, 0o700);
     await chmod(age, 0o700);
 
-    const result = spawnSync('bash', [script], {
-      encoding: 'utf8',
-      env: {
+    await writeFile(lockFile, '');
+    const result = runWithAdmission({
         ...process.env,
         PATH: `${fakeBin}:${process.env.PATH || ''}`,
         DATABASE_URL: 'postgresql://backup-user:secret@example.invalid/vow',
         BACKUP_AGE_RECIPIENT: 'age1fixturepublicrecipient',
         BACKUP_DIR: backupDir,
-        BACKUP_RETENTION_DAYS: '30'
-      }
-    });
+        BACKUP_RETENTION_DAYS: '30',
+        PRIVACY_RECOVERY_WRITER_LOCK_FILE: lockFile
+      });
     assert.equal(result.status, 0, result.stderr || result.stdout);
     const files = await readdir(backupDir);
     const backupName = files.find(name => name.endsWith('.dump.age'));
     assert.ok(backupName, 'encrypted backup artifact should be created');
     assert.ok(files.includes(`${backupName}.sha256`), 'encrypted artifact checksum should be written');
+    const sidecar = await readFile(path.join(backupDir, `${backupName}.sha256`), 'utf8');
+    assert.ok(sidecar.endsWith('  ' + backupName + '\n'), 'checksum sidecar must use a portable relative filename');
     assert.equal(files.some(name => name.endsWith('.tmp') || name.endsWith('.input')), false,
       'temporary plaintext/intermediate files must be removed');
 
@@ -68,7 +77,8 @@ rm -f "$temporary_input"
     const directoryMetadata = await stat(backupDir);
     assert.equal(directoryMetadata.mode & 0o777, 0o700, 'backup directory must be owner-accessible only');
 
-    const checksum = spawnSync('sha256sum', ['--check', path.join(backupDir, `${backupName}.sha256`)], {
+    const checksum = spawnSync('sha256sum', ['--check', `${backupName}.sha256`], {
+      cwd: backupDir,
       encoding: 'utf8'
     });
     assert.equal(checksum.status, 0, checksum.stderr || checksum.stdout);
@@ -81,6 +91,7 @@ test('PostgreSQL backup refuses to create plaintext artifacts without an age rec
   const temporaryRoot = await mkdtemp(path.join(os.tmpdir(), 'vow-postgres-backup-no-recipient-'));
   const fakeBin = path.join(temporaryRoot, 'bin');
   const backupDir = path.join(temporaryRoot, 'backups');
+  const lockFile = path.join(temporaryRoot, 'writers.lock');
   await mkdir(fakeBin);
   try {
     const pgDump = path.join(fakeBin, 'pg_dump');
@@ -89,19 +100,42 @@ test('PostgreSQL backup refuses to create plaintext artifacts without an age rec
     await writeFile(age, '#!/usr/bin/env bash\ncat');
     await chmod(pgDump, 0o700);
     await chmod(age, 0o700);
-    const result = spawnSync('bash', [script], {
-      encoding: 'utf8',
-      env: {
+    await writeFile(lockFile, '');
+    const result = runWithAdmission({
         ...process.env,
         PATH: `${fakeBin}:${process.env.PATH || ''}`,
         DATABASE_URL: 'postgresql://backup-user:secret@example.invalid/vow',
         BACKUP_AGE_RECIPIENT: '',
-        BACKUP_DIR: backupDir
-      }
-    });
+        BACKUP_DIR: backupDir,
+        PRIVACY_RECOVERY_WRITER_LOCK_FILE: lockFile
+      });
     assert.notEqual(result.status, 0, 'missing encryption recipient must fail closed');
     assert.deepEqual(await readdir(backupDir).catch(() => []), [],
       'no backup artifact may be created when encryption is not configured');
+  } finally {
+    await rm(temporaryRoot, { recursive: true, force: true });
+  }
+});
+
+
+test('PostgreSQL backup rejects direct invocation without a live shared admission lock', async () => {
+  const temporaryRoot = await mkdtemp(path.join(os.tmpdir(), 'vow-postgres-backup-bypass-'));
+  try {
+    const lockFile = path.join(temporaryRoot, 'writers.lock');
+    await writeFile(lockFile, '');
+    const result = spawnSync('bash', [script], {
+      encoding: 'utf8',
+      env: {
+        ...process.env,
+        DATABASE_URL: 'postgresql://backup-user:secret@example.invalid/vow',
+        BACKUP_AGE_RECIPIENT: 'age1fixturepublicrecipient',
+        BACKUP_DIR: path.join(temporaryRoot, 'backups'),
+        PRIVACY_RECOVERY_WRITER_LOCK_FILE: lockFile
+      }
+    });
+    assert.notEqual(result.status, 0, 'manual backup invocation must fail closed');
+    assert.match(result.stderr, /requires the inherited admission lock on FD 9/);
+    assert.deepEqual(await readdir(path.join(temporaryRoot, 'backups')).catch(() => []), []);
   } finally {
     await rm(temporaryRoot, { recursive: true, force: true });
   }

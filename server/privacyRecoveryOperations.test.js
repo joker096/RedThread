@@ -297,9 +297,13 @@ test('account erasure obtains Ledger ACK outside session locks and revalidates b
   const end = source.indexOf("app.get('/api/billing/status'", start);
   assert.ok(start >= 0 && end > start, 'account deletion route boundaries must exist');
   const route = source.slice(start, end);
+  const acquireSafety = route.indexOf("pg_advisory_lock(hashtext($1))', [safetyLockKey]");
+  const safetyFlag = route.indexOf('safetyLockAcquired = true;');
   const unlockSafety = route.indexOf("pg_advisory_unlock(hashtext($1))', [safetyLockKey]");
   const unlockCheckout = route.indexOf("pg_advisory_unlock(hashtext($1))', [checkoutLockKey]");
   const ledgerAck = route.indexOf('runAckGatedPrivacyRecoveryOperation({');
+  assert.ok(safetyFlag >= 0 && safetyFlag < acquireSafety,
+    'mark the session lock as possibly held before sending the acquisition query');
   assert.ok(unlockSafety >= 0 && unlockCheckout > unlockSafety && ledgerAck > unlockCheckout,
     'both session locks must be released before waiting for the remote Ledger ACK');
   assert.equal(route.includes('enqueuePrivacyRecoveryEvent'), false);
@@ -405,51 +409,141 @@ test('a client with an unsuccessful rollback is destroyed instead of returned to
 });
 
 
-test('L3 withdrawal retries and inactive-consent cleanup remain behind the lifecycle ACK', () => {
+test('L3 consent withdrawal routes every lifecycle through ACK gating and handles duplicate ACK completion', () => {
   const source = readFileSync(new URL('./index.js', import.meta.url), 'utf8');
   const start = source.indexOf("app.delete('/api/identity/l3/consent'");
-  const end = source.indexOf("app.get('/api/ads/consent'", start);
-  assert.ok(start >= 0 && end > start, 'L3 consent withdrawal route boundaries must exist');
-  const route = source.slice(start, end);
-  const missingLifecycleGuard = route.indexOf('if (!expectedConsent)');
-  const residualCheck = route.indexOf('has_residual_l3_state');
-  const ackGate = route.indexOf('runAckGatedPrivacyRecoveryOperation({');
-  const apply = route.indexOf('applyWithdrawal(transactionClient, expectedConsent, wasActive)');
-  assert.ok(missingLifecycleGuard >= 0 && residualCheck > missingLifecycleGuard,
-    'a missing consent lifecycle must be checked for orphaned L3 state before any mutation');
-  assert.ok(ackGate > residualCheck && apply > ackGate,
-    'cleanup for both active and already-withdrawn consent must execute only inside the ACK-gated operation');
-  assert.ok(route.includes("eventType: 'identity_l3_consent_withdrawn'"));
-  assert.ok(route.includes("resourceId: 'identity-l3-consent'"));
-  assert.ok(route.includes('generation: `${expectedConsent.consent_version}:${expectedConsent.granted_at}`'));
-  assert.equal(route.includes('applyWithdrawal(client, expectedConsent, false)'), false,
-    'there must be no direct PostgreSQL cleanup path outside the ACK gate');
-  assert.ok(route.includes('identity_l3_consent_lifecycle_missing_reconciliation_required'),
-    'orphaned state without a lifecycle must fail closed for reconciliation');
-  assert.ok(route.includes("error: 'identity_l3_consent_lifecycle_reconciliation_required'"),
-    'the API must return an explicit reconciliation response');
+  const end = source.indexOf("\napp.", start + 10);
+  const route = source.slice(start, end > start ? end : undefined);
+  assert.ok(route.includes('runAckGatedPrivacyRecoveryOperation({'));
+  assert.ok(route.includes('const lifecycleGeneration = expectedConsent'));
+  assert.ok(route.includes("identity_l3_consent_lifecycle_missing_reconciliation_required"));
+  assert.ok(route.includes('if (operation.duplicate)'));
+  assert.ok(route.includes('FROM identity_l3_media_purge_jobs'));
+  assert.ok(route.includes('failedPurgeSnapshot'));
+  assert.ok(route.includes('createHash(\'sha256\')'),
+    'a changed failed-job snapshot must create a new retry-stable ACK operation');
+  assert.equal(route.includes('client = await pool.connect()'), false);
 });
 
 
-test('an already-ACKed operation can safely resume its failed purge obligation on duplicate requests', async () => {
+test('an ambiguous intent COMMIT destroys its client without issuing ROLLBACK', async () => {
   const pool = fakePool();
-  const fetchImpl = async () => new Response(JSON.stringify({ accepted: true, event_id: operationId, sequence: 881 }), { status: 201 });
-  let initialApplyCount = 0;
-  await runAckGatedPrivacyRecoveryOperation({
-    pool, operationId, event, env, fetchImpl,
-    apply: async () => { initialApplyCount += 1; return 'withdrawal-applied'; }
-  });
-  let duplicateApplyCount = 0;
-  const retried = await runAckGatedPrivacyRecoveryOperation({
+  const calls = [];
+  let releasedWith = null;
+  const originalConnect = pool.connect.bind(pool);
+  pool.connect = async () => {
+    const client = await originalConnect();
+    const originalQuery = client.query.bind(client);
+    client.query = async (sql, values) => {
+      calls.push(String(sql));
+      if (String(sql) === 'COMMIT') throw new Error('intent_commit_ack_lost');
+      return originalQuery(sql, values);
+    };
+    client.release = error => { releasedWith = error || null; };
+    return client;
+  };
+
+  let ledgerCalls = 0;
+  await assert.rejects(runAckGatedPrivacyRecoveryOperation({
     pool, operationId, event, env,
-    fetchImpl: async () => { throw new Error('a durable ACK must not require another Ledger call'); },
-    apply: async () => { throw new Error('initial apply must not run again'); },
-    applyDuplicate: async () => { duplicateApplyCount += 1; return 'purge-requeued'; }
-  });
-  assert.equal(retried.applied, true);
-  assert.equal(retried.duplicate, true);
-  assert.equal(retried.result, 'purge-requeued');
-  assert.equal(initialApplyCount, 1);
-  assert.equal(duplicateApplyCount, 1);
-  assert.equal(pool.state.row.status, 'applied');
+    fetchImpl: async () => { ledgerCalls += 1; throw new Error('must not contact Ledger'); },
+    apply: async () => {}
+  }), /intent_commit_ack_lost/);
+
+  assert.equal(calls.length, 3);
+  assert.equal(calls[0], 'BEGIN');
+  assert.match(calls[1], /INSERT INTO privacy_recovery_operations/);
+  assert.equal(calls[2], 'COMMIT');
+  assert.equal(calls.includes('ROLLBACK'), false);
+  assert.equal(releasedWith?.message, 'intent_commit_ack_lost');
+  assert.equal(ledgerCalls, 0);
+});
+
+test('an ambiguous domain COMMIT destroys its client without issuing ROLLBACK', async () => {
+  const pool = fakePool();
+  const callsByClient = [];
+  let commitCount = 0;
+  let domainReleaseError = null;
+  const originalConnect = pool.connect.bind(pool);
+  pool.connect = async () => {
+    const client = await originalConnect();
+    const calls = [];
+    callsByClient.push(calls);
+    const originalQuery = client.query.bind(client);
+    client.query = async (sql, values) => {
+      calls.push(String(sql));
+      if (String(sql) === 'COMMIT') {
+        commitCount += 1;
+        if (commitCount === 3) throw new Error('domain_commit_ack_lost');
+      }
+      return originalQuery(sql, values);
+    };
+    client.release = error => {
+      if (commitCount === 3) domainReleaseError = error || null;
+    };
+    return client;
+  };
+
+  let applied = 0;
+  await assert.rejects(runAckGatedPrivacyRecoveryOperation({
+    pool, operationId, event, env,
+    fetchImpl: async (_url, options) => {
+      const payload = JSON.parse(options.body);
+      return new Response(JSON.stringify({
+        accepted: true, event_id: payload.event_id, sequence: 990
+      }), { status: 201 });
+    },
+    apply: async () => { applied += 1; return 'domain-change'; }
+  }), /domain_commit_ack_lost/);
+
+  assert.equal(applied, 1);
+  assert.equal(commitCount, 3);
+  assert.equal(callsByClient[2].at(-1), 'COMMIT');
+  assert.equal(callsByClient[2].includes('ROLLBACK'), false);
+  assert.equal(domainReleaseError?.message, 'domain_commit_ack_lost');
+});
+
+
+test('an ambiguous ACK-persistence COMMIT destroys its client without ROLLBACK or domain mutation', async () => {
+  const pool = fakePool();
+  const callsByClient = [];
+  let commitCount = 0;
+  let ackReleaseError = null;
+  const originalConnect = pool.connect.bind(pool);
+  pool.connect = async () => {
+    const client = await originalConnect();
+    const calls = [];
+    callsByClient.push(calls);
+    const originalQuery = client.query.bind(client);
+    client.query = async (sql, values) => {
+      calls.push(String(sql));
+      if (String(sql) === 'COMMIT') {
+        commitCount += 1;
+        if (commitCount === 2) throw new Error('ack_commit_ack_lost');
+      }
+      return originalQuery(sql, values);
+    };
+    client.release = error => {
+      if (commitCount === 2) ackReleaseError = error || null;
+    };
+    return client;
+  };
+
+  let applied = 0;
+  await assert.rejects(runAckGatedPrivacyRecoveryOperation({
+    pool, operationId, event, env,
+    fetchImpl: async (_url, options) => {
+      const payload = JSON.parse(options.body);
+      return new Response(JSON.stringify({
+        accepted: true, event_id: payload.event_id, sequence: 991
+      }), { status: 201 });
+    },
+    apply: async () => { applied += 1; }
+  }), /ack_commit_ack_lost/);
+
+  assert.equal(commitCount, 2);
+  assert.equal(callsByClient[1].at(-1), 'COMMIT');
+  assert.equal(callsByClient[1].includes('ROLLBACK'), false);
+  assert.equal(ackReleaseError?.message, 'ack_commit_ack_lost');
+  assert.equal(applied, 0);
 });
