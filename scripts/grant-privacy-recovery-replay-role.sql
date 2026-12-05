@@ -91,6 +91,7 @@ GRANT SELECT (order_id, recipient_user_id, vault_ref)
   ON TABLE public.gift_address_vault_entries TO :"replay_role";
 
 GRANT INSERT ON TABLE
+  public.privacy_recovery_events,
   public.privacy_recovery_replay_receipts,
   public.privacy_recovery_replay_effects,
   public.privacy_recovery_replay_purge_obligations,
