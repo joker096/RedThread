@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { moderateProfilePhoto } from './photoModeration.js';
+import { moderateProfilePhoto, canModeratorViewPendingPhoto } from './photoModeration.js';
 
 const image = Buffer.from('test-image');
 
@@ -88,4 +88,15 @@ test('invalid image inputs never reach the model', async () => {
   assert.equal(result.status, 'pending');
   assert.equal(result.reason, 'invalid_image_input');
   assert.equal(called, false);
+});
+
+test('moderator photo access is limited to pending photos owned by another active account', () => {
+  const base = { viewerId: 'moderator-id', ownerId: 'member-id', role: 'moderator', reviewStatus: 'pending' };
+  assert.equal(canModeratorViewPendingPhoto(base), true);
+  assert.equal(canModeratorViewPendingPhoto({ ...base, role: 'member' }), false);
+  assert.equal(canModeratorViewPendingPhoto({ ...base, reviewStatus: 'approved' }), false);
+  assert.equal(canModeratorViewPendingPhoto({ ...base, reviewStatus: 'rejected' }), false);
+  assert.equal(canModeratorViewPendingPhoto({ ...base, ownerId: 'MODERATOR-ID' }), false);
+  assert.equal(canModeratorViewPendingPhoto({ ...base, role: 'admin' }), true);
+  assert.equal(canModeratorViewPendingPhoto({ ...base, role: 'support' }), false);
 });
