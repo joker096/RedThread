@@ -171,8 +171,26 @@ nodes = [
     and (node.attrib.get("text", "").strip()
          or node.attrib.get("content-desc", "").strip())
 ]
-# The rendered Vow shell exposes its brand, navigation and primary controls.
-raise SystemExit(0 if len(nodes) >= 4 else 1)
+texts = [
+    value
+    for node in nodes
+    for value in (node.attrib.get("text", "").strip(),
+                  node.attrib.get("content-desc", "").strip())
+    if value
+]
+# Require a real discovery-screen heading, not only the always-present
+# accessibility labels from the native shell's bottom navigation.
+expected_headings = {
+    "Registered accounts",
+    "Режим зарегистрированных аккаунтов",
+    "რეგისტრირებული ანგარიშები",
+}
+has_discovery_content = any(
+    heading in value
+    for heading in expected_headings
+    for value in texts
+)
+raise SystemExit(0 if len(nodes) >= 4 and has_discovery_content else 1)
 PY
     then
       ui_ready=1
