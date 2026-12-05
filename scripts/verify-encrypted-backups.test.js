@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, mkdir, readFile, rm, writeFile, symlink } from 'node:fs/promises';
+import { mkdtemp, mkdir, readFile, rm, writeFile, symlink, chmod } from 'node:fs/promises';
 import { createHash, createHmac } from 'node:crypto';
 import path from 'node:path';
 import os from 'node:os';
@@ -190,6 +190,10 @@ test('loads replay input only from an HMAC-bound v5 manifest and matching decryp
     await writeFile(identity, 'AGE-SECRET-KEY-TEST');
     const ledgerPath = path.join(bundleDir, artifacts[4].directory, artifacts[4].name);
     const ledgerBytes = await readFile(ledgerPath);
+    await chmod(path.dirname(ledgerPath), 0o700);
+    await chmod(ledgerPath, 0o600);
+    await chmod(ledgerPath + '.sha256', 0o600);
+    await chmod(identity, 0o600);
     const events = [{
       sequence: 1,
       event_id: '123e4567-e89b-42d3-a456-426614174000',
