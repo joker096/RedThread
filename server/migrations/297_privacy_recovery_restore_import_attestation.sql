@@ -36,6 +36,12 @@ CREATE TRIGGER privacy_recovery_restore_imports_no_delete
   BEFORE DELETE ON privacy_recovery_restore_imports
   FOR EACH ROW EXECUTE FUNCTION prevent_privacy_recovery_restore_import_mutation();
 
+DROP TRIGGER IF EXISTS privacy_recovery_restore_imports_no_truncate
+  ON privacy_recovery_restore_imports;
+CREATE TRIGGER privacy_recovery_restore_imports_no_truncate
+  BEFORE TRUNCATE ON privacy_recovery_restore_imports
+  FOR EACH STATEMENT EXECUTE FUNCTION prevent_privacy_recovery_restore_import_mutation();
+
 REVOKE ALL PRIVILEGES ON TABLE privacy_recovery_restore_imports FROM PUBLIC;
 -- Migration-owner default ACLs grant DML to the shared application runtime; this
 -- restore-only provenance table is explicitly excluded from that broad grant.
