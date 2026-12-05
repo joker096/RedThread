@@ -426,19 +426,54 @@ export async function runIdentityL3WorkerOnce(pool, options = {}) {
 }
 
 
+export const IDENTITY_L3_ORPHAN_SWEEP_LOCK_KEY = 'identity-l3-orphan-sweep';
+
+/**
+ * Serialize the orphan inventory and filesystem deletion against every L3 upload.
+ * Upload transactions hold the matching shared transaction lock until their
+ * published object reference is committed or rolled back.
+ */
 export async function sweepIdentityL3Orphans(pool, {
   storageRoot = process.env.IDENTITY_L3_STORAGE_DIR,
   olderThanMs
 } = {}) {
   if (!storageRoot) throw Object.assign(new Error('l3_storage_root_missing'), { code: 'l3_storage_root_missing' });
-  const referenced = await pool.query(
-    'SELECT storage_object_key FROM identity_l3_submissions WHERE storage_object_key IS NOT NULL'
-  );
-  return sweepIdentityL3OrphanObjects({
-    root: storageRoot,
-    referencedObjectKeys: referenced.rows.map(row => row.storage_object_key),
-    ...(olderThanMs === undefined ? {} : { olderThanMs })
-  });
+  const client = await pool.connect();
+  let lockAcquired = false;
+  let releaseError;
+  try {
+    // A lost lock acknowledgement is handled by destroying this session below:
+    // PostgreSQL then releases any lock that may have been acquired.
+    await client.query('SELECT pg_advisory_lock(hashtext($1))', [IDENTITY_L3_ORPHAN_SWEEP_LOCK_KEY]);
+    lockAcquired = true;
+    const referenced = await client.query(
+      'SELECT storage_object_key FROM identity_l3_submissions WHERE storage_object_key IS NOT NULL'
+    );
+    return await sweepIdentityL3OrphanObjects({
+      root: storageRoot,
+      referencedObjectKeys: referenced.rows.map(row => row.storage_object_key),
+      ...(olderThanMs === undefined ? {} : { olderThanMs })
+    });
+  } catch (error) {
+    if (!lockAcquired) releaseError = error;
+    throw error;
+  } finally {
+    if (lockAcquired) {
+      try {
+        const unlocked = await client.query(
+          'SELECT pg_advisory_unlock(hashtext($1))',
+          [IDENTITY_L3_ORPHAN_SWEEP_LOCK_KEY]
+        );
+        if (unlocked.rows[0]?.pg_advisory_unlock !== true) {
+          throw new Error('identity_l3_orphan_sweep_lock_not_owned');
+        }
+      } catch (error) {
+        // Never return a session that may still own the exclusive sweep lock.
+        releaseError = error;
+      }
+    }
+    client.release(releaseError);
+  }
 }
 
 export const IDENTITY_L3_PURGE_MAX_ATTEMPTS = 5;

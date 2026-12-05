@@ -1,3 +1,6 @@
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
 import test from 'node:test';
 import { createHash } from 'node:crypto';
 import assert from 'node:assert/strict';
@@ -10,8 +13,10 @@ import {
   identityL3RetryDelayMs,
   isPermanentIdentityL3ProcessingError,
   IDENTITY_L3_PURGE_MAX_ATTEMPTS,
+  IDENTITY_L3_ORPHAN_SWEEP_LOCK_KEY,
   identityL3PurgeRetryDelayMs,
-  runIdentityL3PurgeOnce
+  runIdentityL3PurgeOnce,
+  sweepIdentityL3Orphans
 } from './process-identity-l3-queue.js';
 import { IdentityL3MediaProcessingError } from './identityL3MediaProcessing.js';
 
@@ -717,4 +722,78 @@ test('L3 purge attempts to release a session lock after its acquisition acknowle
   await assert.rejects(runIdentityL3PurgeOnce(pool), /purge_lock_ack_lost/);
   assert.equal(calls.filter(sql => sql.includes('pg_advisory_unlock(hashtext($1))')).length, 1);
   assert.equal(releasedWith, null, 'a confirmed unlock leaves the connection reusable');
+});
+
+
+test('L3 orphan sweep holds the exclusive upload barrier through reference inventory and file sweep', async () => {
+  const storageRoot = await mkdtemp(path.join(tmpdir(), 'vow-l3-orphan-lock-'));
+  const calls = [];
+  let releasedWith = null;
+  const client = {
+    async query(sql, params = []) {
+      calls.push({ sql: String(sql), params });
+      if (String(sql).includes('pg_advisory_lock(hashtext($1))')) return { rows: [{ pg_advisory_lock: null }] };
+      if (String(sql).includes('SELECT storage_object_key')) return { rows: [] };
+      if (String(sql).includes('pg_advisory_unlock(hashtext($1))')) return { rows: [{ pg_advisory_unlock: true }] };
+      throw new Error('unexpected_sweep_query');
+    },
+    release(error) { releasedWith = error || null; }
+  };
+  const pool = { async connect() { return client; } };
+  try {
+    const result = await sweepIdentityL3Orphans(pool, { storageRoot });
+    assert.deepEqual(result, { deletedCount: 0 });
+    assert.equal(calls.length, 3);
+    assert.match(calls[0].sql, /pg_advisory_lock/);
+    assert.equal(calls[0].params[0], IDENTITY_L3_ORPHAN_SWEEP_LOCK_KEY);
+    assert.match(calls[1].sql, /SELECT storage_object_key/);
+    assert.match(calls[2].sql, /pg_advisory_unlock/);
+    assert.equal(calls[2].params[0], IDENTITY_L3_ORPHAN_SWEEP_LOCK_KEY);
+    assert.equal(releasedWith, null);
+  } finally {
+    await rm(storageRoot, { recursive: true, force: true });
+  }
+});
+
+test('L3 orphan sweep destroys a session if the exclusive lock acknowledgement is lost', async () => {
+  let releasedWith = null;
+  const failure = new Error('orphan_sweep_lock_ack_lost');
+  const calls = [];
+  const client = {
+    async query(sql) {
+      calls.push(String(sql));
+      if (String(sql).includes('pg_advisory_lock(hashtext($1))')) throw failure;
+      throw new Error('unexpected_query_after_lock_failure');
+    },
+    release(error) { releasedWith = error || null; }
+  };
+  await assert.rejects(
+    sweepIdentityL3Orphans({ async connect() { return client; } }, { storageRoot: '/unused' }),
+    error => error === failure
+  );
+  assert.equal(calls.length, 1, 'a lost acquisition acknowledgement must not issue follow-up SQL');
+  assert.equal(releasedWith, failure, 'destroying the session releases a possibly acquired lock');
+});
+
+test('L3 orphan sweep destroys a session if exclusive lock release cannot be confirmed', async () => {
+  const storageRoot = await mkdtemp(path.join(tmpdir(), 'vow-l3-orphan-unlock-'));
+  let releasedWith = null;
+  const client = {
+    async query(sql) {
+      if (String(sql).includes('pg_advisory_lock(hashtext($1))')) return { rows: [{}] };
+      if (String(sql).includes('SELECT storage_object_key')) return { rows: [] };
+      if (String(sql).includes('pg_advisory_unlock(hashtext($1))')) return { rows: [{ pg_advisory_unlock: false }] };
+      throw new Error('unexpected_query');
+    },
+    release(error) { releasedWith = error || null; }
+  };
+  try {
+    await sweepIdentityL3Orphans({ async connect() { return client; } }, { storageRoot });
+    assert.fail('unconfirmed lock release must fail closed');
+  } catch (error) {
+    assert.match(error.message, /identity_l3_orphan_sweep_lock_not_owned/);
+    assert.ok(releasedWith, 'session with possibly-held lock must be destroyed');
+  } finally {
+    await rm(storageRoot, { recursive: true, force: true });
+  }
 });

@@ -237,3 +237,18 @@ test('L3 upload retains its published encrypted object when COMMIT outcome is am
     'the upload failure path must never delete an object after an ambiguous COMMIT'
   );
 });
+
+
+test('L3 upload holds the shared orphan-sweep barrier through publication and database commit', () => {
+  const source = readFileSync(new URL('./index.js', import.meta.url), 'utf8');
+  const start = source.indexOf("app.post('/api/identity/l3/upload',");
+  const end = source.indexOf("app.get('/api/identity/l3/consent'", start);
+  assert.ok(start >= 0 && end > start, 'L3 upload route boundaries must exist');
+  const route = source.slice(start, end);
+  const barrier = route.indexOf('pg_advisory_xact_lock_shared(hashtext(\'identity-l3-orphan-sweep\'))');
+  const consume = route.indexOf('consumeIdentityL3UploadCapability');
+  const publish = route.indexOf('storeIdentityL3Stream');
+  const reference = route.indexOf('UPDATE identity_l3_submissions');
+  assert.ok(barrier >= 0 && consume > barrier && publish > consume && reference > publish,
+    'shared transaction barrier must be acquired before token consumption/publication and held through reference write');
+});

@@ -7483,6 +7483,11 @@ app.post('/api/identity/l3/upload', validateRequestOrigin, requireSession, ident
   let committed = false;
   try {
     const uploaded = await withPooledTransaction(pool, async client => {
+      // Shared transaction lock excludes the exclusive orphan sweep from the
+      // moment before publication until the DB reference is committed/rolled back.
+      await client.query(
+        "SELECT pg_advisory_xact_lock_shared(hashtext('identity-l3-orphan-sweep'))"
+      );
       const { submissionId } = await consumeIdentityL3UploadCapability(client, {
         userId: req.authUser.id,
         uploadToken: token
