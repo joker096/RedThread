@@ -52,6 +52,12 @@ Vow does not programmatically add Didit face-blocklist entries. Didit documents 
 
 Account deletion must not wait for a verified non-renewing Lady Premium fixed term to expire. A one-time 12-month entitlement has no recurring provider obligation; deletion may proceed and the tombstone removes access. The workflow checks the fixed-term entitlement ledger both before the external billing step and again inside the ACK-gated transaction. A future `premium_until` without an active fixed-term record or a known Paddle subscription remains a fail-closed billing reconciliation hold. Active recurring subscriptions are canceled before deletion.
 
+## Retained reports and moderation provenance
+
+User reports are deliberately retained as safety evidence. Their `reporter_ref` and `reported_user_ref` fields are exact copies of the original `users.id` UUIDs. They have no foreign keys, but removing the FK does not make an exact UUID opaque or anonymous. The live `reporter_id` and `reported_user_id` references may be nulled by account deletion while the immutable snapshots remain directly linkable.
+
+Human moderation audit rows similarly retain `moderator_ref`, an exact copy of the moderator's `users.id` UUID. For report decisions, `details.targetUserId` also records the exact target UUID; `target_id` stores the report UUID and links the audit event back to retained report evidence. These values remain linkable personal data even after live moderator/report FKs are nulled. Do not describe these UUID snapshots as opaque or pseudonymous, and do not delete or rewrite the safety evidence to simulate anonymization. Any future replacement requires a versioned pseudonymous-reference design that preserves moderation accountability, status-transition verification, replay/export compatibility and an approved jurisdiction-specific retention schedule.
+
 ## Retained message and relationship references
 
 The authenticated deletion workflow replaces each authored message body with a fixed deletion marker and closes every match involving the account. It does **not** remove the message row, its `sender_id`, its `match_id`, or the participant UUIDs in `matches.user_a_id/user_b_id`. Closing a match and redacting a body reduce exposure but do not make the retained conversation/relationship history anonymous. These identifiers can still connect the retained row to the deleted account and, through the match, to the other participant.
