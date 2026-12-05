@@ -788,10 +788,16 @@ test('L3 schema persists metadata only and protects workflow decisions', {
         );
         await client.query('ROLLBACK TO SAVEPOINT reject_direct_l3_event_delete');
         await client.query('RELEASE SAVEPOINT reject_direct_l3_event_delete');
-        await client.query('DELETE FROM identity_l3_event_parent_test WHERE id = 1');
+        await client.query('SAVEPOINT reject_l3_event_parent_delete');
+        await assert.rejects(
+          client.query('DELETE FROM identity_l3_event_parent_test WHERE id = 1'),
+          error => error.code === '55000'
+        );
+        await client.query('ROLLBACK TO SAVEPOINT reject_l3_event_parent_delete');
+        await client.query('RELEASE SAVEPOINT reject_l3_event_parent_delete');
         const cascadedEvents = await client.query('SELECT COUNT(*)::int AS count FROM identity_l3_event_trigger_test');
-        assert.equal(cascadedEvents.rows[0].count, 0,
-          'account/submission privacy deletion must be able to cascade dependent audit rows');
+        assert.equal(cascadedEvents.rows[0].count, 1,
+          'parent deletion must not cascade-delete append-only L3 decision evidence');
       } finally {
         await client.query('ROLLBACK');
       }
