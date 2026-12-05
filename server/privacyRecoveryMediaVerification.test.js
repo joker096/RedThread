@@ -29,7 +29,7 @@ const pathDigest = createHash('sha256').update(storagePath).digest('hex');
 const isolatedEnv = { NODE_ENV: 'test', PRIVACY_RECOVERY_RESTORE_ISOLATED: 'true', PRIVACY_RECOVERY_RESTORE_DATABASE_NAME: 'vow_restore_test', PRIVACY_RECOVERY_RESTORE_DATABASE_ROLE: 'vow_restore_runner', PRIVACY_RECOVERY_RESTORE_CONFIRMATION: 'ISOLATED_RESTORE_ONLY' };
 const noPhysicalFilesystem = async () => {};
 
-function makePool({ receiptRows = [event], obligations = [{
+function makePool({ voiceConsentRows = [], receiptRows = [event], obligations = [{
   ledger_sequence: '7', queue_name: 'private_photo', storage_path_sha256: pathDigest
 }], queuePaths = [], voiceQueuePaths = [], completionRows = [{ ledger_sequence: '7', queue_name: 'private_photo', storage_path_sha256: pathDigest }], remainingPhotos = [], livePhotoPaths = [], liveVoicePaths = [], profiles = [{ user_id: event.subject_user_id, photo_urls: [] }], l3ConsentRows = [{ consent_version: 2, withdrawn_at: new Date('2026-11-18T00:00:00.000Z') }], l3TokenRows = [], l3SubmissionRows = [], l3PurgeJobRows = [], l3QueuedObjectRows = [], pendingLedgerIntentRows = [], undeliveredOutboxRows = [], unappliedOperationRows = [], expiredGiftDraftRows = [], giftOrderRows = [], giftVaultRows = [], giftAuditRows = [], giftDraftConsentRows = [], adConsentRows = [], adConsentHistoryRows = [], danglingProfilePhotoUrls = [], withdrawnVoiceMediaRows = [], withdrawnL3MediaRows = [], withdrawnL3TokenRows = [] } = {}) {
   const calls = [];
@@ -49,6 +49,9 @@ function makePool({ receiptRows = [event], obligations = [{
       if (sql.includes('SELECT storage_path FROM photo_assets')) return { rows: livePhotoPaths.map(storage_path => ({ storage_path })) };
       if (sql.includes('FROM photo_assets')) return { rows: remainingPhotos };
       if (sql.includes('LEFT JOIN profile_voice_intro_consents')) return { rows: withdrawnVoiceMediaRows };
+      if (sql.includes('SELECT consent_version, withdrawn_at FROM profile_voice_intro_consents')) {
+        return { rows: voiceConsentRows, rowCount: voiceConsentRows.length };
+      }
       if (sql.includes('FROM profile_voice_intros')) return { rows: liveVoicePaths.map(storage_path => ({ storage_path })) };
       if (sql.includes('FROM profiles')) return { rows: profiles, rowCount: profiles.length };
       if (sql.includes('expires_at <= statement_timestamp()') && sql.includes('FROM gift_address_drafts')) return { rows: expiredGiftDraftRows };
@@ -538,6 +541,52 @@ test('verification rejects remaining photo metadata and stale profile visibility
     verifyPrivateMediaPrivacyRecovery({ pool: staleUrlPool, env: isolatedEnv, snapshotLedgerSequence: 6, throughSequence: 7 }),
     /privacy_recovery_verification_photo_visibility_remains/
   );
+});
+
+
+function makeVoiceConsentEvent(purgeCount) {
+  return {
+    ...event,
+    event_type: 'voice_intro_consent_withdrawn',
+    resource_ref: null,
+    receipt_event_type: 'voice_intro_consent_withdrawn',
+    effect_event_type: 'voice_intro_consent_withdrawn',
+    event_digest: createHash('sha256').update(JSON.stringify([
+      '7', event.event_id, '1', 'voice_intro_consent_withdrawn',
+      event.subject_ref, null, event.occurred_at.toISOString(), event.received_at.toISOString()
+    ])).digest('hex'),
+    outcome_code: 'voice_intro_consent_withdrawn',
+    resource_id: null,
+    purge_count: purgeCount
+  };
+}
+
+test('voice-consent withdrawal verification accepts multiple purged voice intros', async () => {
+  const voiceEvent = makeVoiceConsentEvent(2);
+  const obligations = [
+    { ledger_sequence: '7', queue_name: 'private_voice_intro', storage_path_sha256: 'e'.repeat(64) },
+    { ledger_sequence: '7', queue_name: 'private_voice_intro', storage_path_sha256: 'f'.repeat(64) }
+  ];
+  const { pool, calls } = makePool({
+    voiceConsentRows: [{ consent_version: 1, withdrawn_at: new Date('2026-11-18T00:00:00.000Z') }],
+    receiptRows: [voiceEvent],
+    obligations,
+    completionRows: obligations,
+    profiles: []
+  });
+  const result = await verifyPrivateMediaPrivacyRecovery({
+    pool, env: isolatedEnv,
+    storageRoots: {
+      private_photo: '/tmp', private_voice_intro: '/tmp',
+      identity_l3_media: '/tmp', identity_l3_temp: '/tmp'
+    },
+    verifyPhysicalAbsence: noPhysicalFilesystem,
+    snapshotLedgerSequence: 6, throughSequence: 7
+  });
+  assert.equal(result.complete, true);
+  assert.equal(result.verifiedPurgeObligationCount, 2);
+  assert.equal(result.verifiedPurgeCompletionCount, 2);
+  assert.equal(calls.includes('COMMIT'), true);
 });
 
 function makeL3Event(purgeCount) {
