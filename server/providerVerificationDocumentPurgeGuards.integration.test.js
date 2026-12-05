@@ -308,11 +308,15 @@ test('account erasure preflight does not deadlock with a provider ownership upda
     );
     assert.equal(preservedOwner.rows[0]?.user_id, ownerId);
   } finally {
-    await deletionClient.query('ROLLBACK').catch(() => {});
-    await transferClient.query('ROLLBACK').catch(() => {});
+    // Release the session lock before waiting on the transfer connection. Its
+    // UPDATE may still be blocked inside the trigger on this exact lock.
     if (deletionLockHeld) {
       await deletionClient.query('SELECT pg_advisory_unlock(hashtext($1))', [safetyLockKey]).catch(() => {});
     }
+    // Roll back the deletion transaction next so any row locks it owns are
+    // released before the transfer connection is drained.
+    await deletionClient.query('ROLLBACK').catch(() => {});
+    await transferClient.query('ROLLBACK').catch(() => {});
     await pool.query('DELETE FROM partner_providers WHERE id = $1', [providerId]).catch(() => {});
     await pool.query('DELETE FROM users WHERE id = ANY($1::uuid[])', [[ownerId, nextOwnerId]]).catch(() => {});
     deletionClient.release();
