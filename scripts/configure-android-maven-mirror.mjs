@@ -24,13 +24,20 @@ for (const file of await walk(root)) {
   const output = [];
   let changed = false;
   for (const line of lines) {
-    if (/^\s*mavenCentral\(\)\s*$/.test(line) && !(output.at(-2)?.includes(marker) && output.at(-1)?.includes('storage-download.googleapis.com'))) {
+    const hasMavenCentral = /mavenCentral\(\)/.test(line);
+    const alreadyMirrored = output.at(-1)?.includes(marker) &&
+      output.at(-1)?.includes('storage-download.googleapis.com');
+    if (hasMavenCentral && !alreadyMirrored) {
       const indent = line.match(/^\s*/)?.[0] || '';
-      output.push(indent + marker);
-      output.push(indent + mirror);
+      // Capacitor plugins sometimes declare repositories inline, e.g.
+      // "repositories { google(); mavenCentral() }". Split before each
+      // declaration so the mirror is registered first in either DSL form.
+      output.push(line.replace(/mavenCentral\(\)/g, token =>
+        `${indent}${mirror} // ${marker}\n${indent}${token}`));
       changed = true;
+    } else {
+      output.push(line);
     }
-    output.push(line);
   }
   if (changed) {
     await writeFile(file, output.join('\n'));
