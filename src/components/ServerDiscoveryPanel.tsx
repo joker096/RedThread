@@ -63,15 +63,10 @@ export const isSafeProfilePhotoUrl = (value: unknown): value is string =>
   value.trim() === value &&
   /^\/api\/photos\/[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value);
 
-export function getDiscoveryErrorMessage(error: unknown, connectionError: string): string {
-  const message = error instanceof Error ? error.message : '';
-  // Native builds require an explicitly configured HTTPS API origin. Keep
-  // internal configuration/session codes out of the user-facing discovery UI.
-  if (/^mobile_api_(?:base_url_(?:not_configured|invalid)|https_required)$/.test(message) ||
-      message === 'session_refresh_unavailable') {
-    return connectionError;
-  }
-  return message || connectionError;
+export function getDiscoveryErrorMessage(_error: unknown, connectionError: string): string {
+  // Discovery failures may contain transport, server, or internal configuration
+  // details. Never render raw exception text in the user-facing mobile UI.
+  return connectionError;
 }
 
 export function isCurrentDiscoverySearchResponse(
