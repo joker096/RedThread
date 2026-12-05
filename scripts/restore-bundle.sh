@@ -358,6 +358,20 @@ else
     bash "$SCRIPT_DIR/restore-private-media.sh"
 fi
 
+
+if [[ "$FORMAT" == "format=vow-backup-bundle-v5" ]]; then
+  manifest_sha256="$(sha256sum "$BUNDLE_DIR/manifest.txt" | awk '{ print $1 }')"
+  psql --dbname="$RESTORE_DATABASE_URL" -X -v ON_ERROR_STOP=1 \
+    -v owner_role="$RESTORE_OWNER_ROLE" \
+    -v snapshot_id="$SNAPSHOT_ID" \
+    -v manifest_sha256="$manifest_sha256" \
+    -v ledger_archive_sha256="$LEDGER_SHA256" \
+    -v snapshot_sequence="$LEDGER_SNAPSHOT_SEQUENCE" \
+    -v through_sequence="$LEDGER_WATERMARK" \
+    -v event_count="$LEDGER_EVENT_COUNT" \
+    -f "$SCRIPT_DIR/record-privacy-recovery-restore-bundle.sql"
+fi
+
 if [[ "$FORMAT" == "format=vow-backup-bundle-v4" || "$FORMAT" == "format=vow-backup-bundle-v5" ]]; then
   printf 'Restored PostgreSQL plus photo, voice and L3 media volumes for bundle %s (consistency: %s) into isolated staging targets.\n' "$SNAPSHOT_ID" "$SNAPSHOT_CONSISTENCY"
 else
