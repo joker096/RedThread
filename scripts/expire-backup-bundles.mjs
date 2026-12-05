@@ -35,7 +35,7 @@ async function verifyBundle(dir,name,secret){
  if(!['vow-backup-bundle-v4','vow-backup-bundle-v5'].includes(format)||fields.get('snapshot_id')!==name||fields.get('snapshot_consistency')!=='writer_quiesced')throw Error('manifest_identity_invalid');
  if(format==='vow-backup-bundle-v5'){
   const snapshotSequence=fields.get('privacy_ledger_snapshot_sequence'),ledgerWatermark=fields.get('privacy_ledger_watermark'),eventCount=fields.get('privacy_ledger_event_count');
-  if(!/^(0|[1-9][0-9]*)$/.test(snapshotSequence||'')||! /^(0|[1-9][0-9]*)$/.test(ledgerWatermark||'')||
+  if(!/^(0|[1-9][0-9]*)$/.test(snapshotSequence||'')||!/^(0|[1-9][0-9]*)$/.test(ledgerWatermark||'')||
      eventCount!==ledgerWatermark||BigInt(snapshotSequence)>BigInt(ledgerWatermark))throw Error('manifest_ledger_snapshot_sequence_invalid');
  }
  const expectedEntries=new Set(['manifest.txt','manifest.hmac','manifest.sha256']),artifactPaths=new Set();
