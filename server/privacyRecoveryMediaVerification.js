@@ -35,7 +35,7 @@ function assertIsolated(env) {
 function canonicalLedgerEvent(event) {
   return [
     String(event.sequence ?? event.ledger_sequence),
-    event.event_id,
+    String(event.event_id).toLowerCase(),
     String(event.schema_version),
     event.event_type,
     String(event.subject_ref).toLowerCase(),
