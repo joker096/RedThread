@@ -40,6 +40,7 @@ LEDGER_ARCHIVE=""
 LEDGER_SHA256=""
 LEDGER_WATERMARK=""
 LEDGER_EVENT_COUNT=""
+LEDGER_SNAPSHOT_SEQUENCE=""
 MEDIA_ARCHIVE=""
 MEDIA_SHA256=""
 PHOTO_ARCHIVE=""
@@ -49,9 +50,11 @@ VOICE_SHA256=""
 L3_ARCHIVE=""
 L3_SHA256=""
 case "$FORMAT" in
-  format=vow-backup-bundle-v4)
-    if [[ "${#manifest_lines[@]}" -ne 15 ]]; then
-      echo "backup bundle v4 manifest line count is invalid" >&2
+  format=vow-backup-bundle-v5|format=vow-backup-bundle-v4)
+    expected_lines=15
+    if [[ "$FORMAT" == "format=vow-backup-bundle-v5" ]]; then expected_lines=16; fi
+    if [[ "${#manifest_lines[@]}" -ne "$expected_lines" ]]; then
+      echo "backup bundle manifest line count is invalid" >&2
       exit 1
     fi
     SNAPSHOT_ID="${manifest_lines[1]#snapshot_id=}"
@@ -68,6 +71,9 @@ case "$FORMAT" in
     LEDGER_SHA256="${manifest_lines[12]#privacy_ledger_sha256=}"
     LEDGER_WATERMARK="${manifest_lines[13]#privacy_ledger_watermark=}"
     LEDGER_EVENT_COUNT="${manifest_lines[14]#privacy_ledger_event_count=}"
+    if [[ "$FORMAT" == "format=vow-backup-bundle-v5" ]]; then
+      LEDGER_SNAPSHOT_SEQUENCE="${manifest_lines[15]#privacy_ledger_snapshot_sequence=}"
+    fi
     if [[ "${manifest_lines[2]}" != "snapshot_consistency=writer_quiesced" ||
           "${manifest_lines[5]}" != "private_photo_archive=$PHOTO_ARCHIVE" ||
           "${manifest_lines[7]}" != "private_voice_intro_archive=$VOICE_ARCHIVE" ||
@@ -83,7 +89,10 @@ case "$FORMAT" in
           ! "$LEDGER_SHA256" =~ ^[[:xdigit:]]{64}$ ||
           ! "$LEDGER_WATERMARK" =~ ^(0|[1-9][0-9]*)$ ||
           ! "$LEDGER_EVENT_COUNT" =~ ^(0|[1-9][0-9]*)$ ||
-          "$LEDGER_EVENT_COUNT" != "$LEDGER_WATERMARK" ]]; then
+          "$LEDGER_EVENT_COUNT" != "$LEDGER_WATERMARK" ||
+          ( "$FORMAT" == "format=vow-backup-bundle-v5" &&
+            ( ! "$LEDGER_SNAPSHOT_SEQUENCE" =~ ^(0|[1-9][0-9]*)$ ||
+              "$LEDGER_SNAPSHOT_SEQUENCE" -gt "$LEDGER_WATERMARK" ) ) ]]; then
       echo "backup bundle multi-volume manifest declaration is invalid" >&2
       exit 1
     fi
@@ -148,7 +157,7 @@ case "$FORMAT" in
     ;;
 esac
 
-if [[ "$FORMAT" == "format=vow-backup-bundle-v3" || "$FORMAT" == "format=vow-backup-bundle-v4" ]]; then
+if [[ "$FORMAT" == "format=vow-backup-bundle-v3" || "$FORMAT" == "format=vow-backup-bundle-v4" || "$FORMAT" == "format=vow-backup-bundle-v5" ]]; then
   : "${BACKUP_MANIFEST_HMAC_SECRET:?Set BACKUP_MANIFEST_HMAC_SECRET from the trusted restore secret store}"
   if [[ "${#BACKUP_MANIFEST_HMAC_SECRET}" -lt 32 ||
         ! -f "$BUNDLE_DIR/manifest.hmac" || -L "$BUNDLE_DIR/manifest.hmac" ]]; then
@@ -177,7 +186,7 @@ if [[ "${manifest_lines[1]}" != "snapshot_id=$SNAPSHOT_ID" ||
   echo "backup bundle manifest identity or PostgreSQL mapping is invalid" >&2
   exit 1
 fi
-if [[ "$FORMAT" == "format=vow-backup-bundle-v4" ]]; then
+if [[ "$FORMAT" == "format=vow-backup-bundle-v4" || "$FORMAT" == "format=vow-backup-bundle-v5" ]]; then
   for directory in postgres private-photo private-voice-intro identity-l3 privacy-ledger; do
     if [[ ! -d "$BUNDLE_DIR/$directory" || -L "$BUNDLE_DIR/$directory" ]]; then
       echo "backup bundle artifact directory is missing or is not a real directory: $directory" >&2
