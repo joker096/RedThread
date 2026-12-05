@@ -293,7 +293,7 @@ export async function loadVerifiedPrivacyLedgerFromBundle(bundleDirectory, {
     throw new Error('privacy_recovery_bundle_ledger_artifact_invalid');
   }
   const checksumText = await readFile(checksumPath, 'utf8');
-  const checksumMatch = checksumText.match(/^([a-f0-9]{64})\\s+\\*?([^\\r\\n]+)\\s*$/i);
+  const checksumMatch = checksumText.match(/^([a-f0-9]{64})\s+\*?([^\r\n]+)\s*$/i);
   if (!checksumMatch || checksumMatch[2] !== path.basename(ledger.relativePath)) {
     throw new Error('privacy_recovery_bundle_ledger_checksum_invalid');
   }
