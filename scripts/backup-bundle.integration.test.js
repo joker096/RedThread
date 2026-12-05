@@ -365,11 +365,12 @@ test('backup artifact pair restores PostgreSQL and private media into isolated s
     const bundleOwner = rootRun(['chown', '-R', `${writerUid}:${sharedGid}`, bundleDir]);
     assert.equal(bundleOwner.status, 0, bundleOwner.stderr);
     const manifest = await readFile(path.join(bundleDir, 'manifest.txt'), 'utf8');
-    assert.ok(manifest.includes('format=vow-backup-bundle-v4'));
+    assert.ok(manifest.includes('format=vow-backup-bundle-v5'));
     assert.ok(manifest.includes('snapshot_id=' + snapshotId));
     assert.ok(manifest.includes('snapshot_consistency=writer_quiesced'));
     assert.ok(manifest.includes('privacy_ledger_watermark=1'));
     assert.ok(manifest.includes('privacy_ledger_event_count=1'));
+    assert.ok(manifest.includes('privacy_ledger_snapshot_sequence=1'));
     const ledgerArchive = manifest.match(/^privacy_ledger_archive=(.+)$/m)?.[1];
     assert.ok(ledgerArchive);
     assert.ok((await readFile(path.join(bundleDir, ledgerArchive))).length > 0,
