@@ -19,6 +19,9 @@ test('mobile smoke API serves deterministic discovery data with native WebView C
       profiles: [],
       dailyQuota: { limit: 3, used: 0, remaining: 3, timezone: 'UTC' }
     });
+    const status = await fetch(`http://127.0.0.1:${address.port}/__smoke/status`);
+    assert.equal(status.status, 200);
+    assert.deepEqual(await status.json(), { profileSearchRequests: 1 });
 
     const preflight = await fetch(`http://127.0.0.1:${address.port}/api/profiles/search`, {
       method: 'OPTIONS',
