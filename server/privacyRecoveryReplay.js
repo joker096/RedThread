@@ -135,49 +135,30 @@ export async function stagePrivacyRecoveryEvents(client, {
       alreadyPresentCount += 1;
     }
     if (verifiedLedger) {
-      const importValues = [
-        verifiedLedger.snapshotId,
+      const marker = await client.query(
+        `SELECT manifest_sha256, ledger_archive_sha256, snapshot_ledger_sequence,
+                through_sequence, event_count
+           FROM privacy_recovery_restore_imports
+          WHERE snapshot_id = $1`,
+        [verifiedLedger.snapshotId]
+      );
+      const row = marker.rows?.[0];
+      const actual = row && [
+        String(row.manifest_sha256).toLowerCase(),
+        String(row.ledger_archive_sha256).toLowerCase(),
+        String(row.snapshot_ledger_sequence),
+        String(row.through_sequence),
+        String(row.event_count)
+      ];
+      const expected = [
         verifiedLedger.manifestSha256.toLowerCase(),
         verifiedLedger.ledgerArchiveSha256.toLowerCase(),
-        snapshotLedgerSequence,
-        watermark,
-        verifiedLedger.eventCount
+        String(snapshotLedgerSequence),
+        String(watermark),
+        String(verifiedLedger.eventCount)
       ];
-      const recorded = await client.query(
-        `INSERT INTO privacy_recovery_restore_imports
-          (snapshot_id, manifest_sha256, ledger_archive_sha256,
-           snapshot_ledger_sequence, through_sequence, event_count)
-         VALUES ($1, $2, $3, $4, $5, $6)
-         ON CONFLICT (snapshot_id) DO NOTHING
-         RETURNING snapshot_id`,
-        importValues
-      );
-      if (recorded.rowCount !== 1) {
-        const existingImport = await client.query(
-          `SELECT manifest_sha256, ledger_archive_sha256, snapshot_ledger_sequence,
-                  through_sequence, event_count
-             FROM privacy_recovery_restore_imports
-            WHERE snapshot_id = $1`,
-          [verifiedLedger.snapshotId]
-        );
-        const row = existingImport.rows?.[0];
-        const actual = row && [
-          String(row.manifest_sha256).toLowerCase(),
-          String(row.ledger_archive_sha256).toLowerCase(),
-          String(row.snapshot_ledger_sequence),
-          String(row.through_sequence),
-          String(row.event_count)
-        ];
-        const expected = [
-          verifiedLedger.manifestSha256.toLowerCase(),
-          verifiedLedger.ledgerArchiveSha256.toLowerCase(),
-          String(snapshotLedgerSequence),
-          String(watermark),
-          String(verifiedLedger.eventCount)
-        ];
-        if (!actual || JSON.stringify(actual) !== JSON.stringify(expected)) {
-          throw new Error('privacy_recovery_stage_conflicting_bundle_snapshot');
-        }
+      if (!actual || JSON.stringify(actual) !== JSON.stringify(expected)) {
+        throw new Error('privacy_recovery_stage_restore_snapshot_marker_missing_or_mismatched');
       }
     }
     commitAttempted = true;
