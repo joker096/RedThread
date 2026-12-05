@@ -5,6 +5,7 @@ import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { Client } from 'pg';
 import { assertPrivacyRecoveryReplayTarget } from './privacyRecoveryTargetGuard.js';
+import { stagePrivacyRecoveryEvents } from './privacyRecoveryReplay.js';
 
 const adminUrl = process.env.DATABASE_URL;
 const psqlAvailable = spawnSync('psql', ['--version'], { encoding: 'utf8' }).status === 0;
@@ -167,13 +168,23 @@ test('replay grant script provisions only the reviewed PostgreSQL table and sequ
     assert.deepEqual(stagingPrivileges.rows[0], {
       can_stage: true, can_update: false, can_delete: false, can_truncate: false
     });
-    await replay.query(
-      `INSERT INTO public.privacy_recovery_events
-        (ledger_sequence, event_id, schema_version, event_type, subject_ref, resource_ref, occurred_at, received_at)
-       VALUES (1, '123e4567-e89b-42d3-a456-426614174000', 1, 'private_photo_erasure_requested',
-               $1, $2, statement_timestamp(), statement_timestamp())`,
-      ['a'.repeat(64), 'b'.repeat(64)]
-    );
+    const staged = await stagePrivacyRecoveryEvents(replay, {
+      snapshotLedgerSequence: 0,
+      env,
+      events: [{
+        sequence: 1,
+        event_id: '123e4567-e89b-42d3-a456-426614174000',
+        schema_version: 1,
+        event_type: 'private_photo_erasure_requested',
+        subject_ref: 'a'.repeat(64),
+        resource_ref: 'b'.repeat(64),
+        occurred_at: '2026-11-14T08:00:00.000Z',
+        received_at: '2026-11-14T08:00:01.000Z'
+      }]
+    });
+    assert.deepEqual(staged, {
+      snapshotLedgerSequence: 0, stagedCount: 1, alreadyPresentCount: 0, throughSequence: 1
+    });
     await assert.rejects(
       replay.query('UPDATE public.privacy_recovery_events SET event_type = event_type WHERE ledger_sequence = 1'),
       /permission denied/
