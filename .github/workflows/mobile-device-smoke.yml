@@ -82,6 +82,7 @@ jobs:
         run: |
           npm run cap:ensure:android
           npx cap sync android
+          node ../scripts/configure-android-maven-mirror.mjs android
       - name: Build debug APK
         run: |
           cd android
