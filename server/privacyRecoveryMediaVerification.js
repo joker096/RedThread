@@ -90,7 +90,8 @@ export async function verifyPrivateMediaPrivacyRecovery({
           row.outcome_code !== expected[0] || row.event_digest !== eventDigest(row)) {
         throw new Error('privacy_recovery_verification_receipt_mismatch');
       }
-      const zeroPurge = ['voice_consent', 'gift_address_draft', 'gift_order_consent', 'ad_consent'].includes(expected[1]);
+      const zeroPurge = ['gift_address_draft', 'gift_order_consent', 'ad_consent'].includes(expected[1]);
+      const multiPurge = ['voice_consent', 'identity_l3_consent'].includes(expected[1]);
       const subjectOnlyEvent = ['voice_consent', 'identity_l3_consent', 'ad_consent'].includes(expected[1]);
       const resourceMissing = subjectOnlyEvent
         ? row.resource_id !== null || row.resource_ref !== null
@@ -99,7 +100,7 @@ export async function verifyPrivateMediaPrivacyRecovery({
       if (!row.subject_user_id || resourceMissing ||
           !Number.isSafeInteger(purgeCount) || purgeCount < 0 ||
           (zeroPurge && purgeCount !== 0) ||
-          (expected[1] !== 'identity_l3_consent' && !zeroPurge && purgeCount !== 1)) {
+          (!zeroPurge && !multiPurge && purgeCount !== 1)) {
         throw new Error('privacy_recovery_verification_effect_missing');
       }
       effects.push(row);
