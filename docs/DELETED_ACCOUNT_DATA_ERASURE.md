@@ -52,6 +52,10 @@ Vow does not programmatically add Didit face-blocklist entries. Didit documents 
 
 Account deletion must not wait for a verified non-renewing Lady Premium fixed term to expire. A one-time 12-month entitlement has no recurring provider obligation; deletion may proceed and the tombstone removes access. The workflow checks the fixed-term entitlement ledger both before the external billing step and again inside the ACK-gated transaction. A future `premium_until` without an active fixed-term record or a known Paddle subscription remains a fail-closed billing reconciliation hold. Active recurring subscriptions are canceled before deletion.
 
+## Partner-service bookings
+
+The base schema gives `service_booking_requests.match_id` and `requested_by` `ON DELETE RESTRICT` references. A booking therefore retains both a relationship locator and the direct UUID of the requesting account. This is separate from gift-order evidence and is not covered by merely closing a match or redacting messages. The account-deletion flow must fail closed rather than physically deleting a user row while a booking still references it. Do not cascade-delete or null the booking references until cancellation/completion, provider/payment reconciliation, dispute evidence, and an approved retention schedule are represented by a tested replacement model. Booking rows may contain request notes, so access control and any eventual content-redaction policy must be reviewed separately from identifier pseudonymization.
+
 ## Retained reports and moderation provenance
 
 User reports are deliberately retained as safety evidence. Their `reporter_ref` and `reported_user_ref` fields are exact copies of the original `users.id` UUIDs. They have no foreign keys, but removing the FK does not make an exact UUID opaque or anonymous. The live `reporter_id` and `reported_user_id` references may be nulled by account deletion while the immutable snapshots remain directly linkable.
