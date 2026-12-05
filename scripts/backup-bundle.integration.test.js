@@ -370,7 +370,6 @@ test('backup artifact pair restores PostgreSQL and private media into isolated s
     assert.ok(manifest.includes('snapshot_consistency=writer_quiesced'));
     assert.ok(manifest.includes('privacy_ledger_watermark=1'));
     assert.ok(manifest.includes('privacy_ledger_event_count=1'));
-    assert.ok(manifest.includes('privacy_ledger_snapshot_sequence=0'));
     assert.ok(manifest.includes('privacy_ledger_snapshot_sequence=0'),
       'the snapshot sequence must reflect the PostgreSQL ACK/applied boundary, not the later full export watermark');
     const ledgerArchive = manifest.match(/^privacy_ledger_archive=(.+)$/m)?.[1];
