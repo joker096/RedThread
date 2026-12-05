@@ -200,6 +200,6 @@ export async function stagePrivacyRecoveryEvents(client, {
     stagedCount: insertedCount,
     alreadyPresentCount,
     throughSequence: watermark,
-    restoreImportRecorded: verifiedLedger !== undefined
+    ...(verifiedLedger !== undefined ? { restoreImportRecorded: true } : {})
   };
 }
