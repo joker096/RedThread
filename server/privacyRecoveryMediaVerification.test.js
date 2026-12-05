@@ -761,7 +761,8 @@ test('archive provenance binds every staged sequence and canonical event field',
       occurred_at: '2026-11-30T12:01:00.000Z', received_at: '2026-11-30T12:01:01.000Z' }
   ];
   const stagedRows = archiveEvents.slice(1).map(event => ({
-    ledger_sequence: String(event.sequence), ...event
+    ledger_sequence: String(event.sequence), ...event,
+    event_id: event.event_id.toUpperCase()
   }));
   assert.deepEqual(assertPrivacyRecoveryArchiveEventsMatchStagedRows({
     snapshotLedgerSequence: 1, throughSequence: 2, archiveEvents, stagedRows
