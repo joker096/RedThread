@@ -182,6 +182,70 @@ test('verifies every authenticated v5 bundle artifact and validates all five enc
   }
 });
 
+test('loads replay input only from an HMAC-bound v5 manifest and matching decrypted Ledger archive', async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'vow-backup-bundle-import-'));
+  const identity = path.join(root, 'age-identity.txt');
+  try {
+    const { bundleDir, artifacts } = await addBundle(root, '20261202T120000Z', '0');
+    await writeFile(identity, 'AGE-SECRET-KEY-TEST');
+    const ledgerPath = path.join(bundleDir, artifacts[4].directory, artifacts[4].name);
+    const ledgerBytes = await readFile(ledgerPath);
+    const events = [{
+      sequence: 1,
+      event_id: '123e4567-e89b-42d3-a456-426614174000',
+      schema_version: 1,
+      event_type: 'private_photo_erasure_requested',
+      subject_ref: 'a'.repeat(64),
+      resource_ref: null,
+      occurred_at: '2026-11-30T12:00:00.000Z',
+      received_at: '2026-11-30T12:00:01.000Z'
+    }];
+    let verifierArgs;
+    const { loadVerifiedPrivacyLedgerFromBundle } = await import('./verify-encrypted-backups.js');
+    const loaded = await loadVerifiedPrivacyLedgerFromBundle(bundleDir, {
+      manifestHmacSecret: manifestSecret,
+      ageIdentityFile: identity,
+      ledgerVerifier: async args => {
+        verifierArgs = args;
+        return {
+          firstSequence: 1, lastSequence: 1, eventCount: 1,
+          sha256: createHash('sha256').update(ledgerBytes).digest('hex'),
+          events
+        };
+      }
+    });
+    assert.equal(verifierArgs.archivePath, ledgerPath);
+    assert.equal(verifierArgs.identityFile, identity);
+    assert.equal(verifierArgs.includeEvents, true);
+    assert.equal(loaded.snapshotId, '20261202T120000Z');
+    assert.equal(loaded.snapshotLedgerSequence, 0);
+    assert.equal(loaded.throughSequence, 1);
+    assert.equal(loaded.eventCount, 1);
+    assert.equal(loaded.ledgerArchiveSha256, verifierArgs.archivePath ? loaded.ledgerArchiveSha256 : null);
+    assert.equal(loaded.events[0].event_id, events[0].event_id);
+    assert.match(loaded.manifestSha256, /^[a-f0-9]{64}$/);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test('refuses legacy v4 bundles as replay input even when their manifest is authenticated', async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'vow-backup-bundle-import-v4-'));
+  const identity = path.join(root, 'age-identity.txt');
+  try {
+    const { bundleDir } = await addBundle(root, '20261202T120001Z', '0', 'vow-backup-bundle-v4');
+    await writeFile(identity, 'AGE-SECRET-KEY-TEST');
+    const { loadVerifiedPrivacyLedgerFromBundle } = await import('./verify-encrypted-backups.js');
+    await assert.rejects(loadVerifiedPrivacyLedgerFromBundle(bundleDir, {
+      manifestHmacSecret: manifestSecret,
+      ageIdentityFile: identity,
+      ledgerVerifier: async () => { throw new Error('must_not_decrypt_legacy'); }
+    }), /privacy_recovery_bundle_v5_required_for_import/);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
 test('bundle verifier rejects a recomputed public checksum when manifest HMAC is stale', async () => {
   const root = await mkdtemp(path.join(os.tmpdir(), 'vow-backup-bundle-hmac-'));
   try {
