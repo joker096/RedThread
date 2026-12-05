@@ -116,12 +116,13 @@ BEGIN
   IF TG_OP = 'UPDATE'
      AND pg_trigger_depth() > 1
      AND (
-       (NEW.submission_id IS DISTINCT FROM OLD.submission_id
-         AND NOT (OLD.submission_id IS NOT NULL AND NEW.submission_id IS NULL))
-       OR
-       (NEW.user_id IS DISTINCT FROM OLD.user_id
-         AND NOT (OLD.user_id IS NOT NULL AND NEW.user_id IS NULL))
-     ) IS FALSE
+       NEW.submission_id IS NOT DISTINCT FROM OLD.submission_id
+       OR (OLD.submission_id IS NOT NULL AND NEW.submission_id IS NULL)
+     )
+     AND (
+       NEW.user_id IS NOT DISTINCT FROM OLD.user_id
+       OR (OLD.user_id IS NOT NULL AND NEW.user_id IS NULL)
+     )
      AND (
        NEW.submission_id IS DISTINCT FROM OLD.submission_id
        OR NEW.user_id IS DISTINCT FROM OLD.user_id
