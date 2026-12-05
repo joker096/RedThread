@@ -82,6 +82,8 @@ jobs:
         run: npm run cap:ensure:android
       - name: Sync Capacitor Android
         run: npx cap sync android
+      - name: Configure resilient Maven Central mirror
+        run: node scripts/configure-android-maven-mirror.mjs android
       - name: Build debug APK
         run: |
           cd android
