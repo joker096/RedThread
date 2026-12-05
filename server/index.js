@@ -3371,25 +3371,41 @@ app.get('/api/photos/:photoId', requireSession, async (req,res) => {
       await client.query('ROLLBACK');
       return res.status(404).end();
     }
-    // Serialize the complete private-file read with account deletion and
-    // pair blocking. Keep the transaction open until bytes are loaded so a
-    // deletion cannot unlink the file between authorization and readFile().
-    await acquireGiftSafetyUserLocks(client, req.authUser.id, owner.rows[0].user_id);
+    // Serialize authorization, audit and the complete private-file read with
+    // account deletion and pair blocking. Keep the transaction open until the
+    // bytes are loaded so deletion cannot unlink the file after authorization.
+    const ownerId = owner.rows[0].user_id;
+    await acquireGiftSafetyUserLocks(client, req.authUser.id, ownerId);
+    const viewer = await client.query(
+      "SELECT role FROM users WHERE id = $1 AND status = 'active' FOR SHARE",
+      [req.authUser.id]
+    );
+    if (!viewer.rows[0]) {
+      await client.query('ROLLBACK');
+      return res.status(401).end();
+    }
+    const moderatorAccess = ['admin', 'moderator'].includes(viewer.rows[0].role) &&
+      String(ownerId).toLowerCase() !== String(req.authUser.id).toLowerCase();
     const result=await client.query(
       `SELECT a.storage_path AS "storagePath",a.mime_type AS "mimeType"
        FROM photo_assets a JOIN profiles p ON p.user_id=a.user_id JOIN users u ON u.id=a.user_id
-       JOIN users viewer ON viewer.id=$2 AND viewer.status='active'
        WHERE a.id=$1 AND u.status='active'
          AND ('/api/photos/' || a.id::text)=ANY(COALESCE(p.photo_urls,'{}'))
-         AND (a.user_id=$2 OR ($3::boolean AND a.review_status IN ('pending','approved','rejected')) OR (a.review_status='approved' AND p.is_visible=TRUE AND (p.gender <> 'male' OR EXISTS (SELECT 1 FROM identity_verifications iv WHERE iv.user_id = p.user_id AND iv.provider = 'didit' AND iv.status = 'verified' AND iv.provider_environment = 'live') AND identity_l3_has_active_approval(p.user_id)) AND NOT EXISTS (
+         AND (a.user_id=$2 OR ($3::boolean AND a.review_status='pending') OR (a.review_status='approved' AND p.is_visible=TRUE AND (p.gender <> 'male' OR EXISTS (SELECT 1 FROM identity_verifications iv WHERE iv.user_id = p.user_id AND iv.provider = 'didit' AND iv.status = 'verified' AND iv.provider_environment = 'live') AND identity_l3_has_active_approval(p.user_id)) AND NOT EXISTS (
            SELECT 1 FROM user_blocks b WHERE (b.blocker_id=$2 AND b.blocked_id=a.user_id) OR (b.blocker_id=a.user_id AND b.blocked_id=$2)
          ))) LIMIT 1`,
-      [req.params.photoId,req.authUser.id,['admin','moderator'].includes(req.authUser.role)]
+      [req.params.photoId,req.authUser.id,moderatorAccess]
     );
     const asset=result.rows[0];
     if(!asset) {
       await client.query('ROLLBACK');
       return res.status(404).end();
+    }
+    if (moderatorAccess) {
+      await client.query(
+        'INSERT INTO moderation_audit_log (moderator_id, action, target_type, target_id, details) VALUES ($1, $2, $3, $4, $5::jsonb)',
+        [req.authUser.id, 'photo_media_viewed', 'photo_asset', req.params.photoId, JSON.stringify({ userId: ownerId })]
+      );
     }
     const bytes=await readFile(asset.storagePath);
     await client.query('COMMIT');
