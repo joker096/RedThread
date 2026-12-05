@@ -113,6 +113,24 @@ export async function verifyPrivateMediaPrivacyRecovery({
     await client.query('BEGIN TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY');
     beginAcknowledged = true;
     await assertPrivacyRecoveryRestoreTarget(client, env);
+    if (verifiedLedger) {
+      const importResult = await client.query(
+        `SELECT manifest_sha256, ledger_archive_sha256, snapshot_ledger_sequence,
+                through_sequence, event_count
+           FROM privacy_recovery_restore_imports
+          WHERE snapshot_id = $1`,
+        [verifiedLedger.snapshotId]
+      );
+      const imported = importResult.rows?.[0];
+      if (!imported ||
+          String(imported.manifest_sha256).toLowerCase() !== verifiedLedger.manifestSha256.toLowerCase() ||
+          String(imported.ledger_archive_sha256).toLowerCase() !== verifiedLedger.ledgerArchiveSha256.toLowerCase() ||
+          Number(imported.snapshot_ledger_sequence) !== snapshotLedgerSequence ||
+          Number(imported.through_sequence) !== throughSequence ||
+          Number(imported.event_count) !== verifiedLedger.eventCount) {
+        throw new Error('privacy_recovery_verification_import_provenance_missing_or_mismatched');
+      }
+    }
     const result = await client.query(
       `SELECT e.ledger_sequence, e.event_id, e.schema_version, e.event_type,
               e.subject_ref, e.resource_ref, e.occurred_at, e.received_at,
