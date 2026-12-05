@@ -3,6 +3,7 @@ import { pathToFileURL } from 'node:url';
 import path from 'node:path';
 import { loadVerifiedPrivacyLedgerFromBundle } from './verify-encrypted-backups.js';
 import { stagePrivacyRecoveryEvents } from '../server/privacyRecoveryReplay.js';
+import { assertPrivacyRecoveryRestoreTargetConfig } from '../server/privacyRecoveryTargetGuard.js';
 
 const { Pool } = pg;
 
@@ -24,6 +25,7 @@ export async function importPrivacyRecoveryBundle({
       !pool || typeof pool.connect !== 'function') {
     throw new Error('privacy_recovery_bundle_import_configuration_invalid');
   }
+  assertPrivacyRecoveryRestoreTargetConfig(env);
 
   const verifiedLedger = await loadBundle(bundleDirectory, {
     manifestHmacSecret: env.BACKUP_MANIFEST_HMAC_SECRET,
