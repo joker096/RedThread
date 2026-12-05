@@ -178,6 +178,16 @@ texts = [
                   node.attrib.get("content-desc", "").strip())
     if value
 ]
+# A visible discovery heading is not enough: the native app must also complete
+# its API request against the isolated CI fixture, rather than render a
+# connection-error state while the shell remains alive.
+connection_failures = (
+    "Could not connect to the server.",
+    "Не удалось подключиться к серверу.",
+    "სერვერთან დაკავშირება ვერ მოხერხდა.",
+)
+if any(marker in value for marker in connection_failures for value in texts):
+    raise SystemExit("Native app rendered an API connection failure")
 # Native configuration and transport failures must never leak internal details
 # into the rendered accessibility tree or user-visible UI.
 forbidden_details = (
