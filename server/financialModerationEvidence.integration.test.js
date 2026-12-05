@@ -254,7 +254,7 @@ test('financial and moderation evidence is immutable and checkout rollovers are 
       );
       await client.query(`
         CREATE TEMP TABLE audit_append_only_test (
-          moderator_id uuid, moderator_ref uuid, action text, target_type text, target_id text,
+          moderator_id uuid, moderator_ref uuid, action text, action text, target_type text, target_id text,
           reason text, details jsonb, created_at timestamptz
         ) ON COMMIT DROP
       `);
@@ -1221,7 +1221,7 @@ test('financial and moderation evidence is immutable and checkout rollovers are 
       await client.query('SAVEPOINT forged_moderator_snapshot');
       await assert.rejects(
         client.query(
-          'INSERT INTO moderation_actor_snapshot_guard_test VALUES (NULL, $1)',
+          "INSERT INTO moderation_actor_snapshot_guard_test (moderator_id, moderator_ref, action) VALUES (NULL, $1, 'test_action')",
           [forgedModeratorRef]
         ),
         error => error.code === '23514'
@@ -1230,7 +1230,11 @@ test('financial and moderation evidence is immutable and checkout rollovers are 
       await client.query('RELEASE SAVEPOINT forged_moderator_snapshot');
       const moderatorActorId = randomUUID();
       await client.query(
-        'INSERT INTO moderation_actor_snapshot_guard_test VALUES ($1, NULL)',
+        "INSERT INTO users (id, email, password_hash, role, status) VALUES ($1, $2, 'test-only-hash', 'moderator', 'active')",
+        [moderatorActorId, `snapshot-moderator-${moderatorActorId}@example.invalid`]
+      );
+      await client.query(
+        "INSERT INTO moderation_actor_snapshot_guard_test (moderator_id, moderator_ref, action) VALUES ($1, NULL, 'test_action')",
         [moderatorActorId]
       );
       const moderatorSnapshot = await client.query(
