@@ -13,11 +13,11 @@ test('runtime database identity cannot promote or demote user accounts through d
     'utf8'
   );
   assert.match(migration, /CREATE OR REPLACE FUNCTION public\.prevent_runtime_user_role_change\(\)/);
-  assert.match(migration, /NEW\.role IS DISTINCT FROM OLD\.role/);
+  assert.match(migration, /TG_OP = 'INSERT' AND NEW\.role IS DISTINCT FROM 'member'/);\n  assert.match(migration, /TG_OP = 'UPDATE' AND NEW\.role IS DISTINCT FROM OLD\.role/);
   assert.match(migration, /pg_has_role\(session_user, 'vow_app_runtime', 'MEMBER'\)/);
   assert.match(migration, /RAISE EXCEPTION 'application runtime cannot change account roles'/);
   assert.match(migration, /ERRCODE = '42501'/);
-  assert.match(migration, /BEFORE UPDATE OF role ON public\.users/);
+  assert.match(migration, /BEFORE INSERT OR UPDATE OF role ON public\.users/);
   assert.match(migration, /EXECUTE FUNCTION public\.prevent_runtime_user_role_change\(\)/);
   assert.doesNotMatch(migration, /SECURITY DEFINER/i);
 });
@@ -42,7 +42,7 @@ test('PostgreSQL installs the runtime role-change guard on users.role', {
     assert.equal(trigger.rowCount, 1, 'migration 289 must install the users.role guard');
     assert.equal(trigger.rows[0].tgenabled, 'O', 'role guard must be enabled for ordinary sessions');
     assert.match(trigger.rows[0].definition, /pg_has_role\(session_user, 'vow_app_runtime', 'MEMBER'\)/);
-    assert.match(trigger.rows[0].definition, /42501/);
+    assert.match(trigger.rows[0].definition, /TG_OP = 'INSERT'/);\n    assert.match(trigger.rows[0].definition, /NEW\.role IS DISTINCT FROM 'member'/);\n    assert.match(trigger.rows[0].definition, /TG_OP = 'UPDATE'/);\n    assert.match(trigger.rows[0].definition, /42501/);
   } finally {
     await client.end();
   }
