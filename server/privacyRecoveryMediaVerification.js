@@ -32,17 +32,71 @@ function assertIsolated(env) {
   }
 }
 
+function canonicalLedgerEvent(event) {
+  return [
+    String(event.sequence ?? event.ledger_sequence),
+    event.event_id,
+    String(event.schema_version),
+    event.event_type,
+    String(event.subject_ref).toLowerCase(),
+    event.resource_ref?.toLowerCase() ?? null,
+    new Date(event.occurred_at).toISOString(),
+    new Date(event.received_at).toISOString()
+  ];
+}
+
+export function assertPrivacyRecoveryArchiveEventsMatchStagedRows({
+  snapshotLedgerSequence, throughSequence, archiveEvents, stagedRows
+}) {
+  if (!Number.isSafeInteger(snapshotLedgerSequence) || snapshotLedgerSequence < 0 ||
+      !Number.isSafeInteger(throughSequence) || throughSequence < snapshotLedgerSequence ||
+      !Array.isArray(archiveEvents) || archiveEvents.length !== throughSequence ||
+      !Array.isArray(stagedRows)) {
+    throw new Error('privacy_recovery_verification_archive_provenance_invalid');
+  }
+  const expected = archiveEvents.filter(event => event.sequence > snapshotLedgerSequence);
+  if (expected.length !== throughSequence - snapshotLedgerSequence ||
+      stagedRows.length !== expected.length) {
+    throw new Error('privacy_recovery_verification_archive_range_mismatch');
+  }
+  for (let index = 0; index < expected.length; index += 1) {
+    const archiveEvent = expected[index];
+    const stagedRow = stagedRows[index];
+    if (archiveEvent.sequence !== snapshotLedgerSequence + index + 1 ||
+        Number(stagedRow.ledger_sequence) !== archiveEvent.sequence ||
+        JSON.stringify(canonicalLedgerEvent(archiveEvent)) !==
+          JSON.stringify(canonicalLedgerEvent(stagedRow))) {
+      throw new Error('privacy_recovery_verification_archive_event_mismatch');
+    }
+  }
+  return { verifiedArchiveEventCount: archiveEvents.length, verifiedStagedEventCount: stagedRows.length };
+}
+
 export async function verifyPrivateMediaPrivacyRecovery({
   pool,
   env = process.env,
   snapshotLedgerSequence,
   throughSequence,
+  verifiedLedger,
   storageRoots,
   verifyPhysicalAbsence = verifyPhysicalPurgeAbsence
 }) {
   assertIsolated(env);
   assertPrivacyRecoveryRestoreTargetConfig(env);
   if (!pool || typeof pool.connect !== 'function') throw new TypeError('privacy_recovery_verification_pool_required');
+  if (verifiedLedger !== undefined) {
+    if (!verifiedLedger || typeof verifiedLedger.snapshotId !== 'string' ||
+        !/^[a-f0-9]{64}$/i.test(verifiedLedger.manifestSha256 || '') ||
+        !/^[a-f0-9]{64}$/i.test(verifiedLedger.ledgerArchiveSha256 || '') ||
+        !Number.isSafeInteger(verifiedLedger.snapshotLedgerSequence) ||
+        !Number.isSafeInteger(verifiedLedger.throughSequence) ||
+        !Number.isSafeInteger(verifiedLedger.eventCount) ||
+        !Array.isArray(verifiedLedger.events)) {
+      throw new TypeError('privacy_recovery_verification_verified_ledger_invalid');
+    }
+    snapshotLedgerSequence = verifiedLedger.snapshotLedgerSequence;
+    throughSequence = verifiedLedger.throughSequence;
+  }
   if (!Number.isSafeInteger(snapshotLedgerSequence) || snapshotLedgerSequence < 0 ||
       !Number.isSafeInteger(throughSequence) || throughSequence < snapshotLedgerSequence) {
     throw new TypeError('privacy_recovery_verification_watermark_invalid');
@@ -76,6 +130,16 @@ export async function verifyPrivateMediaPrivacyRecovery({
     const events = result.rows || [];
     if (events.length !== throughSequence - snapshotLedgerSequence) {
       throw new Error('privacy_recovery_verification_sequence_range_incomplete');
+    }
+    if (verifiedLedger) {
+      if (verifiedLedger.eventCount !== throughSequence ||
+          verifiedLedger.events.length !== verifiedLedger.eventCount) {
+        throw new Error('privacy_recovery_verification_verified_ledger_range_invalid');
+      }
+      assertPrivacyRecoveryArchiveEventsMatchStagedRows({
+        snapshotLedgerSequence, throughSequence,
+        archiveEvents: verifiedLedger.events, stagedRows: events
+      });
     }
 
     const effects = [];
@@ -479,6 +543,16 @@ export async function verifyPrivateMediaPrivacyRecovery({
     transactionOpen = false;
     return {
       complete: true,
+      ...(verifiedLedger ? {
+        archiveProvenance: {
+          snapshotId: verifiedLedger.snapshotId,
+          manifestSha256: verifiedLedger.manifestSha256,
+          ledgerArchiveSha256: verifiedLedger.ledgerArchiveSha256,
+          snapshotLedgerSequence,
+          throughSequence,
+          eventCount: verifiedLedger.eventCount
+        }
+      } : {}),
       verifiedEventCount: events.length,
       verifiedPhotoErasureCount: photoIds.length,
       verifiedVoiceErasureCount: voiceIds.length,
