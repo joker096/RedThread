@@ -4,6 +4,7 @@ import { createReadStream } from 'node:fs';
 import { lstat, readFile, readdir } from 'node:fs/promises';
 import { spawn } from 'node:child_process';
 import path from 'node:path';
+import { verifyEncryptedLedgerExport } from './verify-privacy-ledger-export.mjs';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const SCRIPT_DIR = path.dirname(fileURLToPath(import.meta.url));
@@ -201,7 +202,14 @@ function parseV4BundleManifest(manifestText, directoryName) {
       throw new Error('backup_bundle_snapshot_ledger_sequence_invalid');
     }
   }
-  return { snapshotId, artifacts, snapshotLedgerSequence };
+  return {
+    format: isV5 ? 'vow-backup-bundle-v5' : 'vow-backup-bundle-v4',
+    snapshotId,
+    artifacts,
+    snapshotLedgerSequence,
+    ledgerWatermark: Number(watermark),
+    ledgerEventCount: Number(eventCount)
+  };
 }
 
 async function verifyBundleManifest(bundleDirectory, { manifestHmacSecret }) {
@@ -243,6 +251,79 @@ async function verifyBundleManifest(bundleDirectory, { manifestHmacSecret }) {
     throw new Error('backup_bundle_manifest_authentication_failed');
   }
   return manifestBytes.toString('utf8');
+}
+
+/**
+ * Load replay input only from a complete v5 bundle whose manifest HMAC,
+ * manifest sidecars, Ledger archive digest, archive sidecar, age decryption,
+ * and NDJSON contents all verify. Legacy v4 bundles are deliberately
+ * ineligible because they do not bind the PostgreSQL snapshot Ledger boundary.
+ */
+export async function loadVerifiedPrivacyLedgerFromBundle(bundleDirectory, {
+  manifestHmacSecret,
+  ageIdentityFile,
+  ledgerVerifier = verifyEncryptedLedgerExport
+} = {}) {
+  if (typeof bundleDirectory !== 'string' || !bundleDirectory ||
+      typeof ageIdentityFile !== 'string' || !ageIdentityFile) {
+    throw new Error('privacy_recovery_bundle_import_configuration_invalid');
+  }
+  const root = path.resolve(bundleDirectory);
+  const rootInfo = await lstat(root);
+  if (!rootInfo.isDirectory() || rootInfo.isSymbolicLink()) {
+    throw new Error('privacy_recovery_bundle_directory_invalid');
+  }
+  const bundleName = path.basename(root);
+  const manifestText = await verifyBundleManifest(root, { manifestHmacSecret });
+  const parsed = parseV4BundleManifest(manifestText, bundleName);
+  if (parsed.format !== 'vow-backup-bundle-v5' || parsed.snapshotLedgerSequence === null) {
+    throw new Error('privacy_recovery_bundle_v5_required_for_import');
+  }
+  const ledger = parsed.artifacts.find(artifact => artifact.name === 'privacy_ledger');
+  if (!ledger) throw new Error('privacy_recovery_bundle_ledger_missing');
+  const archivePath = path.join(root, ledger.relativePath);
+  const archiveDirectory = path.dirname(archivePath);
+  const directoryInfo = await lstat(archiveDirectory);
+  const archiveInfo = await lstat(archivePath);
+  const checksumPath = archivePath + '.sha256';
+  const checksumInfo = await lstat(checksumPath);
+  if (directoryInfo.isSymbolicLink() || !directoryInfo.isDirectory() ||
+      archiveInfo.isSymbolicLink() || !archiveInfo.isFile() ||
+      checksumInfo.isSymbolicLink() || !checksumInfo.isFile()) {
+    throw new Error('privacy_recovery_bundle_ledger_artifact_invalid');
+  }
+  const checksumText = await readFile(checksumPath, 'utf8');
+  const checksumMatch = checksumText.match(/^([a-f0-9]{64})\\s+\\*?([^\\r\\n]+)\\s*$/i);
+  if (!checksumMatch || checksumMatch[2] !== path.basename(ledger.relativePath)) {
+    throw new Error('privacy_recovery_bundle_ledger_checksum_invalid');
+  }
+  const actualDigest = await sha256File(archivePath);
+  if (actualDigest.toLowerCase() !== ledger.digest.toLowerCase() ||
+      actualDigest.toLowerCase() !== checksumMatch[1].toLowerCase()) {
+    throw new Error('privacy_recovery_bundle_ledger_digest_mismatch');
+  }
+  const verified = await ledgerVerifier({
+    archivePath,
+    identityFile: ageIdentityFile,
+    includeEvents: true
+  });
+  if (!verified || verified.sha256?.toLowerCase() !== actualDigest.toLowerCase() ||
+      verified.lastSequence !== parsed.ledgerWatermark ||
+      verified.eventCount !== parsed.ledgerEventCount ||
+      !Array.isArray(verified.events) || verified.events.length !== parsed.ledgerEventCount ||
+      parsed.snapshotLedgerSequence > verified.lastSequence) {
+    throw new Error('privacy_recovery_bundle_ledger_manifest_mismatch');
+  }
+  const manifestDigest = createHash('sha256').update(manifestText, 'utf8').digest('hex');
+  return Object.freeze({
+    snapshotId: parsed.snapshotId,
+    manifestSha256: manifestDigest,
+    ledgerArchiveSha256: actualDigest,
+    snapshotLedgerSequence: parsed.snapshotLedgerSequence,
+    throughSequence: verified.lastSequence,
+    eventCount: verified.eventCount,
+    events: verified.events
+  });
 }
 
 export async function verifyEncryptedBackupBundleDirectory(directory, {
