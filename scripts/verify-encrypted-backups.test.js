@@ -187,6 +187,7 @@ test('loads replay input only from an HMAC-bound v5 manifest and matching decryp
   const identity = path.join(root, 'age-identity.txt');
   try {
     const { bundleDir, artifacts } = await addBundle(root, '20261202T120000Z', '0');
+    await chmod(bundleDir, 0o700);
     await writeFile(identity, 'AGE-SECRET-KEY-TEST');
     const ledgerPath = path.join(bundleDir, artifacts[4].directory, artifacts[4].name);
     const ledgerBytes = await readFile(ledgerPath);
@@ -238,6 +239,7 @@ test('refuses legacy v4 bundles as replay input even when their manifest is auth
   const identity = path.join(root, 'age-identity.txt');
   try {
     const { bundleDir } = await addBundle(root, '20261202T120001Z', '0', 'vow-backup-bundle-v4');
+    await chmod(bundleDir, 0o700);
     await writeFile(identity, 'AGE-SECRET-KEY-TEST');
     const { loadVerifiedPrivacyLedgerFromBundle } = await import('./verify-encrypted-backups.js');
     await assert.rejects(loadVerifiedPrivacyLedgerFromBundle(bundleDir, {
@@ -255,6 +257,7 @@ test('verified bundle loader rejects a changed Ledger sidecar before decryption'
   const identity = path.join(root, 'age-identity.txt');
   try {
     const { bundleDir, artifacts } = await addBundle(root, '20261202T120002Z', '0');
+    await chmod(bundleDir, 0o700);
     await writeFile(identity, 'AGE-SECRET-KEY-TEST');
     const ledgerPath = path.join(bundleDir, artifacts[4].directory, artifacts[4].name);
     await chmod(path.dirname(ledgerPath), 0o700);
