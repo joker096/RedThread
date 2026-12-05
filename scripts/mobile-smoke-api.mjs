@@ -6,6 +6,7 @@ const SMOKE_PROFILES = Object.freeze({
 });
 
 export function createMobileSmokeApiServer() {
+  let profileSearchRequests = 0;
   return http.createServer((request, response) => {
     response.setHeader('Access-Control-Allow-Origin', '*');
     response.setHeader('Access-Control-Allow-Methods', 'GET, OPTIONS');
@@ -19,7 +20,14 @@ export function createMobileSmokeApiServer() {
     }
 
     const requestUrl = new URL(request.url || '/', 'http://127.0.0.1');
+    if (request.method === 'GET' && requestUrl.pathname === '/__smoke/status') {
+      response.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+      response.end(JSON.stringify({ profileSearchRequests }));
+      return;
+    }
+
     if (request.method === 'GET' && requestUrl.pathname === '/api/profiles/search') {
+      profileSearchRequests += 1;
       response.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
       response.end(JSON.stringify(SMOKE_PROFILES));
       return;
