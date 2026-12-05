@@ -123,3 +123,16 @@ Before release, the provider workflow must define the storage backend and privat
 ## Limited retention and legal review
 
 A minimal non-discoverable relational tombstone remains for referential integrity. Paddle customer/subscription and transaction references, user reports, moderation decisions, gift-order/payment evidence and related audit records may be needed for payment reconciliation, disputes, abuse investigations or legal obligations. They must be access-restricted and retained only for an approved, jurisdiction-specific period. The repository does not yet define those retention periods; obtain legal approval before production launch. This document is not a legal determination that records may be kept indefinitely.
+
+## Physical user-row deletion: cross-cutting FK audit
+
+The schema has three materially different deletion behaviors. They must not be treated as equivalent evidence of anonymization:
+
+| FK behavior | Verified examples | Erasure consequence |
+| --- | --- | --- |
+| `ON DELETE CASCADE` | Disposable profile/preferences/likes; `matches.user_a_id/user_b_id`; `messages.match_id/sender_id`; provider ownership in the original schema | Cascades are acceptable only for disposable account-owned state. A physical delete through `matches` can also remove the other participant's match and message context; redacting the deleted sender's message body and closing the match does not make that cascade subject-only. Provider cascades are separately intercepted while private verification documents exist. |
+| `ON DELETE RESTRICT` | `service_booking_requests.requested_by/match_id`; gift-order `sender_id/recipient_id/match_id`; Paddle checkout/history, transaction and entitlement evidence; photo/voice metadata; partner-provider/document ownership | These references intentionally block physical deletion while the referenced booking, financial/safety evidence, or private-object locator remains. Resolve through a dedicated tested lifecycle; do not bypass by deleting evidence or changing FK actions. |
+| `ON DELETE SET NULL` plus retained snapshot | User-report live reporter/target FKs; moderation actor FK; gift-event actor FK and other audited actor references | The live pointer may be cleared by the FK action, but the immutable snapshot is still the exact original UUID in several tables. This preserves provenance; it is not anonymization or irreversible pseudonymization. |
+
+The normal account-deletion operation is a tombstone-and-scrub workflow, not proof that the `users` row can be physically deleted. Physical deletion must remain fail-closed wherever a restrictive reference, unresolved provider obligation, private-object locator, or cross-subject cascade can destroy evidence or another participant's context. A complete production erasure claim also requires a separately approved, jurisdiction-specific retention schedule and verified expiry of backups/replicas. No retention duration is inferred by this audit.
+
