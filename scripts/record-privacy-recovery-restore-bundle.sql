@@ -54,7 +54,35 @@ CREATE TABLE IF NOT EXISTS public.privacy_recovery_restore_imports (
   restored_at TIMESTAMPTZ NOT NULL DEFAULT statement_timestamp()
 );
 
+CREATE OR REPLACE FUNCTION prevent_privacy_recovery_restore_import_mutation()
+RETURNS trigger LANGUAGE plpgsql AS $privacy_restore_import_immutable$
+BEGIN
+  RAISE EXCEPTION 'privacy recovery restore import attestations are immutable'
+    USING ERRCODE = '55000';
+END;
+$privacy_restore_import_immutable$;
+
+DROP TRIGGER IF EXISTS privacy_recovery_restore_imports_no_update
+  ON public.privacy_recovery_restore_imports;
+CREATE TRIGGER privacy_recovery_restore_imports_no_update
+  BEFORE UPDATE ON public.privacy_recovery_restore_imports
+  FOR EACH ROW EXECUTE FUNCTION prevent_privacy_recovery_restore_import_mutation();
+
+DROP TRIGGER IF EXISTS privacy_recovery_restore_imports_no_delete
+  ON public.privacy_recovery_restore_imports;
+CREATE TRIGGER privacy_recovery_restore_imports_no_delete
+  BEFORE DELETE ON public.privacy_recovery_restore_imports
+  FOR EACH ROW EXECUTE FUNCTION prevent_privacy_recovery_restore_import_mutation();
+
+DROP TRIGGER IF EXISTS privacy_recovery_restore_imports_no_truncate
+  ON public.privacy_recovery_restore_imports;
+CREATE TRIGGER privacy_recovery_restore_imports_no_truncate
+  BEFORE TRUNCATE ON public.privacy_recovery_restore_imports
+  FOR EACH STATEMENT EXECUTE FUNCTION prevent_privacy_recovery_restore_import_mutation();
+
 REVOKE ALL PRIVILEGES ON TABLE public.privacy_recovery_restore_imports FROM PUBLIC;
+REVOKE ALL PRIVILEGES ON TABLE public.privacy_recovery_restore_imports FROM vow_app_runtime;
+
 
 INSERT INTO public.privacy_recovery_restore_imports
   (snapshot_id, manifest_sha256, ledger_archive_sha256,
