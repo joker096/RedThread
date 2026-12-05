@@ -177,6 +177,7 @@ if [[ "$FORMAT" == "format=vow-backup-bundle-v3" || "$FORMAT" == "format=vow-bac
     echo "backup bundle manifest authentication failed" >&2
     exit 1
   fi
+  MANIFEST_SHA256="$(sha256sum "$BUNDLE_DIR/manifest.txt" | awk '{ print $1 }')"
 fi
 
 if [[ "${manifest_lines[1]}" != "snapshot_id=$SNAPSHOT_ID" ||
@@ -360,11 +361,15 @@ fi
 
 
 if [[ "$FORMAT" == "format=vow-backup-bundle-v5" ]]; then
-  manifest_sha256="$(sha256sum "$BUNDLE_DIR/manifest.txt" | awk '{ print $1 }')"
+  current_manifest_sha256="$(sha256sum "$BUNDLE_DIR/manifest.txt" | awk '{ print $1 }')"
+  if [[ "$current_manifest_sha256" != "$MANIFEST_SHA256" ]]; then
+    echo "backup bundle manifest changed during restore" >&2
+    exit 1
+  fi
   psql --dbname="$RESTORE_DATABASE_URL" -X -v ON_ERROR_STOP=1 \
     -v owner_role="$RESTORE_OWNER_ROLE" \
     -v snapshot_id="$SNAPSHOT_ID" \
-    -v manifest_sha256="$manifest_sha256" \
+    -v manifest_sha256="$MANIFEST_SHA256" \
     -v ledger_archive_sha256="$LEDGER_SHA256" \
     -v snapshot_sequence="$LEDGER_SNAPSHOT_SEQUENCE" \
     -v through_sequence="$LEDGER_WATERMARK" \
