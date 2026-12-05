@@ -221,7 +221,7 @@ test('loads replay input only from an HMAC-bound v5 manifest and matching decryp
     assert.equal(loaded.snapshotLedgerSequence, 0);
     assert.equal(loaded.throughSequence, 1);
     assert.equal(loaded.eventCount, 1);
-    assert.equal(loaded.ledgerArchiveSha256, verifierArgs.archivePath ? loaded.ledgerArchiveSha256 : null);
+    assert.equal(loaded.ledgerArchiveSha256, createHash('sha256').update(ledgerBytes).digest('hex'));
     assert.equal(loaded.events[0].event_id, events[0].event_id);
     assert.match(loaded.manifestSha256, /^[a-f0-9]{64}$/);
   } finally {
