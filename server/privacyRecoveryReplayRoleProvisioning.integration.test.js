@@ -238,7 +238,7 @@ test('replay grant script provisions only the reviewed PostgreSQL table and sequ
     await assert.rejects(stagePrivacyRecoveryEvents(replay, {
       snapshotLedgerSequence: 0, env, events: [importEvent],
       verifiedLedger: { ...verifiedLedger, manifestSha256: 'c'.repeat(64) }
-    }), /privacy_recovery_stage_conflicting_bundle_snapshot/);
+    }), /privacy_recovery_stage_restore_snapshot_marker_missing_or_mismatched/);
     await assert.rejects(
       replay.query('UPDATE public.privacy_recovery_events SET event_type = event_type WHERE ledger_sequence = 1'),
       /permission denied/
