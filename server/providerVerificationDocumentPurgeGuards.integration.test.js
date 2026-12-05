@@ -215,9 +215,11 @@ test('provider creation and document attachment serialize with account erasure',
     );
     assert.equal(absent.rowCount, 0);
   } finally {
+    // A pending INSERT can be blocked inside its trigger by this session lock.
+    // Release it before queuing ROLLBACK on the writer connection.
+    await deletionClient.query('SELECT pg_advisory_unlock(hashtext($1))', [safetyLockKey]).catch(() => {});
     await deletionClient.query('ROLLBACK').catch(() => {});
     await uploadClient.query('ROLLBACK').catch(() => {});
-    await deletionClient.query('SELECT pg_advisory_unlock(hashtext($1))', [safetyLockKey]).catch(() => {});
     deletionClient.release();
     uploadClient.release();
     await pool.query('DELETE FROM partner_providers WHERE id = $1', [providerId]).catch(() => {});
