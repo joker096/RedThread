@@ -61,6 +61,7 @@ test('replay grant script provisions only the reviewed PostgreSQL table and sequ
   ]);
   const tables = [
     'privacy_recovery_events',
+    'privacy_recovery_restore_imports',
     'privacy_recovery_replay_receipts',
     'privacy_recovery_replay_effects',
     'privacy_recovery_replay_purge_obligations',
@@ -128,6 +129,14 @@ test('replay grant script provisions only the reviewed PostgreSQL table and sequ
         );
         continue;
       }
+      if (tableName === 'privacy_recovery_restore_imports') {
+        await adminTarget.query(
+          'CREATE TABLE public.privacy_recovery_restore_imports (' +
+          'snapshot_id text PRIMARY KEY, manifest_sha256 text NOT NULL, ledger_archive_sha256 text NOT NULL, ' +
+          'snapshot_ledger_sequence bigint NOT NULL, through_sequence bigint NOT NULL, event_count integer NOT NULL)'
+        );
+        continue;
+      }
       const idType = sequenceTables.has(tableName) ? 'bigserial' : 'integer';
       await adminTarget.query(
         'CREATE TABLE public.' + quoteIdentifier(tableName) +
@@ -163,27 +172,54 @@ test('replay grant script provisions only the reviewed PostgreSQL table and sequ
       `SELECT has_table_privilege(current_user, 'public.privacy_recovery_events', 'INSERT') AS can_stage,
               has_table_privilege(current_user, 'public.privacy_recovery_events', 'UPDATE') AS can_update,
               has_table_privilege(current_user, 'public.privacy_recovery_events', 'DELETE') AS can_delete,
-              has_table_privilege(current_user, 'public.privacy_recovery_events', 'TRUNCATE') AS can_truncate`
+              has_table_privilege(current_user, 'public.privacy_recovery_events', 'TRUNCATE') AS can_truncate,
+              has_table_privilege(current_user, 'public.privacy_recovery_restore_imports', 'SELECT') AS can_read_import,
+              has_table_privilege(current_user, 'public.privacy_recovery_restore_imports', 'INSERT') AS can_record_import,
+              has_table_privilege(current_user, 'public.privacy_recovery_restore_imports', 'UPDATE') AS can_update_import,
+              has_table_privilege(current_user, 'public.privacy_recovery_restore_imports', 'DELETE') AS can_delete_import,
+              has_table_privilege(current_user, 'public.privacy_recovery_restore_imports', 'TRUNCATE') AS can_truncate_import`
     );
     assert.deepEqual(stagingPrivileges.rows[0], {
-      can_stage: true, can_update: false, can_delete: false, can_truncate: false
+      can_stage: true, can_update: false, can_delete: false, can_truncate: false,
+      can_read_import: true, can_record_import: true,
+      can_update_import: false, can_delete_import: false, can_truncate_import: false
     });
+    const importEvent = {
+      sequence: 1,
+      event_id: '123e4567-e89b-42d3-a456-426614174000',
+      schema_version: 1,
+      event_type: 'private_photo_erasure_requested',
+      subject_ref: 'a'.repeat(64),
+      resource_ref: 'b'.repeat(64),
+      occurred_at: '2026-11-14T08:00:00.000Z',
+      received_at: '2026-11-14T08:00:01.000Z'
+    };
+    const verifiedLedger = {
+      snapshotId: '20261205T120000Z',
+      manifestSha256: 'a'.repeat(64),
+      ledgerArchiveSha256: 'b'.repeat(64),
+      snapshotLedgerSequence: 0,
+      throughSequence: 1,
+      eventCount: 1,
+      events: [importEvent]
+    };
     const staged = await stagePrivacyRecoveryEvents(replay, {
       snapshotLedgerSequence: 0,
       env,
-      events: [{
-        sequence: 1,
-        event_id: '123e4567-e89b-42d3-a456-426614174000',
-        schema_version: 1,
-        event_type: 'private_photo_erasure_requested',
-        subject_ref: 'a'.repeat(64),
-        resource_ref: 'b'.repeat(64),
-        occurred_at: '2026-11-14T08:00:00.000Z',
-        received_at: '2026-11-14T08:00:01.000Z'
-      }]
+      events: [importEvent],
+      verifiedLedger
     });
     assert.deepEqual(staged, {
-      snapshotLedgerSequence: 0, stagedCount: 1, alreadyPresentCount: 0, throughSequence: 1
+      snapshotLedgerSequence: 0, stagedCount: 1, alreadyPresentCount: 0,
+      throughSequence: 1, restoreImportRecorded: true
+    });
+    const importRecord = await replay.query(
+      'SELECT snapshot_id, manifest_sha256, ledger_archive_sha256, snapshot_ledger_sequence, through_sequence, event_count FROM public.privacy_recovery_restore_imports'
+    );
+    assert.deepEqual(importRecord.rows[0], {
+      snapshot_id: '20261205T120000Z', manifest_sha256: 'a'.repeat(64),
+      ledger_archive_sha256: 'b'.repeat(64), snapshot_ledger_sequence: '0',
+      through_sequence: '1', event_count: 1
     });
     await assert.rejects(
       replay.query('UPDATE public.privacy_recovery_events SET event_type = event_type WHERE ledger_sequence = 1'),
