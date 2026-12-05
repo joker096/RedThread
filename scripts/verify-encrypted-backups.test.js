@@ -20,7 +20,7 @@ async function addBackup(root, name, bytes) {
   return archive;
 }
 
-async function addBundle(root, snapshotId = '20261130T120000Z') {
+async function addBundle(root, snapshotId = '20261130T120000Z', snapshotSequence = '1') {
   const bundleDir = path.join(root, snapshotId);
   const ledgerName = 'vow-privacy-ledger-20261130T120000Z-seq-1-11111111-1111-4111-8111-111111111111.ndjson.age';
   const artifacts = [
@@ -41,7 +41,7 @@ async function addBundle(root, snapshotId = '20261130T120000Z') {
     await writeFile(archivePath + '.sha256', digest + '  ' + artifact.name + '\n');
   }
   const manifest = [
-    'format=vow-backup-bundle-v4',
+    'format=vow-backup-bundle-v5',
     'snapshot_id=' + snapshotId,
     'snapshot_consistency=writer_quiesced',
     'postgres_archive=postgres/' + artifacts[0].name,
@@ -56,6 +56,7 @@ async function addBundle(root, snapshotId = '20261130T120000Z') {
     'privacy_ledger_sha256=' + digests.privacy_ledger,
     'privacy_ledger_watermark=1',
     'privacy_ledger_event_count=1',
+    'privacy_ledger_snapshot_sequence=' + snapshotSequence,
     ''
   ].join('\n');
   const hmac = createHmac('sha256', manifestSecret).update(manifest).digest('hex') + '\n';
@@ -157,7 +158,7 @@ test('partial backup configuration is not reported as fully verified', async () 
   }
 });
 
-test('verifies every authenticated v4 bundle artifact and validates all five encrypted payload types', async () => {
+test('verifies every authenticated v5 bundle artifact and validates all five encrypted payload types', async () => {
   const root = await mkdtemp(path.join(os.tmpdir(), 'vow-backup-bundle-verify-'));
   const identity = path.join(root, 'age-identity.txt');
   try {
@@ -311,4 +312,15 @@ test('verifies Identity L3 archives from their dedicated backup directory', asyn
   } finally {
     await rm(root, { recursive: true, force: true });
   }
+});
+
+
+test('rejects a v5 manifest whose snapshot sequence exceeds its authenticated Ledger export watermark',async()=>{
+ const root=await mkdtemp(path.join(os.tmpdir(),'vow-backup-bundle-boundary-'));
+ try{
+  await addBundle(root,'20261201T120000Z','2');
+  const result=await verifyEncryptedBackupBundleDirectory(root,{manifestHmacSecret:manifestSecret});
+  assert.equal(result.status,'failed');
+  assert.ok(result.failures.some(reason=>reason.includes('backup_bundle_snapshot_ledger_sequence_invalid')));
+ }finally{await rm(root,{recursive:true,force:true});}
 });
