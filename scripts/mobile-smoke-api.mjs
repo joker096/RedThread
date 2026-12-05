@@ -2,7 +2,7 @@ import http from 'node:http';
 
 const SMOKE_PROFILES = Object.freeze({
   profiles: [],
-  dailyQuota: { limit: 3, remaining: 3, resetsAt: '2099-01-01T00:00:00.000Z' }
+  dailyQuota: { limit: 3, used: 0, remaining: 3, timezone: 'UTC' }
 });
 
 export function createMobileSmokeApiServer() {
