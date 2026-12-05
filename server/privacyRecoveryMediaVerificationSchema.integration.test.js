@@ -247,6 +247,15 @@ test('restore import provenance exists and is append-only', {
           AND table_name = 'privacy_recovery_restore_imports'`
     );
     assert.equal(table.rowCount, 1);
+    const runtimePrivileges = await client.query(
+      `SELECT has_table_privilege('vow_app_runtime', 'public.privacy_recovery_restore_imports', 'SELECT') AS can_read,
+              has_table_privilege('vow_app_runtime', 'public.privacy_recovery_restore_imports', 'INSERT') AS can_insert,
+              has_table_privilege('vow_app_runtime', 'public.privacy_recovery_restore_imports', 'UPDATE') AS can_update,
+              has_table_privilege('vow_app_runtime', 'public.privacy_recovery_restore_imports', 'DELETE') AS can_delete`
+    );
+    assert.deepEqual(runtimePrivileges.rows[0], {
+      can_read: false, can_insert: false, can_update: false, can_delete: false
+    });
     await client.query('BEGIN');
     try {
       await client.query(
