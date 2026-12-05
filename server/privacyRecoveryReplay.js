@@ -84,6 +84,34 @@ export async function stagePrivacyRecoveryEvents(client, {
   try {
     try { await client.query('BEGIN'); }
     catch (error) { error.discardClient = true; throw error; }
+    if (verifiedLedger) {
+      const marker = await client.query(
+        `SELECT manifest_sha256, ledger_archive_sha256, snapshot_ledger_sequence,
+                through_sequence, event_count
+           FROM privacy_recovery_restore_imports
+          WHERE snapshot_id = $1`,
+        [verifiedLedger.snapshotId]
+      );
+      const row = marker.rows?.[0];
+      const actual = row && [
+        String(row.manifest_sha256).toLowerCase(),
+        String(row.ledger_archive_sha256).toLowerCase(),
+        String(row.snapshot_ledger_sequence),
+        String(row.through_sequence),
+        String(row.event_count)
+      ];
+      const expected = [
+        verifiedLedger.manifestSha256.toLowerCase(),
+        verifiedLedger.ledgerArchiveSha256.toLowerCase(),
+        String(snapshotLedgerSequence),
+        String(watermark),
+        String(verifiedLedger.eventCount)
+      ];
+      if (!actual || JSON.stringify(actual) !== JSON.stringify(expected)) {
+        throw new Error('privacy_recovery_stage_restore_snapshot_marker_missing_or_mismatched');
+      }
+    }
+
     for (const event of pending) {
       const values = [
         event.sequence, event.event_id, event.schema_version, event.event_type,
@@ -133,33 +161,6 @@ export async function stagePrivacyRecoveryEvents(client, {
         throw new Error('privacy_recovery_stage_conflicting_existing_event');
       }
       alreadyPresentCount += 1;
-    }
-    if (verifiedLedger) {
-      const marker = await client.query(
-        `SELECT manifest_sha256, ledger_archive_sha256, snapshot_ledger_sequence,
-                through_sequence, event_count
-           FROM privacy_recovery_restore_imports
-          WHERE snapshot_id = $1`,
-        [verifiedLedger.snapshotId]
-      );
-      const row = marker.rows?.[0];
-      const actual = row && [
-        String(row.manifest_sha256).toLowerCase(),
-        String(row.ledger_archive_sha256).toLowerCase(),
-        String(row.snapshot_ledger_sequence),
-        String(row.through_sequence),
-        String(row.event_count)
-      ];
-      const expected = [
-        verifiedLedger.manifestSha256.toLowerCase(),
-        verifiedLedger.ledgerArchiveSha256.toLowerCase(),
-        String(snapshotLedgerSequence),
-        String(watermark),
-        String(verifiedLedger.eventCount)
-      ];
-      if (!actual || JSON.stringify(actual) !== JSON.stringify(expected)) {
-        throw new Error('privacy_recovery_stage_restore_snapshot_marker_missing_or_mismatched');
-      }
     }
     commitAttempted = true;
     await client.query('COMMIT');
