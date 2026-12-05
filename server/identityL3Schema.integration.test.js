@@ -804,24 +804,27 @@ test('L3 schema persists metadata only and protects workflow decisions', {
 });
 
 
+
 test('L3 decision events survive submission and account FK cleanup with immutable snapshots', {
   skip: !process.env.DATABASE_URL,
   timeout: 10_000
 }, async () => {
   const pool = new Pool({ connectionString: process.env.DATABASE_URL });
+  const client = await pool.connect();
   const userId = randomUUID();
   const submissionId = randomUUID();
   try {
-    await pool.query(
+    await client.query('BEGIN');
+    await client.query(
       "INSERT INTO users (id, email, password_hash, status) VALUES ($1, $2, 'test-only-hash', 'active')",
       [userId, `l3-decision-retention-${userId}@example.invalid`]
     );
-    await pool.query(
+    await client.query(
       "INSERT INTO identity_l3_submissions (id, user_id, status) VALUES ($1, $2, 'draft')",
       [submissionId, userId]
     );
 
-    const created = await pool.query(
+    const created = await client.query(
       `SELECT id, submission_id, user_id, submission_ref, user_ref
          FROM identity_l3_decision_events
         WHERE submission_ref = $1 AND user_ref = $2 AND event_type = 'created'`,
@@ -833,8 +836,8 @@ test('L3 decision events survive submission and account FK cleanup with immutabl
     assert.equal(created.rows[0].submission_ref, submissionId);
     assert.equal(created.rows[0].user_ref, userId);
 
-    await pool.query('DELETE FROM identity_l3_submissions WHERE id = $1', [submissionId]);
-    const afterSubmissionDelete = await pool.query(
+    await client.query('DELETE FROM identity_l3_submissions WHERE id = $1', [submissionId]);
+    const afterSubmissionDelete = await client.query(
       `SELECT submission_id, user_id, submission_ref, user_ref
          FROM identity_l3_decision_events WHERE id = $1`,
       [created.rows[0].id]
@@ -845,14 +848,17 @@ test('L3 decision events survive submission and account FK cleanup with immutabl
     assert.equal(afterSubmissionDelete.rows[0].user_id, userId);
     assert.equal(afterSubmissionDelete.rows[0].user_ref, userId);
 
+    await client.query('SAVEPOINT reject_decision_event_update');
     await assert.rejects(
-      pool.query('UPDATE identity_l3_decision_events SET reason_code = $2 WHERE id = $1',
+      client.query('UPDATE identity_l3_decision_events SET reason_code = $2 WHERE id = $1',
         [created.rows[0].id, 'forged_change']),
       error => error.code === '55000'
     );
+    await client.query('ROLLBACK TO SAVEPOINT reject_decision_event_update');
+    await client.query('RELEASE SAVEPOINT reject_decision_event_update');
 
-    await pool.query('DELETE FROM users WHERE id = $1', [userId]);
-    const afterUserDelete = await pool.query(
+    await client.query('DELETE FROM users WHERE id = $1', [userId]);
+    const afterUserDelete = await client.query(
       `SELECT submission_id, user_id, submission_ref, user_ref
          FROM identity_l3_decision_events WHERE id = $1`,
       [created.rows[0].id]
@@ -863,13 +869,19 @@ test('L3 decision events survive submission and account FK cleanup with immutabl
     assert.equal(afterUserDelete.rows[0].submission_ref, submissionId);
     assert.equal(afterUserDelete.rows[0].user_ref, userId);
 
+    await client.query('SAVEPOINT reject_decision_event_delete');
     await assert.rejects(
-      pool.query('DELETE FROM identity_l3_decision_events WHERE id = $1', [created.rows[0].id]),
+      client.query('DELETE FROM identity_l3_decision_events WHERE id = $1', [created.rows[0].id]),
       error => error.code === '55000'
     );
+    await client.query('ROLLBACK TO SAVEPOINT reject_decision_event_delete');
+    await client.query('RELEASE SAVEPOINT reject_decision_event_delete');
+    await client.query('ROLLBACK');
+  } catch (error) {
+    await client.query('ROLLBACK').catch(() => {});
+    throw error;
   } finally {
-    await pool.query('DELETE FROM identity_l3_decision_events WHERE submission_ref = $1', [submissionId]).catch(() => {});
-    await pool.query('DELETE FROM users WHERE id = $1', [userId]).catch(() => {});
+    client.release();
     await pool.end();
   }
 });
