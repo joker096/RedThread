@@ -185,9 +185,17 @@ connection_failures = (
     "Could not connect to the server.",
     "Не удалось подключиться к серверу.",
     "სერვერთან დაკავშირება ვერ მოხერხდა.",
+    "Could not search profiles. Check server configuration and migrations.",
+    "Не удалось выполнить поиск. Проверьте настройки сервера и применённые миграции.",
 )
 if any(marker in value for marker in connection_failures for value in texts):
-    raise SystemExit("Native app rendered an API connection failure")
+    raise SystemExit("Native app rendered an API transport or server error")
+expected_api_success = (
+    "No matching profiles yet. Try changing filters.",
+    "Подходящих анкет пока нет. Попробуйте изменить фильтры.",
+)
+if not any(marker in value for marker in expected_api_success for value in texts):
+    raise SystemExit("Native app did not render the successful empty response from the API fixture")
 # Native configuration and transport failures must never leak internal details
 # into the rendered accessibility tree or user-visible UI.
 forbidden_details = (
