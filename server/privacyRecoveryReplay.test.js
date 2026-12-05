@@ -26,7 +26,7 @@ const event = (sequence, overrides = {}) => ({
   ...overrides
 });
 
-function fakeClient(existingRows = [], identity = {}) {
+function fakeClient(existingRows = [], identity = {}, markerRows = []) {
   const rows = [...existingRows];
   const calls = [];
   return {
@@ -34,6 +34,7 @@ function fakeClient(existingRows = [], identity = {}) {
     async query(sql, values = []) {
       calls.push({ sql, values });
       if (sql.includes('SELECT current_database() AS database_name')) return { rowCount: 1, rows: [{ database_name: identity.databaseName || targetEnv.PRIVACY_RECOVERY_RESTORE_DATABASE_NAME, database_role: identity.databaseRole || targetEnv.PRIVACY_RECOVERY_RESTORE_DATABASE_ROLE }] };
+      if (sql.includes('FROM privacy_recovery_restore_imports')) return { rowCount: markerRows.length, rows: markerRows };
       if (sql.includes('FROM pg_roles r')) return { rowCount: 1, rows: [{
         rolsuper: false, rolcreatedb: false, rolcreaterole: false, rolreplication: false,
         rolbypassrls: false, rolcanlogin: true, has_role_memberships: false,
@@ -61,6 +62,28 @@ function fakeClient(existingRows = [], identity = {}) {
     }
   };
 }
+
+
+test('verified bundle staging refuses to write events before the restore wrapper marker exists', async () => {
+  const client = fakeClient();
+  const ledgerEvent = event(1);
+  const verifiedLedger = {
+    snapshotId: '20261205T120000Z',
+    manifestSha256: 'a'.repeat(64),
+    ledgerArchiveSha256: 'b'.repeat(64),
+    snapshotLedgerSequence: 0,
+    throughSequence: 1,
+    eventCount: 1,
+    events: [ledgerEvent]
+  };
+  await assert.rejects(stage(client, {
+    snapshotLedgerSequence: 0,
+    events: [ledgerEvent],
+    verifiedLedger
+  }), /privacy_recovery_stage_restore_snapshot_marker_missing_or_mismatched/);
+  assert.equal(client.calls.some(call => call.sql.includes('INSERT INTO privacy_recovery_events')), false);
+  assert.equal(client.calls.at(-1).sql, 'ROLLBACK');
+});
 
 test('stages only events newer than the restored snapshot watermark', async () => {
   const client = fakeClient();
