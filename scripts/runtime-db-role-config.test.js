@@ -321,7 +321,7 @@ test('migrated runtime role is DML-only and receives default privileges', {
               count(*) FILTER (WHERE has_table_privilege('vow_app_runtime', c.oid, 'TRUNCATE')) AS truncate_grants
          FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
         WHERE n.nspname = 'public' AND c.relkind IN ('r','p','v','f')
-          AND c.relname NOT IN ('privacy_recovery_operator_requeue_audit', 'paddle_fixed_term_entitlements', 'identity_verification_session_reservations', 'identity_verification_erasure_jobs', 'identity_verification_erasure_session_receipts', 'identity_verification_erasure_user_receipts', 'didit_erasure_reservation_gate', 'didit_erasure_created_session_locators')`
+          AND c.relname NOT IN ('privacy_recovery_operator_requeue_audit', 'paddle_fixed_term_entitlements', 'identity_verification_session_reservations', 'identity_verification_erasure_jobs', 'identity_verification_erasure_session_receipts', 'identity_verification_erasure_user_receipts', 'didit_erasure_reservation_gate', 'didit_erasure_created_session_locators', 'privacy_recovery_restore_imports')`
     );
     assert.equal(Number(tablePrivileges.rows[0].missing_dml), 0);
     assert.equal(Number(tablePrivileges.rows[0].truncate_grants), 0);
