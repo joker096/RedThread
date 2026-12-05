@@ -138,6 +138,7 @@ LEDGER_EXPORT_PATH="${ledger_metadata[0]}"
 LEDGER_SHA256="${ledger_metadata[1]}"
 LEDGER_WATERMARK="${ledger_metadata[2]}"
 LEDGER_EVENT_COUNT="${ledger_metadata[3]}"
+LEDGER_SNAPSHOT_SEQUENCE="$MAX_ACKNOWLEDGED_SEQUENCE"
 case "$LEDGER_EXPORT_PATH" in
   "$BUNDLE_DIR/privacy-ledger/"*) ;;
   *) echo "privacy Ledger export escaped the bundle directory" >&2; exit 1 ;;
@@ -150,7 +151,9 @@ if [[ ! -f "$LEDGER_FILE" || -L "$LEDGER_FILE" ||
       ! "$LEDGER_SHA256" =~ ^[[:xdigit:]]{64}$ ||
       ! "$LEDGER_WATERMARK" =~ ^(0|[1-9][0-9]*)$ ||
       ! "$LEDGER_EVENT_COUNT" =~ ^(0|[1-9][0-9]*)$ ||
-      "$LEDGER_EVENT_COUNT" != "$LEDGER_WATERMARK" ]]; then
+      "$LEDGER_EVENT_COUNT" != "$LEDGER_WATERMARK" ||
+      ! "$LEDGER_SNAPSHOT_SEQUENCE" =~ ^(0|[1-9][0-9]*)$ ||
+      (( LEDGER_SNAPSHOT_SEQUENCE > LEDGER_WATERMARK )) ]]; then
   echo "privacy Ledger export artifact or watermark metadata is invalid" >&2
   exit 78
 fi
@@ -183,7 +186,7 @@ PHOTO_SHA256="$(sha256sum "$PHOTO_FILE" | awk '{ print $1 }')"
 VOICE_SHA256="$(sha256sum "$VOICE_FILE" | awk '{ print $1 }')"
 L3_SHA256="$(sha256sum "$L3_FILE" | awk '{ print $1 }')"
 cat > "$BUNDLE_DIR/manifest.txt" <<MANIFEST
-format=vow-backup-bundle-v4
+format=vow-backup-bundle-v5
 snapshot_id=$SNAPSHOT_ID
 snapshot_consistency=writer_quiesced
 postgres_archive=postgres/$POSTGRES_NAME
@@ -198,6 +201,7 @@ privacy_ledger_archive=$LEDGER_ARCHIVE
 privacy_ledger_sha256=$LEDGER_SHA256
 privacy_ledger_watermark=$LEDGER_WATERMARK
 privacy_ledger_event_count=$LEDGER_EVENT_COUNT
+privacy_ledger_snapshot_sequence=$LEDGER_SNAPSHOT_SEQUENCE
 MANIFEST
 chmod 600 "$BUNDLE_DIR/manifest.txt"
 MANIFEST_HMAC="$(node -e '
