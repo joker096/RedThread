@@ -39,7 +39,6 @@ for (const file of await walk(root)) {
 }
 if (patched === 0) {
   const files = await walk(root);
-  const hasMirror = files.some(async file => (await readFile(file, 'utf8')).includes(marker));
   if (!files.length) throw new Error(`No Gradle files found under ${root}`);
   // A second invocation is valid only when the mirror is already present.
   let existing = false;
