@@ -438,6 +438,22 @@ test('backup artifact pair restores PostgreSQL and private media into isolated s
       event_count: ledgerEventCount
     }], 'restore-bundle must durably bind the restored PostgreSQL snapshot to the authenticated v5 manifest before replay staging');
 
+    await target.query('BEGIN');
+    try {
+      for (const [savepoint, sql] of [
+        ['restore_marker_update', 'UPDATE privacy_recovery_restore_imports SET manifest_sha256 = manifest_sha256'],
+        ['restore_marker_delete', 'DELETE FROM privacy_recovery_restore_imports'],
+        ['restore_marker_truncate', 'TRUNCATE TABLE privacy_recovery_restore_imports']
+      ]) {
+        await target.query('SAVEPOINT ' + savepoint);
+        await assert.rejects(target.query(sql), error => error.code === '55000');
+        await target.query('ROLLBACK TO SAVEPOINT ' + savepoint);
+        await target.query('RELEASE SAVEPOINT ' + savepoint);
+      }
+    } finally {
+      await target.query('ROLLBACK').catch(() => {});
+    }
+
     const owner = await target.query(
       'SELECT r.rolname, r.rolcanlogin, c.relowner = r.oid AS owns_fixture ' +
       'FROM pg_roles r CROSS JOIN pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace ' +
