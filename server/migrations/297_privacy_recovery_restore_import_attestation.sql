@@ -37,6 +37,9 @@ CREATE TRIGGER privacy_recovery_restore_imports_no_delete
   FOR EACH ROW EXECUTE FUNCTION prevent_privacy_recovery_restore_import_mutation();
 
 REVOKE ALL PRIVILEGES ON TABLE privacy_recovery_restore_imports FROM PUBLIC;
+-- Migration-owner default ACLs grant DML to the shared application runtime; this
+-- restore-only provenance table is explicitly excluded from that broad grant.
+REVOKE ALL PRIVILEGES ON TABLE privacy_recovery_restore_imports FROM vow_app_runtime;
 
 COMMENT ON TABLE privacy_recovery_restore_imports IS
   'Immutable record binding an isolated privacy Ledger staging import to the authenticated v5 backup snapshot, manifest digest, encrypted Ledger archive digest and exact sequence range. It is provenance evidence only, not replay completion or restore activation.';
