@@ -58,7 +58,9 @@ jobs:
     env:
       VOW_APP_LINK_HOST: ${{ vars.VOW_APP_LINK_HOST }}
       VITE_APP_LINK_HOST: ${{ vars.VOW_APP_LINK_HOST }}
-      VITE_API_BASE_URL: ${{ vars.VOW_API_BASE_URL }}
+      # CI-only deterministic API fixture; never a real service or user dataset.
+      VITE_API_BASE_URL: http://10.0.2.2:4178
+      VITE_ALLOW_INSECURE_API: 'true'
     timeout-minutes: 55
     steps:
       - uses: actions/checkout@v4
@@ -77,7 +79,25 @@ jobs:
           java-version: "21"
       - uses: android-actions/setup-android@v4.0.4
       - run: npm install --no-audit --no-fund
-      - run: npm run build
+      - name: Start isolated API fixture for native integration smoke
+        run: |
+          set -Eeuo pipefail
+          node scripts/mobile-smoke-api.mjs > "$RUNNER_TEMP/vow-mobile-smoke-api.log" 2>&1 &
+          echo $! > "$RUNNER_TEMP/vow-mobile-smoke-api.pid"
+          ready=0
+          for attempt in $(seq 1 30); do
+            if curl --fail --silent http://127.0.0.1:4178/api/profiles/search >/dev/null; then
+              ready=1
+              break
+            fi
+            sleep 1
+          done
+          if [[ "$ready" -ne 1 ]]; then
+            cat "$RUNNER_TEMP/vow-mobile-smoke-api.log" >&2 || true
+            exit 1
+          fi
+      - name: Build native app against CI-only API fixture
+        run: npm run build -- --mode mobile-dev
       - name: Generate and sync Android project
         run: |
           npm run cap:ensure:android
@@ -177,7 +197,9 @@ jobs:
     env:
       VOW_APP_LINK_HOST: ${{ vars.VOW_APP_LINK_HOST }}
       VITE_APP_LINK_HOST: ${{ vars.VOW_APP_LINK_HOST }}
-      VITE_API_BASE_URL: ${{ vars.VOW_API_BASE_URL }}
+      # CI-only deterministic API fixture; never a real service or user dataset.
+      VITE_API_BASE_URL: http://127.0.0.1:4178
+      VITE_ALLOW_INSECURE_API: 'true'
     timeout-minutes: 50
     steps:
       - uses: actions/checkout@v4
