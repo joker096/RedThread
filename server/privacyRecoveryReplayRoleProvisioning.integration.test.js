@@ -118,6 +118,15 @@ test('replay grant script provisions only the reviewed PostgreSQL table and sequ
     await adminTarget.query('GRANT CONNECT ON DATABASE ' + databaseIdent + ' TO ' + replayRoleIdent);
     await adminTarget.query('SET ROLE ' + ownerRoleIdent);
     for (const tableName of tables) {
+      if (tableName === 'privacy_recovery_events') {
+        await adminTarget.query(
+          'CREATE TABLE public.privacy_recovery_events (' +
+          'ledger_sequence bigint PRIMARY KEY, event_id uuid NOT NULL UNIQUE, schema_version smallint NOT NULL, ' +
+          'event_type text NOT NULL, subject_ref text NOT NULL, resource_ref text, ' +
+          'occurred_at timestamptz NOT NULL, received_at timestamptz NOT NULL)'
+        );
+        continue;
+      }
       const idType = sequenceTables.has(tableName) ? 'bigserial' : 'integer';
       await adminTarget.query(
         'CREATE TABLE public.' + quoteIdentifier(tableName) +
@@ -158,6 +167,21 @@ test('replay grant script provisions only the reviewed PostgreSQL table and sequ
     assert.deepEqual(stagingPrivileges.rows[0], {
       can_stage: true, can_update: false, can_delete: false, can_truncate: false
     });
+    await replay.query(
+      `INSERT INTO public.privacy_recovery_events
+        (ledger_sequence, event_id, schema_version, event_type, subject_ref, resource_ref, occurred_at, received_at)
+       VALUES (1, '123e4567-e89b-42d3-a456-426614174000', 1, 'private_photo_erasure_requested',
+               $1, $2, statement_timestamp(), statement_timestamp())`,
+      ['a'.repeat(64), 'b'.repeat(64)]
+    );
+    await assert.rejects(
+      replay.query('UPDATE public.privacy_recovery_events SET event_type = event_type WHERE ledger_sequence = 1'),
+      /permission denied/
+    );
+    await assert.rejects(
+      replay.query('DELETE FROM public.privacy_recovery_events WHERE ledger_sequence = 1'),
+      /permission denied/
+    );
 
     await replay.query('INSERT INTO public.privacy_recovery_replay_receipts (id) VALUES (1)');
     await replay.query('INSERT INTO public.gift_delivery_order_events DEFAULT VALUES');
