@@ -728,7 +728,7 @@ test('financial and moderation evidence is immutable and checkout rollovers are 
       // nulls moderator_id when the moderator account is physically removed.
       const moderatorId = randomUUID();
       await client.query(
-        "INSERT INTO users (id, email, password_hash, status) VALUES ($1, $2, 'test-only-hash', 'active')",
+        "INSERT INTO users (id, email, password_hash, role, status) VALUES ($1, $2, 'test-only-hash', 'moderator', 'active')",
         [moderatorId, `moderator-${moderatorId}@example.invalid`]
       );
       const auditEntry = await client.query(
