@@ -279,6 +279,13 @@ test('restore import provenance exists and is append-only', {
       );
       await client.query('ROLLBACK TO SAVEPOINT immutable_import_delete');
       await client.query('RELEASE SAVEPOINT immutable_import_delete');
+      await client.query('SAVEPOINT immutable_import_truncate');
+      await assert.rejects(
+        client.query('TRUNCATE TABLE privacy_recovery_restore_imports'),
+        error => error.code === '55000'
+      );
+      await client.query('ROLLBACK TO SAVEPOINT immutable_import_truncate');
+      await client.query('RELEASE SAVEPOINT immutable_import_truncate');
     } finally {
       await client.query('ROLLBACK').catch(() => {});
     }
