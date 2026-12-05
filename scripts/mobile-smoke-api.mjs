@@ -39,7 +39,7 @@ if (invokedPath === import.meta.url) {
   const server = createMobileSmokeApiServer();
   server.listen(port, '0.0.0.0', () => {
     const address = server.address();
-    process.stdout.write(`mobile-smoke-api-ready ${typeof address === 'object' && address ? address.port : port}\\n`);
+    process.stdout.write(`mobile-smoke-api-ready ${typeof address === 'object' && address ? address.port : port}\n`);
   });
   const shutdown = () => server.close(() => process.exit(0));
   process.on('SIGTERM', shutdown);
