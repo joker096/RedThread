@@ -233,7 +233,7 @@ test('replay grant script provisions only the reviewed PostgreSQL table and sequ
     });
     assert.deepEqual(retried, {
       snapshotLedgerSequence: 0, stagedCount: 0, alreadyPresentCount: 1,
-      throughSequence: 1, restoreImportRecorded: true
+      throughSequence: 1, restoreSnapshotMarkerVerified: true
     });
     await assert.rejects(stagePrivacyRecoveryEvents(replay, {
       snapshotLedgerSequence: 0, env, events: [importEvent],
