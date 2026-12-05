@@ -29,7 +29,7 @@ const pathDigest = createHash('sha256').update(storagePath).digest('hex');
 const isolatedEnv = { NODE_ENV: 'test', PRIVACY_RECOVERY_RESTORE_ISOLATED: 'true', PRIVACY_RECOVERY_RESTORE_DATABASE_NAME: 'vow_restore_test', PRIVACY_RECOVERY_RESTORE_DATABASE_ROLE: 'vow_restore_runner', PRIVACY_RECOVERY_RESTORE_CONFIRMATION: 'ISOLATED_RESTORE_ONLY' };
 const noPhysicalFilesystem = async () => {};
 
-function makePool({ beyondArchiveRows = [], voiceConsentRows = [], receiptRows = [event], obligations = [{
+function makePool({ importRows = [], beyondArchiveRows = [], voiceConsentRows = [], receiptRows = [event], obligations = [{
   ledger_sequence: '7', queue_name: 'private_photo', storage_path_sha256: pathDigest
 }], queuePaths = [], voiceQueuePaths = [], completionRows = [{ ledger_sequence: '7', queue_name: 'private_photo', storage_path_sha256: pathDigest }], remainingPhotos = [], livePhotoPaths = [], liveVoicePaths = [], profiles = [{ user_id: event.subject_user_id, photo_urls: [] }], l3ConsentRows = [{ consent_version: 2, withdrawn_at: new Date('2026-11-18T00:00:00.000Z') }], l3TokenRows = [], l3SubmissionRows = [], l3PurgeJobRows = [], l3QueuedObjectRows = [], pendingLedgerIntentRows = [], undeliveredOutboxRows = [], unappliedOperationRows = [], expiredGiftDraftRows = [], giftOrderRows = [], giftVaultRows = [], giftAuditRows = [], giftDraftConsentRows = [], adConsentRows = [], adConsentHistoryRows = [], danglingProfilePhotoUrls = [], withdrawnVoiceMediaRows = [], withdrawnL3MediaRows = [], withdrawnL3TokenRows = [] } = {}) {
   const calls = [];
@@ -38,6 +38,7 @@ function makePool({ beyondArchiveRows = [], voiceConsentRows = [], receiptRows =
       calls.push(sql);
       if (sql.startsWith('BEGIN TRANSACTION')) return { rows: [] };
       if (sql.includes('SELECT current_database() AS database_name')) return { rows: [{ database_name: 'vow_restore_test', database_role: 'vow_restore_runner' }] };
+      if (sql.includes('FROM privacy_recovery_restore_imports')) return { rows: importRows };
       if (sql.includes('FROM pg_roles r')) return { rows: [{
         rolsuper: false, rolcreatedb: false, rolcreaterole: false, rolreplication: false,
         rolbypassrls: false, rolcanlogin: true, has_role_memberships: false,
@@ -86,7 +87,11 @@ function makePool({ beyondArchiveRows = [], voiceConsentRows = [], receiptRows =
 }
 
 test('post-replay verification confirms archive provenance, receipt, deleted metadata and completed physical purge', async () => {
-  const { pool, calls } = makePool();
+  const importRows = [{
+    manifest_sha256: 'a'.repeat(64), ledger_archive_sha256: 'b'.repeat(64),
+    snapshot_ledger_sequence: '6', through_sequence: '7', event_count: 7
+  }];
+  const { pool, calls } = makePool({ importRows });
   const archiveEvents = Array.from({ length: 6 }, (_, index) => ({
     sequence: index + 1,
     event_id: '123e4567-e89b-42d3-a456-4266141740' + String(index + 1).padStart(2, '0'),
@@ -801,3 +806,30 @@ test('archive provenance binds every staged sequence and canonical event field',
     snapshotLedgerSequence: 1, throughSequence: 2, archiveEvents, stagedRows: []
   }), /privacy_recovery_verification_archive_range_mismatch/);
 });
+
+test('final verifier rejects missing or mismatched durable import provenance', async () => {
+  const verifiedLedger = {
+    snapshotId: '20261205T120000Z', manifestSha256: 'a'.repeat(64),
+    ledgerArchiveSha256: 'b'.repeat(64), snapshotLedgerSequence: 6,
+    throughSequence: 7, eventCount: 7, events: Array.from({ length: 7 }, (_, index) => ({
+      sequence: index + 1,
+      event_id: '123e4567-e89b-42d3-a456-4266141740' + String(index + 1).padStart(2, '0'),
+      schema_version: 1, event_type: 'private_photo_erasure_requested',
+      subject_ref: 'a'.repeat(64), resource_ref: 'b'.repeat(64),
+      occurred_at: event.occurred_at.toISOString(), received_at: event.received_at.toISOString()
+    }))
+  };
+  for (const importRows of [
+    [],
+    [{ manifest_sha256: 'f'.repeat(64), ledger_archive_sha256: 'b'.repeat(64),
+       snapshot_ledger_sequence: '6', through_sequence: '7', event_count: 7 }]
+  ]) {
+    const { pool } = makePool({ importRows });
+    await assert.rejects(verifyPrivateMediaPrivacyRecovery({
+      pool, env: isolatedEnv, verifiedLedger,
+      storageRoots: { private_photo: '/tmp', private_voice_intro: '/tmp', identity_l3_media: '/tmp', identity_l3_temp: '/tmp' },
+      verifyPhysicalAbsence: noPhysicalFilesystem
+    }), /privacy_recovery_verification_import_provenance_missing_or_mismatched/);
+  }
+});
+
