@@ -8,10 +8,15 @@ RETURNS trigger
 LANGUAGE plpgsql
 AS $guard$
 BEGIN
-  IF NEW.role IS DISTINCT FROM OLD.role
-     AND pg_has_role(session_user, 'vow_app_runtime', 'MEMBER') THEN
-    RAISE EXCEPTION 'application runtime cannot change account roles'
-      USING ERRCODE = '42501';
+  IF pg_has_role(session_user, 'vow_app_runtime', 'MEMBER') THEN
+    IF TG_OP = 'INSERT' AND NEW.role IS DISTINCT FROM 'member' THEN
+      RAISE EXCEPTION 'application runtime may only create member accounts'
+        USING ERRCODE = '42501';
+    END IF;
+    IF TG_OP = 'UPDATE' AND NEW.role IS DISTINCT FROM OLD.role THEN
+      RAISE EXCEPTION 'application runtime cannot change account roles'
+        USING ERRCODE = '42501';
+    END IF;
   END IF;
   RETURN NEW;
 END;
@@ -19,7 +24,7 @@ $guard$;
 
 DROP TRIGGER IF EXISTS users_runtime_role_change_guard ON public.users;
 CREATE TRIGGER users_runtime_role_change_guard
-  BEFORE UPDATE OF role ON public.users
+  BEFORE INSERT OR UPDATE OF role ON public.users
   FOR EACH ROW
   EXECUTE FUNCTION public.prevent_runtime_user_role_change();
 
