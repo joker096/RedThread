@@ -1,4 +1,4 @@
-import { assertPrivacyRecoveryRestoreTarget } from './privacyRecoveryTargetGuard.js';
+import { assertPrivacyRecoveryReplayTarget } from './privacyRecoveryTargetGuard.js';
 
 const EVENT_TYPES = new Set([
   'account_erasure_requested',
@@ -57,7 +57,7 @@ export async function stagePrivacyRecoveryEvents(client, {
   }
   // Verify the actual PostgreSQL session identity on the same client that will
   // perform staging. Recovery staging is never permitted against an implicit target.
-  await assertPrivacyRecoveryRestoreTarget(client, env);
+  await assertPrivacyRecoveryReplayTarget(client, env);
   const pending = events.filter(event => event.sequence > snapshotLedgerSequence);
   if (pending.length === 0) {
     return { snapshotLedgerSequence, stagedCount: 0, throughSequence: watermark };
