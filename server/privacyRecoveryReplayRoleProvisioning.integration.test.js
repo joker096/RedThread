@@ -149,6 +149,15 @@ test('replay grant script provisions only the reviewed PostgreSQL table and sequ
       replayRole: true,
       writeScope: 'allowlisted'
     });
+    const stagingPrivileges = await replay.query(
+      `SELECT has_table_privilege(current_user, 'public.privacy_recovery_events', 'INSERT') AS can_stage,
+              has_table_privilege(current_user, 'public.privacy_recovery_events', 'UPDATE') AS can_update,
+              has_table_privilege(current_user, 'public.privacy_recovery_events', 'DELETE') AS can_delete,
+              has_table_privilege(current_user, 'public.privacy_recovery_events', 'TRUNCATE') AS can_truncate`
+    );
+    assert.deepEqual(stagingPrivileges.rows[0], {
+      can_stage: true, can_update: false, can_delete: false, can_truncate: false
+    });
 
     await replay.query('INSERT INTO public.privacy_recovery_replay_receipts (id) VALUES (1)');
     await replay.query('INSERT INTO public.gift_delivery_order_events DEFAULT VALUES');
