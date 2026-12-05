@@ -19,10 +19,11 @@ test('provider document preflight binds the account and returns only an existenc
     assert.match(call.sql, /WHERE provider\.user_id = \$1/);
     assert.match(call.sql, /LIMIT 1/);
     assert.doesNotMatch(call.sql, /private_storage_key/);
+    assert.doesNotMatch(call.sql, /FOR UPDATE/);
   }
 });
 
-test('provider document preflight can lock both ownership and locator rows inside deletion transaction', async () => {
+test('provider document preflight never takes a provider row lock that reverses the advisory-lock order', async () => {
   let sqlSeen = '';
   const client = {
     async query(sql, values) {
@@ -31,25 +32,12 @@ test('provider document preflight can lock both ownership and locator rows insid
       return { rows: [] };
     }
   };
-  assert.equal(await hasProviderVerificationDocumentsForUser(client, 'user-id', { lock: true }), false);
-  assert.match(sqlSeen, /FOR UPDATE OF provider/);
+  assert.equal(await hasProviderVerificationDocumentsForUser(client, 'user-id'), false);
+  assert.match(sqlSeen, /LEFT JOIN provider_verification_documents/);
+  assert.doesNotMatch(sqlSeen, /FOR UPDATE/);
 });
 
 test('provider document preflight rejects invalid database clients and account IDs', async () => {
   await assert.rejects(findProviderVerificationDocumentForUser({}, 'user-id'), /database client is required/);
   await assert.rejects(findProviderVerificationDocumentForUser({ query() {} }, ''), /userId is required/);
-});
-
-
-test('provider document lock also serializes inserts when the provider has no documents yet', async () => {
-  let sqlSeen = '';
-  const client = {
-    async query(sql) {
-      sqlSeen = sql;
-      return { rows: [{ id: null }] };
-    }
-  };
-  assert.equal(await hasProviderVerificationDocumentsForUser(client, 'user-id', { lock: true }), false);
-  assert.match(sqlSeen, /LEFT JOIN provider_verification_documents/);
-  assert.match(sqlSeen, /FOR UPDATE OF provider/);
 });
