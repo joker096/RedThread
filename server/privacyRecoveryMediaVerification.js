@@ -140,6 +140,13 @@ export async function verifyPrivateMediaPrivacyRecovery({
         snapshotLedgerSequence, throughSequence,
         archiveEvents: verifiedLedger.events, stagedRows: events
       });
+      const beyondArchive = await client.query(
+        'SELECT ledger_sequence FROM privacy_recovery_events WHERE ledger_sequence > $1 LIMIT 1',
+        [throughSequence]
+      );
+      if ((beyondArchive.rows || []).length) {
+        throw new Error('privacy_recovery_verification_events_beyond_authenticated_archive');
+      }
     }
 
     const effects = [];
