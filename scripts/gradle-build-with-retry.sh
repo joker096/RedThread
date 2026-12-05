@@ -19,7 +19,7 @@ trap 'rm -f "$log_file"' EXIT
 
 for attempt in 1 2 3; do
   : > "$log_file"
-  if ./gradlew "$task" --no-daemon 2>&1 | tee "$log_file"; then
+  if ./gradlew --init-script ../scripts/vow-gradle-maven-mirror.init.gradle "$task" --no-daemon 2>&1 | tee "$log_file"; then
     exit 0
   else
     status=$?
