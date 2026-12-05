@@ -176,7 +176,14 @@ test('native API configuration and session transport errors never leak internal 
   ]) {
     assert.equal(getDiscoveryErrorMessage(new Error(code), localized), localized);
   }
-  assert.equal(getDiscoveryErrorMessage(new Error('custom discovery failure'), localized), 'custom discovery failure');
+  for (const detail of [
+    'custom discovery failure',
+    'TypeError: Failed to fetch',
+    'ECONNREFUSED 127.0.0.1:8080',
+    'internal_database_connection_failed'
+  ]) {
+    assert.equal(getDiscoveryErrorMessage(new Error(detail), localized), localized);
+  }
   assert.equal(getDiscoveryErrorMessage(null, localized), localized);
 });
 
