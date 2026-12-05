@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import pg from 'pg';
+import { hasProviderVerificationDocumentsForUser } from './providerVerificationDocumentPurge.js';
 
 const { Pool } = pg;
 
@@ -225,6 +226,101 @@ test('provider creation and document attachment serialize with account erasure',
   }
 });
 
+
+
+test('account erasure preflight does not deadlock with a provider ownership update waiting for its advisory lock', {
+  skip: !process.env.DATABASE_URL,
+  timeout: 15_000
+}, async () => {
+  const pool = new Pool({ connectionString: process.env.DATABASE_URL, max: 3 });
+  const deletionClient = await pool.connect();
+  const transferClient = await pool.connect();
+  const monitorClient = await pool.connect();
+  const ownerId = randomUUID();
+  const nextOwnerId = randomUUID();
+  const providerId = randomUUID();
+  const suffix = randomUUID();
+  const safetyLockKey = `gift-safety-user:${ownerId}`;
+  let deletionLockHeld = false;
+  try {
+    await deletionClient.query(
+      "INSERT INTO users (id, email, role) VALUES ($1, $2, 'provider')",
+      [ownerId, `provider-delete-lock-a-${suffix}@example.invalid`]
+    );
+    await deletionClient.query(
+      "INSERT INTO users (id, email, role) VALUES ($1, $2, 'provider')",
+      [nextOwnerId, `provider-delete-lock-b-${suffix}@example.invalid`]
+    );
+    await deletionClient.query(
+      `INSERT INTO partner_providers
+         (id, user_id, category, business_name, country, city)
+       VALUES ($1, $2, 'other', 'Deletion lock-order fixture', 'ZZ', 'Fixture')`,
+      [providerId, ownerId]
+    );
+
+    await deletionClient.query('SELECT pg_advisory_lock(hashtext($1))', [safetyLockKey]);
+    deletionLockHeld = true;
+    await transferClient.query('BEGIN');
+    const transfer = transferClient.query(
+      'UPDATE partner_providers SET user_id = $2 WHERE id = $1',
+      [providerId, nextOwnerId]
+    ).then(value => ({ value }), error => ({ error }));
+
+    let waiting = false;
+    for (let attempt = 0; attempt < 200; attempt += 1) {
+      const result = await monitorClient.query(
+        `SELECT EXISTS (
+           SELECT 1 FROM pg_stat_activity
+            WHERE wait_event_type = 'Lock'
+              AND query LIKE 'UPDATE partner_providers SET user_id%'
+         ) AS waiting`
+      );
+      if (result.rows[0]?.waiting === true) {
+        waiting = true;
+        break;
+      }
+      await new Promise(resolve => setTimeout(resolve, 10));
+    }
+    assert.equal(waiting, true, 'provider update must hold its row lock while waiting for the account advisory lock');
+
+    await deletionClient.query('BEGIN');
+    await deletionClient.query(
+      "UPDATE users SET status = 'deleted' WHERE id = $1",
+      [ownerId]
+    );
+    assert.equal(
+      await hasProviderVerificationDocumentsForUser(deletionClient, ownerId),
+      false,
+      'the advisory lock serializes document insertion and ownership changes; preflight must not row-lock the provider'
+    );
+    await deletionClient.query('COMMIT');
+    await deletionClient.query('SELECT pg_advisory_unlock(hashtext($1))', [safetyLockKey]);
+    deletionLockHeld = false;
+
+    const transferOutcome = await transfer;
+    assert.equal(transferOutcome.error?.code, '55000');
+    assert.equal(transferOutcome.error?.constraint, 'provider_account_erasure_in_progress');
+    await transferClient.query('ROLLBACK');
+
+    const preservedOwner = await monitorClient.query(
+      'SELECT user_id FROM partner_providers WHERE id = $1',
+      [providerId]
+    );
+    assert.equal(preservedOwner.rows[0]?.user_id, ownerId);
+  } finally {
+    await deletionClient.query('ROLLBACK').catch(() => {});
+    await transferClient.query('ROLLBACK').catch(() => {});
+    if (deletionLockHeld) {
+      await deletionClient.query('SELECT pg_advisory_unlock(hashtext($1))', [safetyLockKey]).catch(() => {});
+    }
+    await pool.query('DELETE FROM partner_providers WHERE id = $1', [providerId]).catch(() => {});
+    await pool.query('DELETE FROM users WHERE id = ANY($1::uuid[])', [[ownerId, nextOwnerId]]).catch(() => {});
+    deletionClient.release();
+    transferClient.release();
+    monitorClient.release();
+    await pool.end();
+  }
+});
 
 test('provider ownership transfer rechecks document pointers after waiting for the upload lock', {
   skip: !process.env.DATABASE_URL,
