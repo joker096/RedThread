@@ -332,6 +332,6 @@ networks:
   backend:
     internal: true
   frontend:
-    internal: true
+    internal: false
   egress:
     driver: bridge
