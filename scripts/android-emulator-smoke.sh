@@ -178,6 +178,18 @@ texts = [
                   node.attrib.get("content-desc", "").strip())
     if value
 ]
+# Native configuration and transport failures must never leak internal details
+# into the rendered accessibility tree or user-visible UI.
+forbidden_details = (
+    "mobile_api_base_url_not_configured",
+    "mobile_api_base_url_invalid",
+    "mobile_api_https_required",
+    "session_refresh_unavailable",
+    "internal_database_connection_failed",
+    "ECONNREFUSED",
+)
+if any(secret in value for secret in forbidden_details for value in texts):
+    raise SystemExit("Internal API/transport error leaked into rendered UI")
 # Require a real discovery-screen heading, not only the always-present
 # accessibility labels from the native shell's bottom navigation.
 expected_headings = {
