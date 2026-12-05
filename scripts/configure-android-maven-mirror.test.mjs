@@ -15,8 +15,8 @@ test('Android Gradle setup adds mirror before every Maven Central repository and
     await mkdir(path.join(root, 'app'));
     const settings = path.join(root, 'settings.gradle');
     const build = path.join(root, 'build.gradle.kts');
-    await writeFile(settings, 'pluginManagement {\n  repositories {\n    google()\n    mavenCentral()\n  }\n}\ndependencyResolutionManagement {\n  repositories {\n    mavenCentral()\n  }\n}\n');
-    await writeFile(build, 'repositories {\n  mavenCentral()\n}\n');
+    await writeFile(settings, 'pluginManagement {\n  repositories {\n    google()\n    mavenCentral()\n  }\n}\ndependencyResolutionManagement {\n  repositories {\n    google(); mavenCentral()\n  }\n}\n');
+    await writeFile(build, 'repositories { mavenCentral() }\n');
     await writeFile(path.join(root, 'app', 'ignored.txt'), 'mavenCentral()');
     for (let i = 0; i < 2; i++) {
       const result = spawnSync('node', [script, root], { encoding: 'utf8' });
@@ -26,7 +26,10 @@ test('Android Gradle setup adds mirror before every Maven Central repository and
     const b = await readFile(build, 'utf8');
     assert.equal((a.match(new RegExp(mirror, 'g')) || []).length, 2);
     assert.equal((b.match(new RegExp(mirror, 'g')) || []).length, 1);
+    assert.equal((a.match(/mavenCentral\(\)/g) || []).length, 2);
+    assert.equal((b.match(/mavenCentral\(\)/g) || []).length, 1);
     assert.ok(a.indexOf(mirror) < a.indexOf('mavenCentral()'));
+    assert.ok(b.indexOf(mirror) < b.indexOf('mavenCentral()'));
     assert.equal(await readFile(path.join(root, 'app', 'ignored.txt'), 'utf8'), 'mavenCentral()');
   } finally {
     await rm(root, { recursive: true, force: true });
