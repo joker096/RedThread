@@ -191,7 +191,8 @@ function parseV4BundleManifest(manifestText, directoryName) {
   const watermark = value(13, 'privacy_ledger_watermark=');
   const eventCount = value(14, 'privacy_ledger_event_count=');
   if (!/^(0|[1-9][0-9]*)$/.test(watermark) ||
-      !/^(0|[1-9][0-9]*)$/.test(eventCount) || watermark !== eventCount) {
+      !/^(0|[1-9][0-9]*)$/.test(eventCount) || watermark !== eventCount ||
+      !Number.isSafeInteger(Number(watermark)) || !Number.isSafeInteger(Number(eventCount))) {
     throw new Error('backup_bundle_ledger_watermark_invalid');
   }
   let snapshotLedgerSequence = null;
@@ -279,7 +280,7 @@ export async function loadVerifiedPrivacyLedgerFromBundle(bundleDirectory, {
   if (parsed.format !== 'vow-backup-bundle-v5' || parsed.snapshotLedgerSequence === null) {
     throw new Error('privacy_recovery_bundle_v5_required_for_import');
   }
-  const ledger = parsed.artifacts.find(artifact => artifact.name === 'privacy_ledger');
+  const ledger = parsed.artifacts.find(artifact => artifact.name === 'privacyLedger');
   if (!ledger) throw new Error('privacy_recovery_bundle_ledger_missing');
   const archivePath = path.join(root, ledger.relativePath);
   const archiveDirectory = path.dirname(archivePath);
