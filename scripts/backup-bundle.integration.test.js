@@ -420,6 +420,23 @@ test('backup artifact pair restores PostgreSQL and private media into isolated s
       { id: 1, payload: 'database-fixture-one' },
       { id: 2, payload: 'database-fixture-two' }
     ]);
+    const ledgerDigest = manifest.match(/^privacy_ledger_sha256=(.+)$/m)?.[1];
+    const snapshotSequence = Number(manifest.match(/^privacy_ledger_snapshot_sequence=(.+)$/m)?.[1]);
+    const ledgerWatermark = Number(manifest.match(/^privacy_ledger_watermark=(.+)$/m)?.[1]);
+    const ledgerEventCount = Number(manifest.match(/^privacy_ledger_event_count=(.+)$/m)?.[1]);
+    const restoreImport = await target.query(
+      `SELECT snapshot_id, manifest_sha256, ledger_archive_sha256,
+              snapshot_ledger_sequence, through_sequence, event_count
+         FROM privacy_recovery_restore_imports`
+    );
+    assert.deepEqual(restoreImport.rows, [{
+      snapshot_id: snapshotId,
+      manifest_sha256: createHash('sha256').update(manifest).digest('hex'),
+      ledger_archive_sha256: ledgerDigest,
+      snapshot_ledger_sequence: String(snapshotSequence),
+      through_sequence: String(ledgerWatermark),
+      event_count: ledgerEventCount
+    }], 'restore-bundle must durably bind the restored PostgreSQL snapshot to the authenticated v5 manifest before replay staging');
 
     const owner = await target.query(
       'SELECT r.rolname, r.rolcanlogin, c.relowner = r.oid AS owns_fixture ' +
