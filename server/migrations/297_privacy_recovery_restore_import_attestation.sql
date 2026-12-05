@@ -1,5 +1,5 @@
--- Bind the isolated staging import to the exact authenticated v5 bundle.
--- This is provenance metadata only; it does not authorize domain replay or activation.
+-- Bind the restored PostgreSQL/media recovery point to the exact authenticated v5 bundle.
+-- restore-bundle.sh writes this marker only after verifying and restoring all five artifacts.
 CREATE TABLE IF NOT EXISTS privacy_recovery_restore_imports (
   snapshot_id TEXT PRIMARY KEY
     CHECK (snapshot_id ~ '^[A-Za-z0-9_-]{1,64}$'),
@@ -13,7 +13,7 @@ CREATE TABLE IF NOT EXISTS privacy_recovery_restore_imports (
     CHECK (through_sequence >= snapshot_ledger_sequence),
   event_count INTEGER NOT NULL
     CHECK (event_count >= 0 AND event_count = through_sequence),
-  imported_at TIMESTAMPTZ NOT NULL DEFAULT statement_timestamp()
+  restored_at TIMESTAMPTZ NOT NULL DEFAULT statement_timestamp()
 );
 
 CREATE OR REPLACE FUNCTION prevent_privacy_recovery_restore_import_mutation()
@@ -42,4 +42,4 @@ REVOKE ALL PRIVILEGES ON TABLE privacy_recovery_restore_imports FROM PUBLIC;
 REVOKE ALL PRIVILEGES ON TABLE privacy_recovery_restore_imports FROM vow_app_runtime;
 
 COMMENT ON TABLE privacy_recovery_restore_imports IS
-  'Immutable record binding an isolated privacy Ledger staging import to the authenticated v5 backup snapshot, manifest digest, encrypted Ledger archive digest and exact sequence range. It is provenance evidence only, not replay completion or restore activation.';
+  'Immutable marker binding the restored PostgreSQL and private-media recovery point to the authenticated v5 bundle manifest, Ledger archive digest and sequence boundaries. It is created by the restore wrapper before replay staging and is not replay completion or restore activation.';
