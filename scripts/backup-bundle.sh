@@ -153,7 +153,7 @@ if [[ ! -f "$LEDGER_FILE" || -L "$LEDGER_FILE" ||
       ! "$LEDGER_EVENT_COUNT" =~ ^(0|[1-9][0-9]*)$ ||
       "$LEDGER_EVENT_COUNT" != "$LEDGER_WATERMARK" ||
       ! "$LEDGER_SNAPSHOT_SEQUENCE" =~ ^(0|[1-9][0-9]*)$ ||
-      (( LEDGER_SNAPSHOT_SEQUENCE > LEDGER_WATERMARK )) ]]; then
+      "$LEDGER_SNAPSHOT_SEQUENCE" -gt "$LEDGER_WATERMARK" ]]; then
   echo "privacy Ledger export artifact or watermark metadata is invalid" >&2
   exit 78
 fi
