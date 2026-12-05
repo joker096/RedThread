@@ -65,11 +65,21 @@ test('PostgreSQL binds moderation audit provenance to an active moderator and re
     await client.query('ROLLBACK TO SAVEPOINT inactive_actor');
 
     const automated = await client.query(
-      "INSERT INTO moderation_audit_log (action, target_type, target_id) VALUES ('test_automated_event', 'test', $1) RETURNING moderator_id, moderator_ref",
+      "INSERT INTO moderation_audit_log (action, target_type, target_id) VALUES ('photo_ai_rejected', 'photo_upload', $1) RETURNING moderator_id, moderator_ref",
       [suffix]
     );
     assert.equal(automated.rows[0].moderator_id, null);
     assert.equal(automated.rows[0].moderator_ref, null);
+
+    await client.query('SAVEPOINT actorless_human_event');
+    await assert.rejects(
+      client.query(
+        "INSERT INTO moderation_audit_log (action, target_type, target_id) VALUES ('photo_rejected', 'photo_asset', $1)",
+        [suffix]
+      ),
+      error => error.code === '42501'
+    );
+    await client.query('ROLLBACK TO SAVEPOINT actorless_human_event');
   } finally {
     await client.query('ROLLBACK').catch(() => {});
     await client.end();
