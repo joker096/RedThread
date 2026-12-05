@@ -64,6 +64,7 @@ SELECT format(
 -- coordinator/executor and the triggers they invoke.
 GRANT SELECT ON TABLE
   public.privacy_recovery_events,
+  public.privacy_recovery_restore_imports,
   public.privacy_recovery_replay_receipts,
   public.users,
   public.profiles,
@@ -92,6 +93,7 @@ GRANT SELECT (order_id, recipient_user_id, vault_ref)
 
 GRANT INSERT ON TABLE
   public.privacy_recovery_events,
+  public.privacy_recovery_restore_imports,
   public.privacy_recovery_replay_receipts,
   public.privacy_recovery_replay_effects,
   public.privacy_recovery_replay_purge_obligations,
