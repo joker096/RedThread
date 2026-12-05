@@ -181,6 +181,8 @@ jobs:
           fi
       - name: Install, launch Vow and verify microphone permission
         run: bash scripts/android-emulator-smoke.sh
+      - name: Verify Android app reached the isolated API fixture
+        run: node scripts/assert-mobile-smoke-api.mjs
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -272,6 +274,8 @@ jobs:
           xcrun simctl terminate "$DEVICE_ID" com.vow.app
           xcrun simctl launch "$DEVICE_ID" com.vow.app
           xcrun simctl spawn "$DEVICE_ID" launchctl list | grep -F com.vow.app
+      - name: Verify iOS app reached the isolated API fixture
+        run: node scripts/assert-mobile-smoke-api.mjs
       - name: Verify privacy manifest in simulator bundle
         run: |
           manifest="ios/build/Build/Products/Debug-iphonesimulator/App.app/PrivacyInfo.xcprivacy"
