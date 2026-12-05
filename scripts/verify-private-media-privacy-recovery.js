@@ -13,15 +13,15 @@ async function main() {
       !process.env.PRIVACY_LEDGER_AGE_IDENTITY_FILE) {
     throw new Error('usage: node scripts/verify-private-media-privacy-recovery.js <authenticated-v5-bundle-directory>; configure BACKUP_MANIFEST_HMAC_SECRET and PRIVACY_LEDGER_AGE_IDENTITY_FILE');
   }
-  const verifiedLedger = await loadVerifiedPrivacyLedgerFromBundle(bundleDirectory, {
-    manifestHmacSecret: process.env.BACKUP_MANIFEST_HMAC_SECRET,
-    ageIdentityFile: process.env.PRIVACY_LEDGER_AGE_IDENTITY_FILE
-  });
   if (process.env.NODE_ENV === 'production' ||
       process.env.PRIVACY_RECOVERY_RESTORE_ISOLATED !== 'true') {
     throw new Error('privacy_recovery_verifier_requires_isolated_restore');
   }
   if (!process.env.DATABASE_URL) throw new Error('privacy_recovery_verifier_database_url_required');
+  const verifiedLedger = await loadVerifiedPrivacyLedgerFromBundle(bundleDirectory, {
+    manifestHmacSecret: process.env.BACKUP_MANIFEST_HMAC_SECRET,
+    ageIdentityFile: process.env.PRIVACY_LEDGER_AGE_IDENTITY_FILE
+  });
 
   const storageRoots = {
     private_photo: process.env.PHOTO_STORAGE_DIR,
