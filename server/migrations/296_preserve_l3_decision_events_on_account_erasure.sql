@@ -110,32 +110,42 @@ CREATE OR REPLACE FUNCTION public.prevent_identity_l3_decision_event_mutation()
 RETURNS trigger
 LANGUAGE plpgsql
 AS $l3_append$
+DECLARE
+  new_values JSONB;
+  old_values JSONB;
 BEGIN
   -- DELETE is never a valid cleanup path for this append-only evidence ledger.
-  -- Handle it before referencing NEW, which is undefined for DELETE triggers.
   IF TG_OP = 'DELETE' THEN
     RAISE EXCEPTION 'identity L3 decision events are append-only'
       USING ERRCODE = '55000';
   END IF;
 
+  new_values := to_jsonb(NEW);
+  old_values := to_jsonb(OLD);
+
   -- Permit only PostgreSQL's nested ON DELETE SET NULL actions to clear the
-  -- live submission/user FKs. The immutable snapshots and event payload stay.
+  -- live submission/user FKs. JSON access keeps this trigger safe in generic
+  -- trigger tests and avoids dereferencing absent NEW fields for other tables.
   IF TG_OP = 'UPDATE'
      AND pg_trigger_depth() > 1
+     AND new_values ? 'submission_id'
+     AND new_values ? 'user_id'
      AND (
-       NEW.submission_id IS NOT DISTINCT FROM OLD.submission_id
-       OR (OLD.submission_id IS NOT NULL AND NEW.submission_id IS NULL)
+       new_values->'submission_id' IS NOT DISTINCT FROM old_values->'submission_id'
+       OR (old_values->'submission_id' <> 'null'::jsonb
+           AND new_values->'submission_id' = 'null'::jsonb)
      )
      AND (
-       NEW.user_id IS NOT DISTINCT FROM OLD.user_id
-       OR (OLD.user_id IS NOT NULL AND NEW.user_id IS NULL)
+       new_values->'user_id' IS NOT DISTINCT FROM old_values->'user_id'
+       OR (old_values->'user_id' <> 'null'::jsonb
+           AND new_values->'user_id' = 'null'::jsonb)
      )
      AND (
-       NEW.submission_id IS DISTINCT FROM OLD.submission_id
-       OR NEW.user_id IS DISTINCT FROM OLD.user_id
+       new_values->'submission_id' IS DISTINCT FROM old_values->'submission_id'
+       OR new_values->'user_id' IS DISTINCT FROM old_values->'user_id'
      )
-     AND (to_jsonb(NEW) - 'submission_id' - 'user_id')
-         = (to_jsonb(OLD) - 'submission_id' - 'user_id') THEN
+     AND (new_values - 'submission_id' - 'user_id')
+         = (old_values - 'submission_id' - 'user_id') THEN
     RETURN NEW;
   END IF;
 
