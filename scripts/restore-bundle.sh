@@ -217,7 +217,7 @@ if [[ "$actual_postgres_sha256" != "$POSTGRES_SHA256" ]]; then
   exit 1
 fi
 
-if [[ "$FORMAT" == "format=vow-backup-bundle-v4" ]]; then
+if [[ "$FORMAT" == "format=vow-backup-bundle-v4" || "$FORMAT" == "format=vow-backup-bundle-v5" ]]; then
   declare -a media_archives=("$PHOTO_ARCHIVE" "$VOICE_ARCHIVE" "$L3_ARCHIVE")
   declare -a media_checksums=("$PHOTO_SHA256" "$VOICE_SHA256" "$L3_SHA256")
   for index in "${!media_archives[@]}"; do
@@ -254,7 +254,7 @@ else
 fi
 
 if [[ -n "$LEDGER_ARCHIVE" ]]; then
-  if [[ "$FORMAT" == "format=vow-backup-bundle-v4" ]]; then
+  if [[ "$FORMAT" == "format=vow-backup-bundle-v4" || "$FORMAT" == "format=vow-backup-bundle-v5" ]]; then
     if [[ "$LEDGER_ARCHIVE" != "privacy-ledger/vow-privacy-ledger-"*".ndjson.age" ]]; then
       echo "privacy Ledger archive mapping is invalid" >&2
       exit 1
@@ -310,7 +310,7 @@ ARCHIVE_FILE="$POSTGRES_FILE" AGE_IDENTITY_FILE="$AGE_IDENTITY_FILE" \
   RESTORE_OWNER_ROLE="$RESTORE_OWNER_ROLE" \
   bash "$SCRIPT_DIR/restore-postgres.sh"
 
-if [[ "$FORMAT" == "format=vow-backup-bundle-v4" ]]; then
+if [[ "$FORMAT" == "format=vow-backup-bundle-v4" || "$FORMAT" == "format=vow-backup-bundle-v5" ]]; then
   media_staging_temp=""
   media_root_created=0
   media_restore_complete=0
@@ -358,7 +358,7 @@ else
     bash "$SCRIPT_DIR/restore-private-media.sh"
 fi
 
-if [[ "$FORMAT" == "format=vow-backup-bundle-v4" ]]; then
+if [[ "$FORMAT" == "format=vow-backup-bundle-v4" || "$FORMAT" == "format=vow-backup-bundle-v5" ]]; then
   printf 'Restored PostgreSQL plus photo, voice and L3 media volumes for bundle %s (consistency: %s) into isolated staging targets.\n' "$SNAPSHOT_ID" "$SNAPSHOT_CONSISTENCY"
 else
   printf 'Restored backup artifact pair %s (consistency: %s) into isolated staging targets.\n' "$SNAPSHOT_ID" "$SNAPSHOT_CONSISTENCY"
