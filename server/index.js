@@ -30,7 +30,7 @@ import { sanitizeProfileImage } from './photoSecurity.js';
 import { cleanupPrivateMediaUploadAfterFailure } from './privateMediaUploadCleanup.js';
 import { acquirePrivateMediaObjectLock, releasePrivateMediaObjectLock } from './privateMediaObjectLock.js';
 import { ensurePrivateMediaStorageRoot, writePrivateMediaFileDurably } from './privateMediaStorage.js';
-import { moderateProfilePhoto } from './photoModeration.js';
+import { moderateProfilePhoto, canModeratorViewPendingPhoto } from './photoModeration.js';
 import { createDiditSession, DiditSessionNotCreatedError, isDiditConfigured, isDiditStatus, projectDiditStatus, shouldApplyDiditStatusUpdate, verifyDiditWebhook, isDiditUuid } from './diditIdentity.js';
 import { canInteract as canIdentityInteract } from './identityAccessPolicy.js';
 import { DIDIT_FREE_MONTHLY_SESSION_LIMIT, releaseDiditSessionReservation } from './diditQuota.js';
@@ -3366,7 +3366,7 @@ app.get('/api/photos/:photoId', requireSession, async (req,res) => {
   try {
     client = await pool.connect();
     await client.query('BEGIN');
-    const owner = await client.query('SELECT user_id FROM photo_assets WHERE id = $1', [req.params.photoId]);
+    const owner = await client.query('SELECT user_id, review_status FROM photo_assets WHERE id = $1', [req.params.photoId]);
     if (!owner.rowCount) {
       await client.query('ROLLBACK');
       return res.status(404).end();
@@ -3384,8 +3384,12 @@ app.get('/api/photos/:photoId', requireSession, async (req,res) => {
       await client.query('ROLLBACK');
       return res.status(401).end();
     }
-    const moderatorAccess = ['admin', 'moderator'].includes(viewer.rows[0].role) &&
-      String(ownerId).toLowerCase() !== String(req.authUser.id).toLowerCase();
+    const moderatorAccess = canModeratorViewPendingPhoto({
+      role: viewer.rows[0].role,
+      viewerId: req.authUser.id,
+      ownerId,
+      reviewStatus: owner.rows[0].review_status
+    });
     const result=await client.query(
       `SELECT a.storage_path AS "storagePath",a.mime_type AS "mimeType"
        FROM photo_assets a JOIN profiles p ON p.user_id=a.user_id JOIN users u ON u.id=a.user_id
