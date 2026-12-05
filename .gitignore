@@ -1,12 +1,40 @@
+# Web project
+.env
+.env.local
+.env.production
 node_modules/
-build/
 dist/
-coverage/
-.DS_Store
+build/
 *.log
-.env*
-!.env.example
+.DS_Store
 
-# Private user uploads and database backups must never enter Git.
-/uploads/
-/backups/
+# Android project
+android/.gradle/
+android/.idea/
+android/app/build/
+android/app/.cxx/
+android/build/
+android/local.properties
+android/gradle.properties
+android/gradle/wrapper/gradle-wrapper.jar
+*.iml
+*.apk
+*.aab
+*.ap_
+*.dex
+*.class
+*.jar
+*.so
+*.o
+*.obj
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# OS
+Thumbs.db
+ehthumbs.db
+Desktop.ini
