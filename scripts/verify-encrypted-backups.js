@@ -207,7 +207,7 @@ function parseV4BundleManifest(manifestText, directoryName) {
     format: isV5 ? 'vow-backup-bundle-v5' : 'vow-backup-bundle-v4',
     snapshotId,
     artifacts,
-    snapshotLedgerSequence,
+    snapshotLedgerSequence: snapshotLedgerSequence === null ? null : Number(snapshotLedgerSequence),
     ledgerWatermark: Number(watermark),
     ledgerEventCount: Number(eventCount)
   };
