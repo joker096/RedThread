@@ -218,7 +218,7 @@ test('replay grant script provisions only the reviewed PostgreSQL table and sequ
     });
     assert.deepEqual(staged, {
       snapshotLedgerSequence: 0, stagedCount: 1, alreadyPresentCount: 0,
-      throughSequence: 1, restoreImportRecorded: true
+      throughSequence: 1, restoreSnapshotMarkerVerified: true
     });
     const importRecord = await replay.query(
       'SELECT snapshot_id, manifest_sha256, ledger_archive_sha256, snapshot_ledger_sequence, through_sequence, event_count FROM public.privacy_recovery_restore_imports'
