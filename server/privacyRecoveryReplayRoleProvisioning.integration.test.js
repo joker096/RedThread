@@ -145,6 +145,13 @@ test('replay grant script provisions only the reviewed PostgreSQL table and sequ
         'consent_version integer, occurred_at timestamptz, recorded_txid bigint)'
       );
     }
+    await adminTarget.query(
+      `INSERT INTO public.privacy_recovery_restore_imports
+        (snapshot_id, manifest_sha256, ledger_archive_sha256,
+         snapshot_ledger_sequence, through_sequence, event_count)
+       VALUES ('20261205T120000Z', $1, $2, 0, 1, 1)`,
+      ['a'.repeat(64), 'b'.repeat(64)]
+    );
     await adminTarget.query('RESET ROLE');
 
     const provision = spawnSync('psql', [
@@ -238,6 +245,14 @@ test('replay grant script provisions only the reviewed PostgreSQL table and sequ
     );
     await assert.rejects(
       replay.query('DELETE FROM public.privacy_recovery_events WHERE ledger_sequence = 1'),
+      /permission denied/
+    );
+    await assert.rejects(
+      replay.query('UPDATE public.privacy_recovery_restore_imports SET manifest_sha256 = manifest_sha256'),
+      /permission denied/
+    );
+    await assert.rejects(
+      replay.query('DELETE FROM public.privacy_recovery_restore_imports'),
       /permission denied/
     );
 
