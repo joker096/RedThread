@@ -78,7 +78,7 @@ WHERE snapshot_id = :'snapshot_id'
 \if :restore_marker_matches
   \echo 'Authenticated v5 restore snapshot marker verified.'
 \else
-  \echo 'Existing restore snapshot marker conflicts with the authenticated bundle.' >&2
+  \echo 'Existing restore snapshot marker conflicts with the authenticated bundle.'
   \quit 1
 \endif
 
