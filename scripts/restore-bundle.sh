@@ -312,6 +312,7 @@ if [[ -e "$RESTORE_DESTINATION" || -L "$RESTORE_DESTINATION" ]]; then
 fi
 
 ARCHIVE_FILE="$POSTGRES_FILE" AGE_IDENTITY_FILE="$AGE_IDENTITY_FILE" \
+  RESTORE_EXPECTED_ARCHIVE_SHA256="$POSTGRES_SHA256" \
   RESTORE_DATABASE_URL="$RESTORE_DATABASE_URL" \
   RESTORE_CONFIRM_STAGING="$RESTORE_CONFIRM_STAGING" \
   RESTORE_OWNER_ROLE="$RESTORE_OWNER_ROLE" \
@@ -341,8 +342,10 @@ if [[ "$FORMAT" == "format=vow-backup-bundle-v4" || "$FORMAT" == "format=vow-bac
   media_root_created=1
   restore_volume() {
     local archive_file="$1"
-    local destination="$2"
+    local expected_digest="$2"
+    local destination="$3"
     ARCHIVE_FILE="$archive_file" AGE_IDENTITY_FILE="$AGE_IDENTITY_FILE" \
+      RESTORE_EXPECTED_ARCHIVE_SHA256="$expected_digest" \
       RESTORE_DESTINATION="$destination" bash "$SCRIPT_DIR/restore-private-media.sh"
     # The bundle root owns the single activation marker. Per-volume markers
     # are only for standalone restores and would be misclassified as orphan
@@ -354,13 +357,14 @@ if [[ "$FORMAT" == "format=vow-backup-bundle-v4" || "$FORMAT" == "format=vow-bac
     rm -- "$destination/.vow-restore-pending"
     sync -f "$destination"
   }
-  restore_volume "$BUNDLE_DIR/$PHOTO_ARCHIVE" "$RESTORE_DESTINATION/private-photo"
-  restore_volume "$BUNDLE_DIR/$VOICE_ARCHIVE" "$RESTORE_DESTINATION/private-voice-intro"
-  restore_volume "$BUNDLE_DIR/$L3_ARCHIVE" "$RESTORE_DESTINATION/identity-l3"
+  restore_volume "$BUNDLE_DIR/$PHOTO_ARCHIVE" "$PHOTO_SHA256" "$RESTORE_DESTINATION/private-photo"
+  restore_volume "$BUNDLE_DIR/$VOICE_ARCHIVE" "$VOICE_SHA256" "$RESTORE_DESTINATION/private-voice-intro"
+  restore_volume "$BUNDLE_DIR/$L3_ARCHIVE" "$L3_SHA256" "$RESTORE_DESTINATION/identity-l3"
   media_restore_complete=1
   trap - EXIT
 else
   ARCHIVE_FILE="$MEDIA_FILE" AGE_IDENTITY_FILE="$AGE_IDENTITY_FILE" \
+    RESTORE_EXPECTED_ARCHIVE_SHA256="$MEDIA_SHA256" \
     RESTORE_DESTINATION="$RESTORE_DESTINATION" \
     bash "$SCRIPT_DIR/restore-private-media.sh"
 fi
