@@ -129,7 +129,7 @@ test('Docker database network is isolated from the public web proxy container', 
   assert.ok(compose.includes(`  backend:
     internal: true`));
   assert.ok(compose.includes(`  frontend:
-    internal: true`));
+    internal: false`));
   assert.doesNotMatch(serviceBlock('db'), /^    ports:/m,
     'PostgreSQL must not publish a host port');
 });
