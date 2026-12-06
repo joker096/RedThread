@@ -244,38 +244,50 @@ test('account erasure preflight does not deadlock with a provider ownership upda
   const suffix = randomUUID();
   const safetyLockKey = `gift-safety-user:${ownerId}`;
   let deletionLockHeld = false;
+  let stage = 'connect';
+  const at = async (name, work) => {
+    stage = name;
+    return await work;
+  };
   try {
-    await deletionClient.query(
+    // Bound every SQL wait below the node:test deadline so a lock regression
+    // fails at the blocking statement and leaves time for diagnostics/cleanup.
+    await Promise.all([deletionClient, transferClient, monitorClient].map(client =>
+      client.query("SET lock_timeout = '5s'; SET statement_timeout = '8s'")
+    ));
+    stage = 'fixture setup';
+    await at('insert original owner', deletionClient.query(
       "INSERT INTO users (id, email, role) VALUES ($1, $2, 'provider')",
       [ownerId, `provider-delete-lock-a-${suffix}@example.invalid`]
-    );
-    await deletionClient.query(
+    ));
+    await at('insert next owner', deletionClient.query(
       "INSERT INTO users (id, email, role) VALUES ($1, $2, 'provider')",
       [nextOwnerId, `provider-delete-lock-b-${suffix}@example.invalid`]
-    );
-    await deletionClient.query(
+    ));
+    await at('insert provider fixture', deletionClient.query(
       `INSERT INTO partner_providers
          (id, user_id, category, business_name, country, city)
        VALUES ($1, $2, 'other', 'Deletion lock-order fixture', 'ZZ', 'Fixture')`,
       [providerId, ownerId]
-    );
+    ));
     // The account endpoint marks deletion_pending while holding this lock.
     // Prepare that committed state before the competing UPDATE takes the
     // provider row lock; changing the user row afterwards would introduce an
     // unrelated FK/row-lock interaction into this lock-order regression.
-    await deletionClient.query(
+    await at('mark account deletion pending', deletionClient.query(
       "UPDATE users SET status = 'suspended', deletion_pending_at = statement_timestamp() WHERE id = $1",
       [ownerId]
-    );
+    ));
 
-    await deletionClient.query('SELECT pg_advisory_lock(hashtext($1))', [safetyLockKey]);
+    await at('acquire deletion advisory lock', deletionClient.query('SELECT pg_advisory_lock(hashtext($1))', [safetyLockKey]));
     deletionLockHeld = true;
-    await transferClient.query('BEGIN');
+    await at('begin ownership transfer', transferClient.query('BEGIN'));
     const transfer = transferClient.query(
       'UPDATE partner_providers SET user_id = $2 WHERE id = $1',
       [providerId, nextOwnerId]
     ).then(value => ({ value }), error => ({ error }));
 
+    stage = 'wait for provider UPDATE to block';
     let waiting = false;
     for (let attempt = 0; attempt < 200; attempt += 1) {
       const result = await monitorClient.query(
@@ -293,26 +305,38 @@ test('account erasure preflight does not deadlock with a provider ownership upda
     }
     assert.equal(waiting, true, 'provider update must hold its row lock while waiting for the account advisory lock');
 
-    await deletionClient.query('BEGIN');
+    await at('begin deletion preflight transaction', deletionClient.query('BEGIN'));
     assert.equal(
-      await hasProviderVerificationDocumentsForUser(deletionClient, ownerId),
+      await at('run non-locking provider document preflight', hasProviderVerificationDocumentsForUser(deletionClient, ownerId)),
       false,
       'the advisory lock serializes document insertion and ownership changes; preflight must not row-lock the provider'
     );
-    await deletionClient.query('COMMIT');
-    await deletionClient.query('SELECT pg_advisory_unlock(hashtext($1))', [safetyLockKey]);
+    await at('commit deletion preflight', deletionClient.query('COMMIT'));
+    await at('release deletion advisory lock', deletionClient.query('SELECT pg_advisory_unlock(hashtext($1))', [safetyLockKey]));
     deletionLockHeld = false;
 
-    const transferOutcome = await transfer;
+    const transferOutcome = await at('await ownership transfer trigger outcome', transfer);
     assert.equal(transferOutcome.error?.code, '55000');
     assert.equal(transferOutcome.error?.constraint, 'provider_account_erasure_in_progress');
     await transferClient.query('ROLLBACK');
 
-    const preservedOwner = await monitorClient.query(
+    const preservedOwner = await at('verify original provider owner', monitorClient.query(
       'SELECT user_id FROM partner_providers WHERE id = $1',
       [providerId]
-    );
+    ));
     assert.equal(preservedOwner.rows[0]?.user_id, ownerId);
+  } catch (error) {
+    // Only synthetic fixture identifiers and lock state are emitted.
+    const activity = await monitorClient.query(
+      `SELECT pid, state, wait_event_type, wait_event,
+              left(query, 180) AS query
+         FROM pg_stat_activity
+        WHERE datname = current_database()
+          AND pid <> pg_backend_pid()
+        ORDER BY pid`
+    ).catch(diagnosticError => ({ rows: [{ diagnostic_error: diagnosticError.code || diagnosticError.message }] }));
+    console.error('[provider erasure lock-order test]', JSON.stringify({ stage, activity: activity.rows }));
+    throw error;
   } finally {
     // Release the session lock before waiting on the transfer connection. Its
     // UPDATE may still be blocked inside the trigger on this exact lock.
