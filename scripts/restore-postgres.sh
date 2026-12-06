@@ -99,6 +99,16 @@ if [[ "$actual_checksum" != "$expected_checksum" ]]; then
   echo "backup checksum verification failed" >&2
   exit 1
 fi
+# When called by restore-bundle.sh, the authenticated manifest digest is an
+# independent trust anchor. The adjacent sidecar alone is not authoritative:
+# the source archive may have changed after the outer manifest preflight.
+if [[ -n "${RESTORE_EXPECTED_ARCHIVE_SHA256:-}" ]]; then
+  if ! [[ "$RESTORE_EXPECTED_ARCHIVE_SHA256" =~ ^[[:xdigit:]]{64}$ ]] ||
+     [[ "${actual_checksum,,}" != "${RESTORE_EXPECTED_ARCHIVE_SHA256,,}" ]]; then
+    echo "PostgreSQL archive does not match the authenticated bundle manifest" >&2
+    exit 1
+  fi
+fi
 
 # Never use --clean or drop/create the target. Refuse anything other than an empty staging DB.
 restore_target_sql="
