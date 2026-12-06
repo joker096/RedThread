@@ -1,7 +1,9 @@
 import 'dotenv/config';
 import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
 import { createReadStream } from 'node:fs';
-import { lstat, readFile, readdir } from 'node:fs/promises';
+import { constants as fsConstants } from 'node:fs';
+import { lstat, readFile, readdir, open, mkdtemp, rm } from 'node:fs/promises';
+import os from 'node:os';
 import { spawn } from 'node:child_process';
 import path from 'node:path';
 import { verifyEncryptedLedgerExport } from './verify-privacy-ledger-export.mjs';
@@ -20,6 +22,44 @@ async function sha256File(filePath) {
   const hash = createHash('sha256');
   for await (const chunk of createReadStream(filePath)) hash.update(chunk);
   return hash.digest('hex');
+}
+
+/**
+ * Copy an untrusted archive through an already-open, no-follow file handle.
+ * The digest is checked on the private snapshot, and all later verification
+ * consumes that same snapshot rather than reopening the mutable bundle path.
+ */
+async function createPrivateArchiveSnapshot(sourcePath, expectedDigests, maxBytes = 256 * 1024 * 1024) {
+  const directory = await mkdtemp(path.join(os.tmpdir(), 'vow-ledger-snapshot-'));
+  let sourceHandle;
+  let targetHandle;
+  try {
+    sourceHandle = await open(sourcePath, fsConstants.O_RDONLY | (fsConstants.O_NOFOLLOW || 0));
+    const sourceInfo = await sourceHandle.stat();
+    if (!sourceInfo.isFile() || sourceInfo.size < 1 || sourceInfo.size > maxBytes) {
+      throw new Error('privacy_recovery_bundle_ledger_artifact_invalid');
+    }
+    const snapshotPath = path.join(directory, path.basename(sourcePath));
+    targetHandle = await open(snapshotPath, 'wx', 0o600);
+    for await (const chunk of sourceHandle.createReadStream({ autoClose: false })) {
+      await targetHandle.writeFile(chunk);
+    }
+    await targetHandle.sync();
+    await targetHandle.close();
+    targetHandle = null;
+    const digest = await sha256File(snapshotPath);
+    if (expectedDigests.some(expected => digest.toLowerCase() !== expected.toLowerCase())) {
+      throw new Error('privacy_recovery_bundle_ledger_digest_mismatch');
+    }
+    await writeFile(snapshotPath + '.sha256', digest + '  ' + path.basename(snapshotPath) + '\n', { mode: 0o600, flag: 'wx' });
+    return { directory, snapshotPath, digest };
+  } catch (error) {
+    await rm(directory, { recursive: true, force: true });
+    throw error;
+  } finally {
+    await targetHandle?.close().catch(() => {});
+    await sourceHandle?.close().catch(() => {});
+  }
 }
 
 function waitForExit(child) {
@@ -298,27 +338,29 @@ export async function loadVerifiedPrivacyLedgerFromBundle(bundleDirectory, {
     throw new Error('privacy_recovery_bundle_ledger_artifact_invalid');
   }
   const checksumText = await readFile(checksumPath, 'utf8');
-  const checksumMatch = checksumText.match(/^([a-f0-9]{64})\s+\*?([^\r\n]+)\s*$/i);
+  const checksumMatch = checksumText.match(/^([a-f0-9]{64})\\s+\\*?([^\\r\\n]+)\\s*$/i);
   if (!checksumMatch || checksumMatch[2] !== path.basename(ledger.relativePath)) {
     throw new Error('privacy_recovery_bundle_ledger_checksum_invalid');
   }
-  const actualDigest = await sha256File(archivePath);
-  if (actualDigest.toLowerCase() !== ledger.digest.toLowerCase() ||
-      actualDigest.toLowerCase() !== checksumMatch[1].toLowerCase()) {
-    throw new Error('privacy_recovery_bundle_ledger_digest_mismatch');
+  const snapshot = await createPrivateArchiveSnapshot(archivePath, [ledger.digest, checksumMatch[1]]);
+  let verified;
+  try {
+    verified = await ledgerVerifier({
+      archivePath: snapshot.snapshotPath,
+      identityFile: ageIdentityFile,
+      includeEvents: true
+    });
+    if (!verified || verified.sha256?.toLowerCase() !== snapshot.digest.toLowerCase() ||
+        verified.lastSequence !== parsed.ledgerWatermark ||
+        verified.eventCount !== parsed.ledgerEventCount ||
+        !Array.isArray(verified.events) || verified.events.length !== parsed.ledgerEventCount ||
+        parsed.snapshotLedgerSequence > verified.lastSequence) {
+      throw new Error('privacy_recovery_bundle_ledger_manifest_mismatch');
+    }
+  } finally {
+    await rm(snapshot.directory, { recursive: true, force: true });
   }
-  const verified = await ledgerVerifier({
-    archivePath,
-    identityFile: ageIdentityFile,
-    includeEvents: true
-  });
-  if (!verified || verified.sha256?.toLowerCase() !== actualDigest.toLowerCase() ||
-      verified.lastSequence !== parsed.ledgerWatermark ||
-      verified.eventCount !== parsed.ledgerEventCount ||
-      !Array.isArray(verified.events) || verified.events.length !== parsed.ledgerEventCount ||
-      parsed.snapshotLedgerSequence > verified.lastSequence) {
-    throw new Error('privacy_recovery_bundle_ledger_manifest_mismatch');
-  }
+  const actualDigest = snapshot.digest;
   const manifestDigest = createHash('sha256').update(manifestText, 'utf8').digest('hex');
   return Object.freeze({
     snapshotId: parsed.snapshotId,
