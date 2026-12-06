@@ -1,0 +1,59 @@
+name: Deploy
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: deploy-production
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment:
+      name: production
+      url: https://vow.cvr.name
+    steps:
+      - name: Deploy over SSH
+        uses: appleboy/ssh-action@v1.2.0
+        with:
+          host: ${{ secrets.VPS_HOST }}
+          username: ${{ secrets.VPS_USER }}
+          key: ${{ secrets.VPS_SSH_KEY }}
+          port: ${{ secrets.VPS_PORT || 22 }}
+          script_stop: true
+          script: |
+            set -e
+            cd /opt/vow
+            echo "Syncing code from origin/main ..."
+            git fetch origin main
+            git checkout origin/main -- . 2>/dev/null || true
+            git pull --ff-only origin main || {
+              echo "Working tree has local changes; resetting tracked files to origin/main"
+              git checkout -- .
+              git pull --ff-only origin main
+            }
+            echo "HEAD: $(git rev-parse --short HEAD)"
+            echo "Building images ..."
+            docker compose build web api 2>&1 | tail -5
+            echo "Applying migrations and rolling services ..."
+            docker compose up -d 2>&1 | tail -15
+            echo "Health check ..."
+            for i in 1 2 3 4 5 6 7 8 9 10; do
+              if curl -fsS -m 5 http://127.0.0.1:8081/api/health >/dev/null 2>&1; then
+                echo "API healthy"
+                break
+              fi
+              if [ "$i" = "10" ]; then
+                echo "API did not become healthy in time"
+                docker compose ps
+                docker compose logs api --tail=30
+                exit 1
+              fi
+              sleep 3
+            done
+            curl -fsS -m 5 http://127.0.0.1:8081/healthz >/dev/null && echo "Web healthy"
+            docker compose ps

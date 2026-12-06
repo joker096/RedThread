@@ -38,3 +38,7 @@ android/gradle/wrapper/gradle-wrapper.jar
 Thumbs.db
 ehthumbs.db
 Desktop.ini
+
+# Local tooling / test artifacts
+test-results/
+.andromity/
