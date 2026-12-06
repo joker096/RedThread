@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useLocale } from '../i18n/LocaleProvider.tsx';
+import { fetchSessionData, hasSession } from '../utils/sessionProbe.ts';
 
 type ServerMatch = {
   id: string;
@@ -146,6 +147,13 @@ export const ServerMatchesPanel: React.FC<Props> = ({ onOpenAccount }) => {
     setMatchesLoading(true);
     setMatchesFailed(false);
     try {
+      if (!await hasSession()) {
+        if (requestId !== matchesRequestId.current) return;
+        clearSessionState();
+        setNotice(t('loginToSeeMatches'));
+        setMatchesLoading(false);
+        return;
+      }
       const response = await fetch('/api/matches', { credentials: 'include' });
       if (requestId !== matchesRequestId.current) return;
       if (response.status === 401) {
@@ -265,11 +273,10 @@ export const ServerMatchesPanel: React.FC<Props> = ({ onOpenAccount }) => {
   useEffect(() => {
     let cancelled = false;
     const requestId = ++currentUserRequestId.current;
-    void fetch('/api/auth/me', { credentials: 'include' })
-      .then(response => response.ok ? response.json() : null)
+    void fetchSessionData()
       .then(data => {
         if (!cancelled && requestId === currentUserRequestId.current) {
-          setCurrentUserId(normalizeUserId(data?.user?.id));
+          setCurrentUserId(normalizeUserId((data.user as { id?: unknown } | null)?.id));
         }
       })
       .catch(() => {
@@ -284,11 +291,10 @@ export const ServerMatchesPanel: React.FC<Props> = ({ onOpenAccount }) => {
     if (authenticated !== true || currentUserId !== null) return;
     let cancelled = false;
     const requestId = ++currentUserRequestId.current;
-    void fetch('/api/auth/me', { credentials: 'include' })
-      .then(response => response.ok ? response.json() : null)
+    void fetchSessionData()
       .then(data => {
         if (!cancelled && requestId === currentUserRequestId.current) {
-          setCurrentUserId(normalizeUserId(data?.user?.id));
+          setCurrentUserId(normalizeUserId((data.user as { id?: unknown } | null)?.id));
         }
       })
       .catch(() => {
@@ -326,11 +332,10 @@ export const ServerMatchesPanel: React.FC<Props> = ({ onOpenAccount }) => {
       setBusy(false);
 
       const userRequestId = currentUserRequestId.current;
-      void fetch('/api/auth/me', { credentials: 'include' })
-        .then(response => response.ok ? response.json() : null)
+      void fetchSessionData(true)
         .then(data => {
           if (userRequestId === currentUserRequestId.current) {
-            setCurrentUserId(normalizeUserId(data?.user?.id));
+            setCurrentUserId(normalizeUserId((data.user as { id?: unknown } | null)?.id));
           }
         })
         .catch(() => {

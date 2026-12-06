@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
+import { hasSession } from '../utils/sessionProbe.ts';
 
 type Photo = { status: 'pending' | 'approved' | 'rejected'; createdAt: string };
 type IdentityStatus = 'not_configured' | 'not_started' | 'pending' | 'verified' | 'rejected';
@@ -84,6 +85,7 @@ export const TrustCenterPanel: React.FC = () => {
   const load = useCallback(async () => {
     setLoading(true); setError('');
     try {
+      if (!await hasSession()) { setData(null); setL3Consent(null); setLoading(false); return; }
       const [response, consentResponse] = await Promise.all([
         fetch('/api/trust/summary', { credentials: 'include', cache: 'no-store' }),
         fetch('/api/identity/l3/consent', { credentials: 'include', cache: 'no-store' })

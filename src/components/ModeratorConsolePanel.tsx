@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
+import { hasSession } from '../utils/sessionProbe.ts';
 type Screening={id:string;userId:string;scope:string;flags:string[];severity:string;reviewStatus:string;createdAt:string};
 type Report={id:string;reporterId:string;reportedUserId:string;reportedDisplayName:string;category:string;details:string;status:string;createdAt:string};
 type AuditEntry={id:string;moderatorId:string|null;action:string;targetType:string;targetId:string;reason:string|null;details:unknown;createdAt:string};
@@ -15,6 +16,7 @@ export const ModeratorConsolePanel:React.FC=()=>{
   const actionEpoch=sessionEpoch.current;
   setBusy(true);
   try{
+   if(!await hasSession()){if(requestId===refreshRequestId.current&&actionEpoch===sessionEpoch.current){setAllowed(false);setReady(true);setBusy(false);}return;}
    const responses=await Promise.all([
     fetch('/api/admin/screenings',{credentials:'include'}),
     fetch('/api/admin/reports',{credentials:'include'}),

@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { useLocale } from '../i18n/LocaleProvider.tsx';
+import { hasSession } from '../utils/sessionProbe.ts';
 
 type Preferences = {
   adsConsent: boolean;
@@ -75,6 +76,10 @@ export const AdConsentPanel: React.FC = () => {
     const epoch = ++requestEpoch.current;
     setLoading(true);
     try {
+      if (!await hasSession()) {
+        if (epoch === requestEpoch.current) { setLoading(false); setLoadFailed(false); setNotice(''); }
+        return;
+      }
       const response = await fetch('/api/ads/consent', { credentials: 'include' });
       if (!response.ok) {
         if (response.status === 401) throw new Error(t('adConsentSignInRequired'));

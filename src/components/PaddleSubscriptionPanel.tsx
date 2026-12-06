@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { initializePaddle } from '@paddle/paddle-js';
+import { hasSession } from '../utils/sessionProbe.ts';
 
 type Plan = { id: '1month' | '3months' | 'lifetime'; priceId: string; billing: 'month' | 'quarter' | 'one-time' };
 type PaddleConfig = { configured: boolean; environment: 'sandbox'; clientToken?: string; plans: Plan[] };
@@ -71,6 +72,13 @@ export const PaddleSubscriptionPanel: React.FC<{ email: string }> = ({ email }) 
     const load = async () => {
       const loadEpoch = sessionEpoch.current;
       try {
+        if (!await hasSession()) {
+          if (!cancelled && isCurrentPaddleSessionAction(loadEpoch, sessionEpoch.current)) {
+            setConfig({ configured: false, environment: 'sandbox', plans: [] });
+            setLoading(false);
+          }
+          return;
+        }
         const [response, statusResponse] = await Promise.all([
           fetch('/api/paddle/config', { credentials: 'include' }),
           fetch('/api/billing/status', { credentials: 'include' })

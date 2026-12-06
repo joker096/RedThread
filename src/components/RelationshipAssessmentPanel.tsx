@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { ASSESSMENT_QUESTIONS, type AssessmentAnswers, validateAssessmentAnswers } from '../utils/relationshipAssessment.ts';
 import { getLocalizedAssessmentQuestions } from '../utils/assessmentTranslations.ts';
 import { useLocale } from '../i18n/LocaleProvider.tsx';
+import { hasSession } from '../utils/sessionProbe.ts';
 
 const emptyAnswers: AssessmentAnswers = {};
 
@@ -19,7 +20,13 @@ export const RelationshipAssessmentPanel: React.FC = () => {
 
   useEffect(() => {
     let cancelled = false;
-    fetch('/api/assessment', { credentials: 'include' })
+    void (async () => {
+      if (!await hasSession()) {
+        if (!cancelled) setStatus('ready');
+        return;
+      }
+      if (cancelled) return;
+      fetch('/api/assessment', { credentials: 'include' })
       .then(async response => {
         if (response.status === 401) {
           if (!cancelled) setStatus('ready');
@@ -61,6 +68,7 @@ export const RelationshipAssessmentPanel: React.FC = () => {
           setNote(t('serverProfileUnavailable'));
         }
       });
+    })();
     return () => { cancelled = true; };
   }, []);
 

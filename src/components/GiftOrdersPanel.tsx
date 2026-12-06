@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { useLocale } from '../i18n/LocaleProvider.tsx';
 import { formatMinorCurrency } from '../utils/currency.ts';
+import { hasSession } from '../utils/sessionProbe.ts';
 
 type GiftOrder = {
   publicReference: string;
@@ -96,6 +97,10 @@ export const GiftOrdersPanel: React.FC = () => {
     setLoading(true);
     setLoadFailed(false);
     try {
+      if (!await hasSession()) {
+        if (requestId === loadRequestId.current) { setLoading(false); setOrders([]); setLoadFailed(false); setNotice(''); }
+        return;
+      }
       const response = await fetch('/api/gifts/orders', { credentials: 'include' });
       const payload: unknown = await response.json().catch(() => null);
       if (requestId !== loadRequestId.current) return;

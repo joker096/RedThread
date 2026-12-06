@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { useLocale } from './i18n/LocaleProvider.tsx';
 import { isCurrentSessionRequest } from './utils/sessionRequest.ts';
+import { hasSession } from './utils/sessionProbe.ts';
 import { 
   Heart, 
   MessageCircle, 
@@ -249,6 +250,10 @@ export default function App() {
     const refreshPremiumStatus = async () => {
       const requestEpoch = ++premiumRequestEpoch.current;
       try {
+        if (!await hasSession()) {
+          if (active && isCurrentSessionRequest(requestEpoch, premiumRequestEpoch.current)) setIsLadyPremium(false);
+          return;
+        }
         const response = await fetch('/api/billing/status', { credentials: 'include' });
         if (!response.ok) {
           if (active && isCurrentSessionRequest(requestEpoch, premiumRequestEpoch.current)) setIsLadyPremium(false);

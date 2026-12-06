@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { useLocale } from '../i18n/LocaleProvider.tsx';
+import { hasSession } from '../utils/sessionProbe.ts';
 
 type Profile = {
   id: string; displayName: string; age: number; gender: 'female' | 'male';
@@ -66,6 +67,10 @@ export const ProfileEditorPanel: React.FC<Props> = ({ onOpenAccount }) => {
   const load = async () => {
     const requestId = ++loadRequestId.current;
     try {
+      if (!await hasSession()) {
+        if (requestId === loadRequestId.current) { setAuthenticated(false); }
+        return;
+      }
       const response = await fetch('/api/profiles/me', { credentials: 'include' });
       if (requestId !== loadRequestId.current) return;
       if (response.status === 401) {

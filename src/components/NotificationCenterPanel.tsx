@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { useLocale } from '../i18n/LocaleProvider.tsx';
+import { hasSession } from '../utils/sessionProbe.ts';
 type NotificationItem={id:string;type:'new_match'|'new_message'|'gift_request'|'gift_request_update';createdAt:string;readAt:string|null};
 
 export const normalizeNotifications = (value: unknown): NotificationItem[] => {
@@ -49,6 +50,7 @@ export const NotificationCenterPanel:React.FC=()=>{
   const busyId=++busyRequestId.current;
   setBusy(true);
   try{
+   if(!await hasSession()){if(requestId===refreshRequestId.current&&actionEpoch===sessionEpoch.current){setAllowed(false);setReady(true);setItems([]);setUnread(0);setNotice('');}return;}
    const response=await fetch('/api/notifications?limit=20',{credentials:'include'});
    if(requestId!==refreshRequestId.current||actionEpoch!==sessionEpoch.current)return;
    if(response.status===401){sessionEpoch.current+=1;refreshRequestId.current+=1;busyRequestId.current+=1;setBusy(false);setAllowed(false);setReady(true);setItems([]);setUnread(0);setNotice('');return;}

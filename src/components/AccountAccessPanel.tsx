@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { useLocale } from '../i18n/LocaleProvider.tsx';
 import { PaddleSubscriptionPanel } from './PaddleSubscriptionPanel.tsx';
+import { fetchSessionData } from '../utils/sessionProbe.ts';
 
 declare global {
   interface Window {
@@ -163,27 +164,25 @@ export const AccountAccessPanel: React.FC<AccountAccessPanelProps> = ({ onAuthen
     let cancelled = false;
     const initialSessionActionId = sessionActionIdRef.current;
     const initialAuxiliaryRequestId = auxiliaryRequestIdRef.current;
-    fetch('/api/auth/me', { credentials: 'include' })
-      .then(async response => response.ok ? response.json() : null)
-      .then(async data => {
-        if (!cancelled && initialSessionActionId === sessionActionIdRef.current && initialAuxiliaryRequestId === auxiliaryRequestIdRef.current && data?.user) {
-          const normalizedUser = normalizeAccountUser(data.user);
-          if (!normalizedUser) {
-            setMessage(t('authRequestFailed'));
-            return;
-          }
-          if (data?.verificationRequired) {
-            setMessage(t('authAccountCreatedVerification'));
-            setPassword('');
-            return;
-          }
-          setUser(normalizedUser);
-          window.dispatchEvent(new Event('vow:session-changed'));
-          const billing = await fetch('/api/billing/status', { credentials: 'include' }).then(response => response.ok ? response.json() : null).catch(() => null);
-          if (!cancelled && initialSessionActionId === sessionActionIdRef.current && initialAuxiliaryRequestId === auxiliaryRequestIdRef.current) setBillingStatus(isBillingStatus(billing) ? billing : null);
-        }
-      })
-      .catch(() => {});
+    void (async () => {
+      const session = await fetchSessionData();
+      if (cancelled || initialSessionActionId !== sessionActionIdRef.current || initialAuxiliaryRequestId !== auxiliaryRequestIdRef.current) return;
+      if (session.verificationRequired) {
+        setMessage(t('authAccountCreatedVerification'));
+        setPassword('');
+        return;
+      }
+      if (!session.signedIn || !session.user) return;
+      const normalizedUser = normalizeAccountUser(session.user);
+      if (!normalizedUser) {
+        setMessage(t('authRequestFailed'));
+        return;
+      }
+      setUser(normalizedUser);
+      window.dispatchEvent(new Event('vow:session-changed'));
+      const billing = await fetch('/api/billing/status', { credentials: 'include' }).then(response => response.ok ? response.json() : null).catch(() => null);
+      if (!cancelled && initialSessionActionId === sessionActionIdRef.current && initialAuxiliaryRequestId === auxiliaryRequestIdRef.current) setBillingStatus(isBillingStatus(billing) ? billing : null);
+    })().catch(() => {});
     const params = new URLSearchParams(window.location.search);
     const verificationToken = params.get('verifyEmail');
     const passwordResetToken = params.get('resetPassword');

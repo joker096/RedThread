@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { useLocale } from '../i18n/LocaleProvider.tsx';
+import { hasSession } from '../utils/sessionProbe.ts';
 
 type Preferences = { requestsEnabled: boolean };
 const defaults: Preferences = { requestsEnabled: false };
@@ -28,6 +29,10 @@ export const GiftReceivingPreferencesPanel: React.FC = () => {
     const epoch = ++requestEpoch.current;
     setLoading(true);
     try {
+      if (!await hasSession()) {
+        if (epoch === requestEpoch.current) { setLoading(false); setLoadFailed(false); setNotice(''); }
+        return;
+      }
       const response = await fetch('/api/gifts/preferences', { credentials: 'include' });
       const payload: unknown = await response.json().catch(() => null);
       if (response.status === 401) {

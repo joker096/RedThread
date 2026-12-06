@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { useLocale } from '../i18n/LocaleProvider.tsx';
 import { getSwipeActionFromDelta } from '../utils/swipe.ts';
+import { hasSession } from '../utils/sessionProbe.ts';
 
 type ServerProfile = {
   id: string;
@@ -223,6 +224,13 @@ export const ServerDiscoveryPanel: React.FC<ServerDiscoveryPanelProps> = ({ onOp
       setActionHistory([]);
     }
     try {
+      if (!await hasSession()) {
+        if (!isCurrentDiscoverySearchResponse(requestId, searchRequestId.current, actionEpoch, sessionEpoch.current)) return;
+        setAuthenticated(false);
+        setProfiles([]);
+        setDailyQuota(null);
+        return;
+      }
       const response = await fetch(`/api/profiles/search?${searchKey}`, { credentials: 'include', signal: controller.signal });
       if (!isCurrentDiscoverySearchResponse(requestId, searchRequestId.current, actionEpoch, sessionEpoch.current)) return;
       if (response.status === 401) {

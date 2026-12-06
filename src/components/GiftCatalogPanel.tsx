@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { useLocale } from '../i18n/LocaleProvider.tsx';
 import { formatMinorCurrency } from '../utils/currency.ts';
+import { hasSession } from '../utils/sessionProbe.ts';
 
 type GiftMatch = { id: string; displayName: string };
 type GiftCatalogItem = {
@@ -91,6 +92,10 @@ export const GiftCatalogPanel: React.FC = () => {
     setMatchesLoading(true);
     setMatchesErrorKey('');
     try {
+      if (!await hasSession()) {
+        if (epoch === matchRequestEpoch.current) { setMatchesLoading(false); setMatches([]); setItems([]); setMatchesErrorKey(''); }
+        return;
+      }
       const response = await fetch('/api/gifts/matches', { credentials: 'include' });
       const payload: unknown = await response.json().catch(() => null);
       if (epoch !== matchRequestEpoch.current) return;
