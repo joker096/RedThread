@@ -62,6 +62,20 @@ function run(f, overrides = {}) {
   });
 }
 
+test('private media restore rejects an archive that differs from the authenticated bundle digest', async () => {
+  const f = await fixture();
+  try {
+    const { createHash } = await import('node:crypto');
+    const expected = createHash('sha256').update('different authenticated archive').digest('hex');
+    const result = run(f, { RESTORE_EXPECTED_ARCHIVE_SHA256: expected });
+    assert.notEqual(result.status, 0);
+    assert.match(result.stderr, /does not match the authenticated bundle manifest/);
+    await assert.rejects(lstat(f.destination), { code: 'ENOENT' });
+  } finally {
+    await rm(f.root, { recursive: true, force: true });
+  }
+});
+ 
 test('private media restore verifies checksum and extracts into a new private staging directory', async () => {
   const f = await fixture();
   try {
