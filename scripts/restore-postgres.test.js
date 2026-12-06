@@ -229,6 +229,20 @@ test('PostgreSQL restore refuses a non-empty target before decryption', async ()
   }
 });
 
+test('PostgreSQL restore rejects an archive that differs from the authenticated bundle digest', async () => {
+  const f = await fixture();
+  try {
+    const { createHash } = await import('node:crypto');
+    const expected = createHash('sha256').update('different authenticated archive').digest('hex');
+    const result = run(f, { RESTORE_EXPECTED_ARCHIVE_SHA256: expected });
+    assert.notEqual(result.status, 0);
+    assert.match(result.stderr, /does not match the authenticated bundle manifest/);
+    await assert.rejects(readFile(f.capture));
+  } finally {
+    await rm(f.root, { recursive: true, force: true });
+  }
+});
+
 test('PostgreSQL restore rejects checksum mismatch before connecting or restoring', async () => {
   const f = await fixture();
   try {
