@@ -23,5 +23,13 @@
     },
     "allowImportingTsExtensions": true,
     "noEmit": true
-  }
+  },
+  "exclude": [
+    "node_modules",
+    "native",
+    "shared",
+    "android",
+    "dist",
+    "test-results"
+  ]
 }

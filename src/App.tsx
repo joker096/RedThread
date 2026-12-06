@@ -26,6 +26,7 @@ import { GiftOrdersPanel } from './components/GiftOrdersPanel.tsx';
 import type { 
   UserProfile, 
   Gender, 
+  DeviceFrame, 
   ChatThread, 
   AdStats 
 } from './types/index.ts';
@@ -754,7 +755,9 @@ export default function App() {
             onToggleTheme={() => setTheme(value => value === 'dark' ? 'light' : 'dark')}
             currentGender={currentGender}
             isLadyPremium={isLadyPremium}
+            deviceFrame={deviceFrame}
             brandName={currentBrand.name}
+            onToggleDeviceFrame={() => {}}
             onOpenBrandModal={() => setIsBrandModalOpen(true)}
             onToggleGender={handleToggleGender}
             allowDemoGenderSwitch={discoveryMode === 'demo'}
