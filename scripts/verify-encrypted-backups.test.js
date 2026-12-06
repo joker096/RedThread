@@ -212,14 +212,19 @@ test('loads replay input only from an HMAC-bound v5 manifest and matching decryp
       ageIdentityFile: identity,
       ledgerVerifier: async args => {
         verifierArgs = args;
+        // Simulate a replacement of the mutable bundle path after preflight.
+        await writeFile(ledgerPath, 'attacker-controlled replacement');
+        const verifiedSnapshot = await readFile(args.archivePath);
         return {
           firstSequence: 1, lastSequence: 1, eventCount: 1,
-          sha256: createHash('sha256').update(ledgerBytes).digest('hex'),
+          sha256: createHash('sha256').update(verifiedSnapshot).digest('hex'),
           events
         };
       }
     });
-    assert.equal(verifierArgs.archivePath, ledgerPath);
+    assert.notEqual(verifierArgs.archivePath, ledgerPath);
+    assert.equal(path.basename(verifierArgs.archivePath), path.basename(ledgerPath));
+    await assert.rejects(readFile(verifierArgs.archivePath), { code: 'ENOENT' });
     assert.equal(verifierArgs.identityFile, identity);
     assert.equal(verifierArgs.includeEvents, true);
     assert.equal(loaded.snapshotId, '20261202T120000Z');
