@@ -2,7 +2,7 @@ import 'dotenv/config';
 import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
 import { createReadStream } from 'node:fs';
 import { constants as fsConstants } from 'node:fs';
-import { lstat, readFile, readdir, open, mkdtemp, rm } from 'node:fs/promises';
+import { lstat, readFile, readdir, open, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import { spawn } from 'node:child_process';
 import path from 'node:path';
@@ -338,7 +338,7 @@ export async function loadVerifiedPrivacyLedgerFromBundle(bundleDirectory, {
     throw new Error('privacy_recovery_bundle_ledger_artifact_invalid');
   }
   const checksumText = await readFile(checksumPath, 'utf8');
-  const checksumMatch = checksumText.match(/^([a-f0-9]{64})\\s+\\*?([^\\r\\n]+)\\s*$/i);
+  const checksumMatch = checksumText.match(/^([a-f0-9]{64})\s+\*?([^\r\n]+)\s*$/i);
   if (!checksumMatch || checksumMatch[2] !== path.basename(ledger.relativePath)) {
     throw new Error('privacy_recovery_bundle_ledger_checksum_invalid');
   }
