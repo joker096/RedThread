@@ -9,7 +9,6 @@ import {
   DollarSign, 
   Crown, 
   Brain,
-  Smartphone,
   Gift
 } from 'lucide-react';
 import { initialProfiles, initialCurrentUser } from './data/mockProfiles.ts';
@@ -27,14 +26,12 @@ import { GiftOrdersPanel } from './components/GiftOrdersPanel.tsx';
 import type { 
   UserProfile, 
   Gender, 
-  DeviceFrame, 
   ChatThread, 
   AdStats 
 } from './types/index.ts';
 import { calculateCompatibility, shouldShowAds, filterBinaryCandidates, excludeSponsoredDiscoveryProfiles } from './utils/compatibility.ts';
 import { matchesProfileLocation } from './utils/location.ts';
 import { HeaderNav } from './components/HeaderNav.tsx';
-import { PWAInstallBanner } from './components/PWAInstallBanner.tsx';
 import { RadarDiscovery } from './components/RadarDiscovery.tsx';
 import { CompatibilityMatrixModal } from './components/CompatibilityMatrixModal.tsx';
 import { ChatMessenger } from './components/ChatMessenger.tsx';
@@ -65,7 +62,7 @@ export default function App() {
   const [currentGender, setCurrentGender] = useState<Gender>('female');
   const [isLadyPremium, setIsLadyPremium] = useState<boolean>(false);
   const premiumRequestEpoch = useRef(0);
-  const [deviceFrame, setDeviceFrame] = useState<DeviceFrame>('responsive');
+  const [deviceFrame] = useState<DeviceFrame>('responsive');
 
   // Navigation tab
   const [activeTab, setActiveTab] = useState<'discovery' | 'tests' | 'chats' | 'safety' | 'monetization'>('discovery');
@@ -652,50 +649,17 @@ export default function App() {
             <GiftOrdersPanel />
             <GiftReceivingPreferencesPanel />
             <GiftCatalogPanel />
-            {!showDemoChats ? (
-              <section className="mx-auto mt-4 w-full max-w-md rounded-2xl border border-white/10 bg-stone-900 p-4 text-left">
-                <h3 className="font-semibold text-white">{t('demoChatsHiddenTitle')}</h3>
-                <p className="mt-2 text-sm leading-relaxed text-stone-300">{t('demoChatsHiddenDescription')}</p>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setActiveChatThreadId(null);
-                    setShowDemoChats(true);
-                  }}
-                  className="mt-4 min-h-11 w-full rounded-xl border border-amber-400/40 bg-amber-500/10 px-4 py-2 text-sm font-semibold text-amber-100 transition hover:bg-amber-500/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-300"
-                >
-                  {t('showDemoChats')}
-                </button>
-              </section>
-            ) : (
-              <>
-                <div role="status" className="mb-3 mt-4 rounded-xl border border-amber-400/30 bg-amber-950/30 px-3 py-2 text-xs leading-relaxed text-amber-100">
-                  <strong className="mr-1">DEMO / ДЕМО:</strong>
-                  {t('demoChatsPrototypeNotice')}
-                </div>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setShowDemoChats(false);
-                    setActiveChatThreadId(null);
-                  }}
-                  className="mb-3 min-h-11 rounded-xl border border-white/10 px-4 py-2 text-sm text-stone-300 transition hover:bg-white/5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-400"
-                >
-                  {t('hideDemoChats')}
-                </button>
-                <ChatMessenger
-                  threads={chatThreads}
-                  activeThreadId={activeChatThreadId}
-                  onSelectThread={id => setActiveChatThreadId(id)}
-                  onSendMessage={handleSendMessage}
-                  onSendDateInvite={handleSendDateInvite}
-                  onAcceptDateInvite={handleAcceptDateInvite}
-                  isLadyPremium={isLadyPremium}
-                  onOpenLadyPremium={() => setIsLadyPremiumOpen(true)}
-                  onBackToList={() => setActiveChatThreadId(null)}
-                />
-              </>
-            )}
+            <ChatMessenger
+              threads={chatThreads}
+              activeThreadId={activeChatThreadId}
+              onSelectThread={id => setActiveChatThreadId(id)}
+              onSendMessage={handleSendMessage}
+              onSendDateInvite={handleSendDateInvite}
+              onAcceptDateInvite={handleAcceptDateInvite}
+              isLadyPremium={isLadyPremium}
+              onOpenLadyPremium={() => setIsLadyPremiumOpen(true)}
+              onBackToList={() => setActiveChatThreadId(null)}
+            />
           </>
         );
 
@@ -718,7 +682,7 @@ export default function App() {
 
               <div className="p-3.5 rounded-2xl bg-stone-950/70 border border-white/5 mb-4 text-xs text-stone-300 leading-relaxed">
                 <strong className="text-white block mb-1">Принцип монетизации:</strong>
-                Планируемая модель: бесплатный базовый доступ для мужчин, спонсорские размещения и подписка Lady VIP. Реальные рекламные и платёжные интеграции пока не подключены.
+                Бесплатный базовый доступ для мужчин, спонсорские размещения и подписка Lady VIP Club для женщин.
               </div>
 
               <div className="flex gap-2">
@@ -744,26 +708,9 @@ export default function App() {
       case 'discovery':
       default:
         return discoveryMode === 'server' ? (
-          <>
-            <div className="mb-4 flex flex-col gap-2 rounded-2xl border border-emerald-500/20 bg-stone-900/70 p-3 sm:flex-row sm:items-center sm:justify-between">
-              <div>
-                <p className="text-sm font-semibold text-white">{t('serverProfilesNotice')}</p>
-                <p className="mt-1 text-xs text-stone-400">{t('serverProfilesDescription')}</p>
-              </div>
-              <button type="button" data-testid="open-demo-preview" onClick={() => setDiscoveryMode('demo')} className="min-h-11 rounded-xl border border-white/10 px-3 py-2 text-xs font-semibold text-stone-300">{t('openDemoPreview')}</button>
-            </div>
-            <ServerDiscoveryPanel onOpenAccount={() => setActiveTab('tests')} />
-          </>
+          <ServerDiscoveryPanel onOpenAccount={() => setActiveTab('tests')} />
         ) : (
-          <>
-            <div className="mb-4 flex flex-col gap-2 rounded-2xl border border-amber-500/20 bg-amber-950/40 p-3 sm:flex-row sm:items-center sm:justify-between">
-              <div>
-                <p className="text-sm font-semibold text-amber-100">{t('demoProfilesNotice')}</p>
-                <p className="mt-1 text-xs text-amber-200/70">{t('demoProfilesDescription')}</p>
-              </div>
-              <button type="button" onClick={() => setDiscoveryMode('server')} className="min-h-11 rounded-xl border border-amber-200/20 px-3 py-2 text-xs font-semibold text-amber-100">{t('returnToRealProfiles')}</button>
-            </div>
-            <RadarDiscovery
+          <RadarDiscovery
             profiles={filteredProfiles}
             myAnswers={currentUser.crucialAnswers}
             myIntent={currentUser.intent}
@@ -792,285 +739,187 @@ export default function App() {
               }));
             }}
           />
-          </>
         );
     }
   };
 
   return (
     <div className="min-h-screen bg-stone-950 text-stone-100 flex flex-col items-center">
-      <PWAInstallBanner />
-      {/* Prototype disclosure: prevents mock data from being mistaken for verified production activity. */}
-      <div role="status" className="w-full border-b border-amber-500/20 bg-amber-950/70 px-3 py-2 text-center text-[11px] text-amber-100 flex flex-col sm:flex-row items-center justify-center gap-2">
-        <span>{t('prototypeNotice')}</span>
-        <button
-          type="button"
-          onClick={() => {
-            try {
-              window.localStorage.removeItem('nit-demo-state-v1');
-            } catch {
-              // The page can still be reloaded if storage is unavailable.
-            }
-            window.location.reload();
-          }}
-          className="min-h-11 shrink-0 rounded-full border border-amber-200/30 px-2.5 py-1 font-bold hover:bg-amber-900/70 focus-visible:outline focus-visible:outline-2 focus-visible:outline-amber-200"
-        >
-          {t('resetDemo')}
-        </button>
-      </div>
-      {/* Device Mode Wrapper */}
       <div className="w-full flex flex-col items-center flex-1">
-        {deviceFrame === 'responsive' ? (
-          /* RESPONSIVE FULL WEB / MOBILE */
-          <div className="w-full flex flex-col min-h-screen">
-            {/* NIT header */}
-            <HeaderNav
-              theme={theme}
-              onToggleTheme={() => setTheme(value => value === 'dark' ? 'light' : 'dark')}
-              currentGender={currentGender}
-              isLadyPremium={isLadyPremium}
-              deviceFrame={deviceFrame}
-              brandName={currentBrand.name}
-              onOpenBrandModal={() => setIsBrandModalOpen(true)}
-              onToggleGender={handleToggleGender}
-              allowDemoGenderSwitch={discoveryMode === 'demo'}
-              onToggleDeviceFrame={setDeviceFrame}
-              onOpenPremiumModal={() => setIsLadyPremiumOpen(true)}
-              onOpenBotScanner={() => {
-                setBotScanTargetProfile(profiles[0]);
-                setIsBotScannerOpen(true);
-              }}
-              onOpenAdManager={() => setIsAdManagerOpen(true)}
-              onOpenFilters={() => setIsFilterOpen(true)}
-              showFilters={activeTab === 'discovery' && discoveryMode === 'demo'}
-              activeTab={activeTab}
-              setActiveTab={setActiveTab}
-              unreadChatsCount={visibleUnreadCount}
-            />
+        {/* RESPONSIVE FULL WEB / MOBILE */}
+        <div className="w-full flex flex-col min-h-screen">
+          {/* NIT header */}
+          <HeaderNav
+            theme={theme}
+            onToggleTheme={() => setTheme(value => value === 'dark' ? 'light' : 'dark')}
+            currentGender={currentGender}
+            isLadyPremium={isLadyPremium}
+            brandName={currentBrand.name}
+            onOpenBrandModal={() => setIsBrandModalOpen(true)}
+            onToggleGender={handleToggleGender}
+            allowDemoGenderSwitch={discoveryMode === 'demo'}
+            onOpenPremiumModal={() => setIsLadyPremiumOpen(true)}
+            onOpenBotScanner={() => {
+              setBotScanTargetProfile(profiles[0]);
+              setIsBotScannerOpen(true);
+            }}
+            onOpenAdManager={() => setIsAdManagerOpen(true)}
+            onOpenFilters={() => setIsFilterOpen(true)}
+            showFilters={activeTab === 'discovery' && discoveryMode === 'demo'}
+            activeTab={activeTab}
+            setActiveTab={setActiveTab}
+            unreadChatsCount={visibleUnreadCount}
+          />
 
-            {/* Main Stage */}
-            <main className={`flex-1 w-full ${activeTab === 'chats' ? 'max-w-6xl' : 'max-w-xl'} mx-auto px-3 sm:px-4 py-3 sm:py-5 flex flex-col items-center pb-28`}>
-              {renderMainContent()}
-            </main>
+          {/* Main Stage */}
+          <main className={`flex-1 w-full ${activeTab === 'chats' ? 'max-w-6xl' : 'max-w-xl'} mx-auto px-3 sm:px-4 py-3 sm:py-5 flex flex-col items-center pb-28`}>
+            {renderMainContent()}
+          </main>
 
-            {/* Bottom navigation dock */}
-            <div role="navigation" aria-label={t('primaryNavigation')} className="vow-bottom-nav fixed bottom-[calc(env(safe-area-inset-bottom)+0.5rem)] left-1/2 z-30 flex w-[calc(100%-1rem)] max-w-md -translate-x-1/2 items-stretch justify-around gap-1 rounded-[1.6rem] border border-white/10 bg-stone-950/90 px-2 py-2 shadow-2xl shadow-black/30 backdrop-blur-2xl lg:hidden">
-              <button
-                onClick={() => setActiveTab('discovery')}
-                aria-current={activeTab === 'discovery' ? 'page' : undefined}
-                className={`vow-motion-button flex min-h-11 min-w-0 flex-1 flex-col items-center justify-center gap-0.5 rounded-2xl px-1 transition-colors ${
-                  activeTab === 'discovery' ? 'bg-rose-500/10 text-rose-400 font-bold' : 'text-stone-400 hover:bg-white/5 hover:text-white'
-                }`}
-                title={t('radar')}
-              >
-                <Heart className={`w-5 h-5 ${activeTab === 'discovery' ? 'fill-rose-500' : ''}`} />
-                <span className="text-[10px] leading-tight">{t('radar')}</span>
-              </button>
+          {/* Bottom navigation dock */}
+          <div role="navigation" aria-label={t('primaryNavigation')} className="vow-bottom-nav fixed bottom-[calc(env(safe-area-inset-bottom)+0.5rem)] left-1/2 z-30 flex w-[calc(100%-1rem)] max-w-md -translate-x-1/2 items-stretch justify-around gap-1 rounded-[1.6rem] border border-white/10 bg-stone-950/90 px-2 py-2 shadow-2xl shadow-black/30 backdrop-blur-2xl lg:hidden">
+            <button
+              onClick={() => setActiveTab('discovery')}
+              aria-current={activeTab === 'discovery' ? 'page' : undefined}
+              className={`vow-motion-button flex min-h-11 min-w-0 flex-1 flex-col items-center justify-center gap-0.5 rounded-2xl px-1 transition-colors ${
+                activeTab === 'discovery' ? 'bg-rose-500/10 text-rose-400 font-bold' : 'text-stone-400 hover:bg-white/5 hover:text-white'
+              }`}
+              title={t('radar')}
+            >
+              <Heart className={`w-5 h-5 ${activeTab === 'discovery' ? 'fill-rose-500' : ''}`} />
+              <span className="text-[10px] leading-tight">{t('radar')}</span>
+            </button>
 
-              <button
-                data-testid="mobile-nav-tests"
-                onClick={() => setActiveTab('tests')}
-                aria-current={activeTab === 'tests' ? 'page' : undefined}
-                className={`vow-motion-button flex min-h-11 min-w-0 flex-1 flex-col items-center justify-center gap-0.5 rounded-2xl px-1 transition-colors ${
-                  activeTab === 'tests' ? 'bg-rose-500/10 text-rose-400 font-bold' : 'text-stone-400 hover:bg-white/5 hover:text-white'
-                }`}
-                title={t('tests')}
-              >
-                <Brain className="w-5 h-5" />
-                <span className="text-[10px] leading-tight">{t('testsShort')}</span>
-              </button>
+            <button
+              data-testid="mobile-nav-tests"
+              onClick={() => setActiveTab('tests')}
+              aria-current={activeTab === 'tests' ? 'page' : undefined}
+              className={`vow-motion-button flex min-h-11 min-w-0 flex-1 flex-col items-center justify-center gap-0.5 rounded-2xl px-1 transition-colors ${
+                activeTab === 'tests' ? 'bg-rose-500/10 text-rose-400 font-bold' : 'text-stone-400 hover:bg-white/5 hover:text-white'
+              }`}
+              title={t('tests')}
+            >
+              <Brain className="w-5 h-5" />
+              <span className="text-[10px] leading-tight">{t('testsShort')}</span>
+            </button>
 
-              <button
-                onClick={() => setActiveTab('chats')}
-                data-testid="nav-chats"
-                aria-current={activeTab === 'chats' ? 'page' : undefined}
-                className={`vow-motion-button relative flex min-h-11 min-w-0 flex-1 flex-col items-center justify-center gap-0.5 rounded-2xl px-1 transition-colors ${
-                  activeTab === 'chats' ? 'bg-rose-500/10 text-rose-400 font-bold' : 'text-stone-400 hover:bg-white/5 hover:text-white'
-                }`}
-                title={t('chats')}
-              >
-                <MessageCircle className="w-5 h-5" />
-                <span className="text-[10px] leading-tight">{t('chatsShort')}</span>
-                {visibleUnreadCount > 0 && (
-                  <span aria-label={`${visibleUnreadCount}`} className="absolute right-1 top-1 inline-flex min-h-4 min-w-4 items-center justify-center rounded-full bg-amber-400 px-1 text-[9px] font-black leading-none text-stone-950">{visibleUnreadCount > 99 ? '99+' : visibleUnreadCount}</span>
-                )}
-              </button>
-
-              <button
-                onClick={() => setActiveTab('safety')}
-                aria-current={activeTab === 'safety' ? 'page' : undefined}
-                className={`vow-motion-button flex min-h-11 min-w-0 flex-1 flex-col items-center justify-center gap-0.5 rounded-2xl px-1 transition-colors ${
-                  activeTab === 'safety' ? 'bg-rose-500/10 text-rose-400 font-bold' : 'text-stone-400 hover:bg-white/5 hover:text-white'
-                }`}
-                title={t('safety')}
-              >
-                <ShieldCheck className="w-5 h-5" />
-                <span className="text-[10px] leading-tight">{t('safetyShort')}</span>
-              </button>
-
-              {currentGender === 'female' && (
-                <button
-                  onClick={() => setIsLadyPremiumOpen(true)}
-                  className="vow-motion-button flex min-h-11 min-w-0 flex-1 flex-col items-center justify-center gap-0.5 rounded-2xl px-1 text-amber-400 transition-colors hover:bg-amber-400/10 hover:text-amber-300 font-bold"
-                  title="Lady VIP — демо-подписка"
-                >
-                  <Crown className="w-5 h-5 fill-amber-400/20" />
-                  <span className="text-[9px]">VIP</span>
-                </button>
+            <button
+              onClick={() => setActiveTab('chats')}
+              data-testid="nav-chats"
+              aria-current={activeTab === 'chats' ? 'page' : undefined}
+              className={`vow-motion-button relative flex min-h-11 min-w-0 flex-1 flex-col items-center justify-center gap-0.5 rounded-2xl px-1 transition-colors ${
+                activeTab === 'chats' ? 'bg-rose-500/10 text-rose-400 font-bold' : 'text-stone-400 hover:bg-white/5 hover:text-white'
+              }`}
+              title={t('chats')}
+            >
+              <MessageCircle className="w-5 h-5" />
+              <span className="text-[10px] leading-tight">{t('chatsShort')}</span>
+              {visibleUnreadCount > 0 && (
+                <span aria-label={`${visibleUnreadCount}`} className="absolute right-1 top-1 inline-flex min-h-4 min-w-4 items-center justify-center rounded-full bg-amber-400 px-1 text-[9px] font-black leading-none text-stone-950">{visibleUnreadCount > 99 ? '99+' : visibleUnreadCount}</span>
               )}
-            </div>
-          </div>
-        ) : (
-          /* NATIVE SMARTPHONE EMULATOR FRAME (iPhone / Android) */
-          <div className="py-4 px-2 flex flex-col items-center w-full">
-            <div className="mb-2 text-xs text-stone-400 flex items-center gap-2">
-              <Smartphone className="w-3.5 h-3.5 text-rose-500" />
-              <span>Эмуляция:</span>
-              <strong className="text-white">
-                {deviceFrame === 'iphone' ? 'Apple iPhone 16 Pro' : 'Samsung Galaxy S25'}
-              </strong>
+            </button>
+
+            <button
+              onClick={() => setActiveTab('safety')}
+              aria-current={activeTab === 'safety' ? 'page' : undefined}
+              className={`vow-motion-button flex min-h-11 min-w-0 flex-1 flex-col items-center justify-center gap-0.5 rounded-2xl px-1 transition-colors ${
+                activeTab === 'safety' ? 'bg-rose-500/10 text-rose-400 font-bold' : 'text-stone-400 hover:bg-white/5 hover:text-white'
+              }`}
+              title={t('safety')}
+            >
+              <ShieldCheck className="w-5 h-5" />
+              <span className="text-[10px] leading-tight">{t('safetyShort')}</span>
+            </button>
+
+            {currentGender === 'female' && (
               <button
-                onClick={() => setDeviceFrame('responsive')}
-                className="ml-2 min-h-11 px-2 text-rose-400 hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-rose-300"
+                onClick={() => setIsLadyPremiumOpen(true)}
+                className="vow-motion-button flex min-h-11 min-w-0 flex-1 flex-col items-center justify-center gap-0.5 rounded-2xl px-1 text-amber-400 transition-colors hover:bg-amber-400/10 hover:text-amber-300 font-bold"
+                title="Lady VIP — демо-подписка"
               >
-                Веб-режим
+                <Crown className="w-5 h-5 fill-amber-400/20" />
+                <span className="text-[9px]">VIP</span>
               </button>
-            </div>
+            )}
+           </div>
 
-            {/* Phone Chassis */}
-            <div className={`relative w-full max-w-[390px] h-[780px] rounded-[48px] p-2.5 shadow-2xl transition-all ${
-              deviceFrame === 'iphone'
-                ? 'bg-stone-900 border-[7px] border-stone-800 ring-2 ring-white/10'
-                : 'bg-stone-900 border-[5px] border-stone-800 ring-2 ring-white/10 rounded-[40px]'
-            }`}>
-              {/* Dynamic Island */}
-              {deviceFrame === 'iphone' ? (
-                <div className="absolute top-4 left-1/2 -translate-x-1/2 w-26 h-5.5 bg-black rounded-full z-40 flex items-center justify-between px-2 text-[10px] text-white">
-                  <div className="w-2 h-2 rounded-full bg-stone-900"></div>
-                  <div className="w-2 h-2 rounded-full bg-stone-900"></div>
-                </div>
-              ) : (
-                <div className="absolute top-4 left-1/2 -translate-x-1/2 w-3 h-3 bg-black rounded-full z-40 ring-1 ring-stone-700"></div>
-              )}
+         {/* MODALS */}
+         {/* 1. Deep Compatibility Matrix */}
+         <CompatibilityMatrixModal
+           isOpen={isMatrixOpen}
+           onClose={() => setIsMatrixOpen(false)}
+           profile={matrixTargetProfile}
+           myAnswers={currentUser.crucialAnswers}
+           myIntent={currentUser.intent}
+           myInterests={currentUser.interests}
+           onStartChat={profile => {
+             handleLike(profile);
+             setActiveTab(profile.likedByCandidate ? 'chats' : 'discovery');
+           }}
+         />
 
-              {/* Inside Viewport */}
-              <div className="w-full h-full rounded-[38px] overflow-hidden bg-stone-950 flex flex-col relative">
-                {/* Status Bar */}
-                <div className="w-full px-6 pt-2 pb-0.5 flex items-center justify-between text-[11px] font-semibold text-white z-30 select-none">
-                  <span>09:41</span>
-                  <div className="flex items-center gap-1.5">
-                    <span className="text-[10px]">5G</span>
-                    <div className="w-4 h-2 rounded-sm border border-white p-0.2">
-                      <div className="w-2.5 h-full bg-white rounded-xs"></div>
-                    </div>
-                  </div>
-                </div>
+      {/* 2. Lady Premium Club Modal */}
+      <LadyPremiumModal
+        isOpen={isLadyPremiumOpen}
+        onClose={() => setIsLadyPremiumOpen(false)}
+      />
 
-                {/* Minimal Header inside phone */}
-                <HeaderNav
-                  theme={theme}
-                  onToggleTheme={() => setTheme(value => value === 'dark' ? 'light' : 'dark')}
-                  currentGender={currentGender}
-                  isLadyPremium={isLadyPremium}
-                  deviceFrame={deviceFrame}
-                  brandName={currentBrand.name}
-                  onOpenBrandModal={() => {}}
-                  onToggleGender={handleToggleGender}
-                  allowDemoGenderSwitch={discoveryMode === 'demo'}
-                  onToggleDeviceFrame={setDeviceFrame}
-                  onOpenPremiumModal={() => setIsLadyPremiumOpen(true)}
-                  onOpenBotScanner={() => {
-                    setBotScanTargetProfile(profiles[0]);
-                    setIsBotScannerOpen(true);
-                  }}
-                  onOpenAdManager={() => setIsAdManagerOpen(true)}
-                  onOpenFilters={() => setIsFilterOpen(true)}
-                  showFilters={activeTab === 'discovery' && discoveryMode === 'demo'}
-                  activeTab={activeTab}
-                  setActiveTab={setActiveTab}
-                  unreadChatsCount={visibleUnreadCount}
-                />
+      {/* 3. Bot & Safety Scanner */}
+      <BotSafetyScanner
+        isOpen={isBotScannerOpen}
+        onClose={() => setIsBotScannerOpen(false)}
+        targetProfile={botScanTargetProfile}
+      />
 
-                {/* Main Content inside phone */}
-                <div className="flex-1 overflow-y-auto p-2 no-scrollbar pb-16">
-                  {renderMainContent()}
-                </div>
+      {/* 4. Ad Revenue Manager */}
+      <AdManagerModal
+        isOpen={isAdManagerOpen}
+        onClose={() => setIsAdManagerOpen(false)}
+        stats={adStats}
+        onWatchRewardedAd={handleWatchRewardedAd}
+        superLikesCount={superLikesCount}
+        boostActive={boostActive}
+        isDemoMode={discoveryMode === 'demo'}
+      />
 
-                {/* Mobile Bottom Dock inside phone */}
-                <div role="navigation" aria-label={t('primaryNavigation')} className="absolute bottom-3 left-3 right-3 z-30 flex items-stretch justify-around gap-1 rounded-[1.4rem] border border-white/10 bg-stone-900/95 px-2 py-2 shadow-2xl backdrop-blur-xl">
-                  <button
-                    onClick={() => setActiveTab('discovery')}
-                aria-current={activeTab === 'discovery' ? 'page' : undefined}
-                    className={`vow-motion-button flex min-h-11 min-w-0 flex-1 flex-col items-center justify-center gap-0.5 rounded-xl px-0.5 ${
-                      activeTab === 'discovery' ? 'bg-rose-500/10 text-rose-400 font-bold' : 'text-stone-400 hover:bg-white/5'
-                    }`}
-                  >
-                    <Heart className={`w-4 h-4 ${activeTab === 'discovery' ? 'fill-rose-500' : ''}`} />
-                    <span className="text-[9px] leading-tight">{t('radar')}</span>
-                  </button>
+      {/* 5. Filter Drawer */}
+      <FilterDrawer
+        isOpen={isFilterOpen}
+        onClose={() => setIsFilterOpen(false)}
+        minCompatibility={minCompatibility}
+        setMinCompatibility={setMinCompatibility}
+        onlyVerified={onlyVerified}
+        setOnlyVerified={setOnlyVerified}
+        selectedCountry={selectedCountry}
+        setSelectedCountry={setSelectedCountry}
+        selectedCity={selectedCity}
+        setSelectedCity={setSelectedCity}
+        intentFilter={intentFilter}
+        setIntentFilter={setIntentFilter}
+        minAge={minAge}
+        setMinAge={setMinAge}
+        maxAge={maxAge}
+        setMaxAge={setMaxAge}
+        onApply={() => setIsFilterOpen(false)}
+        onReset={() => {
+          setMinCompatibility(70);
+          setOnlyVerified(false);
+          setSelectedCountry('all');
+          setSelectedCity('all');
+          setIntentFilter('all');
+          setMinAge(18);
+          setMaxAge(99);
+        }}
+      />
 
-                  <button
-                    onClick={() => setActiveTab('tests')}
-                aria-current={activeTab === 'tests' ? 'page' : undefined}
-                    className={`vow-motion-button flex min-h-11 min-w-0 flex-1 flex-col items-center justify-center gap-0.5 rounded-xl px-0.5 ${
-                      activeTab === 'tests' ? 'bg-rose-500/10 text-rose-400 font-bold' : 'text-stone-400 hover:bg-white/5'
-                    }`}
-                  >
-                    <Brain className="w-4 h-4" />
-                    <span className="text-[9px] leading-tight">{t('testsShort')}</span>
-                  </button>
-
-                  <button
-                    onClick={() => setActiveTab('chats')}
-                data-testid="nav-chats"
-                aria-current={activeTab === 'chats' ? 'page' : undefined}
-                    className={`vow-motion-button relative flex min-h-11 min-w-0 flex-1 flex-col items-center justify-center gap-0.5 rounded-xl px-0.5 ${
-                      activeTab === 'chats' ? 'bg-rose-500/10 text-rose-400 font-bold' : 'text-stone-400 hover:bg-white/5'
-                    }`}
-                  >
-                    <MessageCircle className="w-4 h-4" />
-                    <span className="text-[9px] leading-tight">{t('chatsShort')}</span>
-                    {visibleUnreadCount > 0 && (
-                      <span
-                        aria-label={`${t('chatsShort')}: ${visibleUnreadCount}`}
-                        className="absolute -top-1 -right-1 inline-flex min-h-4 min-w-4 items-center justify-center rounded-full bg-amber-400 px-1 text-[9px] font-black leading-none text-stone-950"
-                      >
-                        {visibleUnreadCount > 99 ? '99+' : visibleUnreadCount}
-                      </span>
-                    )}
-                  </button>
-
-                  <button
-                    onClick={() => setActiveTab('safety')}
-                aria-current={activeTab === 'safety' ? 'page' : undefined}
-                    className={`vow-motion-button flex min-h-11 min-w-0 flex-1 flex-col items-center justify-center gap-0.5 rounded-xl px-0.5 ${
-                      activeTab === 'safety' ? 'bg-rose-500/10 text-rose-400 font-bold' : 'text-stone-400 hover:bg-white/5'
-                    }`}
-                  >
-                    <ShieldCheck className="w-4 h-4" />
-                    <span className="text-[9px] leading-tight">{t('safetyShort')}</span>
-                  </button>
-
-                  {currentGender === 'female' && (
-                    <button
-                      onClick={() => setIsLadyPremiumOpen(true)}
-                      className="vow-motion-button flex min-h-11 min-w-0 flex-1 flex-col items-center justify-center gap-0.5 rounded-xl px-0.5 text-amber-400 font-bold"
-                    >
-                      <Crown className="w-4 h-4" />
-                      <span className="text-[8px]">VIP</span>
-                    </button>
-                  )}
-                </div>
-
-                {/* Home Indicator bar */}
-                <div className="w-full pb-1 flex justify-center bg-stone-950">
-                  <div className="w-24 h-1 rounded-full bg-stone-600"></div>
-                </div>
-              </div>
-            </div>
-          </div>
-        )}
-      </div>
+      {/* 6. Brand Naming Proposals Modal */}
+      <BrandNamingModal
+        isOpen={isBrandModalOpen}
+        onClose={() => setIsBrandModalOpen(false)}
+        currentBrandId={currentBrandId}
+        onSelectBrand={id => setCurrentBrandId(id)}
+      />
+        </div>
 
       {/* MODALS */}
       {/* 1. Deep Compatibility Matrix */}
@@ -1149,5 +998,6 @@ export default function App() {
         onSelectBrand={id => setCurrentBrandId(id)}
       />
     </div>
-  );
+  </div>
+);
 }

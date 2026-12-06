@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+  <defs>
+    <linearGradient id="flameGradient" x1="0%" y1="100%" x2="100%" y2="0%">
+      <stop offset="0%" style="stop-color:#f97316;stop-opacity:1" />
+      <stop offset="50%" style="stop-color:#ef4444;stop-opacity:1" />
+      <stop offset="100%" style="stop-color:#e11d48;stop-opacity:1" />
+    </linearGradient>
+  </defs>
+  <rect width="1024" height="1024" rx="200" fill="#0f0f0f"/>
+  <path d="M512 150 q50 180 180 280 t150 220 a50 50 0 0 1 -70 70 200 200 0 0 1 -70 -50 50 50 0 0 0 -70 0 200 200 0 0 1 -70 50 50 50 0 0 1 -70 -70 150 150 0 0 1 50 -180 q80 -80 180 -180" fill="url(#flameGradient)" transform="translate(180, 200) scale(0.65)"/>
+  <circle cx="512" cy="880" r="60" fill="url(#flameGradient)" opacity="0.3"/>
+</svg>

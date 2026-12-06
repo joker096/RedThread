@@ -1,0 +1,10 @@
+diff --git a/src/index.ts b/src/index.ts
+index 1234567..abcdefg 100644
+--- a/src/index.ts
++++ b/src/index.ts
+@@ -1,4 +1,4 @@
+-export * from './Image';
++export * from './Image.tsx';
+ export * from './Image.types';
+ export * from './ImageBackground';
+ export { useImage } from './useImage';
