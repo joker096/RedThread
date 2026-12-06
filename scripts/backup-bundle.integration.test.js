@@ -144,6 +144,23 @@ function commandAvailable(command) {
   return spawnSync('bash', ['-lc', 'command -v ' + command], { encoding: 'utf8' }).status === 0;
 }
 
+test('bundle restore pins every child restore snapshot to the authenticated manifest digest', async () => {
+  const [bundle, postgres, media] = await Promise.all([
+    readFile(restoreBundleScript, 'utf8'),
+    readFile(path.join(scriptsDir, 'restore-postgres.sh'), 'utf8'),
+    readFile(path.join(scriptsDir, 'restore-private-media.sh'), 'utf8')
+  ]);
+  assert.match(bundle, /RESTORE_EXPECTED_ARCHIVE_SHA256="\$POSTGRES_SHA256"/);
+  assert.match(bundle, /local expected_digest="\$2"/);
+  assert.match(bundle, /RESTORE_EXPECTED_ARCHIVE_SHA256="\$expected_digest"/);
+  assert.match(bundle, /restore_volume "\$BUNDLE_DIR\/\$PHOTO_ARCHIVE" "\$PHOTO_SHA256"/);
+  assert.match(bundle, /restore_volume "\$BUNDLE_DIR\/\$VOICE_ARCHIVE" "\$VOICE_SHA256"/);
+  assert.match(bundle, /restore_volume "\$BUNDLE_DIR\/\$L3_ARCHIVE" "\$L3_SHA256"/);
+  assert.match(bundle, /RESTORE_EXPECTED_ARCHIVE_SHA256="\$MEDIA_SHA256"/);
+  assert.match(postgres, /PostgreSQL archive does not match the authenticated bundle manifest/);
+  assert.match(media, /private media archive does not match the authenticated bundle manifest/);
+});
+
 test('PostgreSQL backup and restore never replay source tablespace assignments', async () => {
   const [backup, restore] = await Promise.all([
     readFile(path.join(scriptsDir, 'backup-postgres.sh'), 'utf8'),
