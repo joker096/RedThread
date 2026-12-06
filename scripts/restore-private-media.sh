@@ -121,6 +121,15 @@ if [[ "$actual_checksum" != "$expected_checksum" ]]; then
   echo "backup checksum verification failed" >&2
   exit 1
 fi
+# Bundle restores pin each encrypted volume to its authenticated manifest
+# digest, not merely to a replaceable adjacent checksum sidecar.
+if [[ -n "${RESTORE_EXPECTED_ARCHIVE_SHA256:-}" ]]; then
+  if ! [[ "$RESTORE_EXPECTED_ARCHIVE_SHA256" =~ ^[[:xdigit:]]{64}$ ]] ||
+     [[ "${actual_checksum,,}" != "${RESTORE_EXPECTED_ARCHIVE_SHA256,,}" ]]; then
+    echo "private media archive does not match the authenticated bundle manifest" >&2
+    exit 1
+  fi
+fi
 
 # Validate the decrypted tar stream before extraction. Private-media backups
 # contain only regular files and directories; links and special entries are
