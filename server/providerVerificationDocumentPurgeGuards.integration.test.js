@@ -347,8 +347,11 @@ test('account erasure preflight does not deadlock with a provider ownership upda
     // released before the transfer connection is drained.
     await deletionClient.query('ROLLBACK').catch(() => {});
     await transferClient.query('ROLLBACK').catch(() => {});
-    await pool.query('DELETE FROM partner_providers WHERE id = $1', [providerId]).catch(() => {});
-    await pool.query('DELETE FROM users WHERE id = ANY($1::uuid[])', [[ownerId, nextOwnerId]]).catch(() => {});
+    // All three pool connections are checked out by this test. Use the
+    // already-held deletion client for fixture cleanup; pool.query() would
+    // wait forever for a free connection until these clients are released.
+    await deletionClient.query('DELETE FROM partner_providers WHERE id = $1', [providerId]).catch(() => {});
+    await deletionClient.query('DELETE FROM users WHERE id = ANY($1::uuid[])', [[ownerId, nextOwnerId]]).catch(() => {});
     deletionClient.release();
     transferClient.release();
     monitorClient.release();
