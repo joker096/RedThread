@@ -3195,6 +3195,7 @@ export function getTranslationCoverage(locale: string) {
 
 /** Keep roadmap locales available internally, but do not advertise languages
  * with no translated catalog entries in the user-facing selector. */
+// The catalogs are static; avoid recounting hundreds of keys on every header render.
 const selectableLanguageOptions = LANGUAGE_OPTIONS.filter(option =>
   option.code === 'auto' || getTranslationCoverage(option.code).translated > 0
 );
