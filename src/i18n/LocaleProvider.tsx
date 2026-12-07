@@ -3193,6 +3193,14 @@ export function getTranslationCoverage(locale: string) {
   };
 }
 
+/** Keep roadmap locales available internally, but do not advertise languages
+ * with no translated catalog entries in the user-facing selector. */
+export function getSelectableLanguageOptions() {
+  return LANGUAGE_OPTIONS.filter(option =>
+    option.code === 'auto' || getTranslationCoverage(option.code).translated > 0
+  );
+}
+
 const rtlLocales = new Set(['ar', 'he', 'fa', 'ur']);
 
 export function getTextDirection(locale: string): 'rtl' | 'ltr' {
