@@ -312,6 +312,9 @@ const messages = {
     authDeletePasswordIncorrect: 'The password is incorrect. The account was not deleted.',
     authDeleteFailed: 'Could not delete the account.',
     authDeleteL3PurgePending: 'Your account has not been deleted because the L3 verification video is still awaiting secure deletion. Withdraw L3 verification consent (or retry the withdrawal if deletion previously failed), wait for the purge to finish, then try deleting your account again.',
+    authDeleteDiditPurgePending: 'Your account is temporarily suspended while Didit securely deletes your verification sessions. Account deletion will finish only after the provider confirms that no sessions remain. Please try again later.',
+    authDeleteDiditPurgeReview: 'Your account is suspended, but Didit has placed a hold on verification-data deletion. The provider hold must be reviewed and cleared before account deletion can finish.',
+    authDeleteProviderDocumentPurgePending: 'Your account has not been deleted because partner verification documents still need a verified secure-deletion process.',
     authLogoutFailed: 'Could not sign out.',
     authLogoutSuccess: 'You have signed out.',
     authDeleteConfirmPrompt: 'Enter your password, then press again to confirm deletion.',
@@ -750,6 +753,9 @@ const messages = {
     authDeletePasswordIncorrect: 'Пароль не подошёл. Аккаунт не удалён.',
     authDeleteFailed: 'Не удалось удалить аккаунт.',
     authDeleteL3PurgePending: 'Аккаунт не удалён: видео L3 ещё ожидает безопасного удаления. Отзовите согласие на L3-проверку (или повторите отзыв, если очистка ранее завершилась ошибкой), дождитесь завершения очистки и повторите удаление аккаунта.',
+    authDeleteDiditPurgePending: 'Аккаунт временно приостановлен, пока Didit безопасно удаляет сессии проверки. Удаление аккаунта завершится только после подтверждения отсутствия сессий провайдером. Повторите попытку позже.',
+    authDeleteDiditPurgeReview: 'Аккаунт приостановлен, но Didit установил ограничение на удаление данных проверки. Для завершения удаления аккаунта сначала нужно проверить и снять ограничение провайдера.',
+    authDeleteProviderDocumentPurgePending: 'Аккаунт не удалён: для документов проверки партнёра ещё не готов подтверждённый механизм безопасного физического удаления.',
     authLogoutFailed: 'Не удалось завершить сессию.',
     authLogoutSuccess: 'Вы вышли из аккаунта.',
     authDeleteConfirmPrompt: 'Введите пароль, затем нажмите ещё раз для подтверждения удаления.',
@@ -3185,6 +3191,16 @@ export function getTranslationCoverage(locale: string) {
     percentage: Math.round(((englishKeys.length - missing.length) / englishKeys.length) * 100),
     missing
   };
+}
+
+/** Keep roadmap locales available internally, but do not advertise languages
+ * with no translated catalog entries in the user-facing selector. */
+const selectableLanguageOptions = LANGUAGE_OPTIONS.filter(option =>
+  option.code === 'auto' || getTranslationCoverage(option.code).translated > 0
+);
+
+export function getSelectableLanguageOptions() {
+  return selectableLanguageOptions;
 }
 
 const rtlLocales = new Set(['ar', 'he', 'fa', 'ur']);
