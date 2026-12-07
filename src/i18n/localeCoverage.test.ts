@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { getTextDirection, getTranslationCoverage, LANGUAGE_OPTIONS, normalizeLocalePreference } from './LocaleProvider.tsx';
+import { getSelectableLanguageOptions, getTextDirection, getTranslationCoverage, LANGUAGE_OPTIONS, normalizeLocalePreference } from './LocaleProvider.tsx';
 
 test('English and Russian catalogs cover every defined message key', () => {
   assert.equal(getTranslationCoverage('en').percentage, 100);
@@ -310,5 +310,20 @@ test('Georgian catalog covers core discovery, safety, account and messaging UI',
     'authDeleteConfirm', 'partialTranslationHelp'
   ] as const) {
     assert.ok(!georgian.missing.includes(key), `Georgian core key "${key}" should be translated`);
+  }
+});
+
+
+test('language selector exposes only automatic mode and locales with translated catalog entries', () => {
+  const selectable = getSelectableLanguageOptions();
+  assert.equal(selectable[0]?.code, 'auto', 'automatic language remains the first option');
+  assert.equal(selectable.length, 20, 'only the 19 non-zero-coverage locales plus automatic mode are selectable');
+  for (const language of selectable.filter(item => item.code !== 'auto')) {
+    assert.ok(getTranslationCoverage(language.code).translated > 0,
+      `${language.code} must not appear in the selector with zero translated messages`);
+  }
+  for (const language of LANGUAGE_OPTIONS.filter(item => item.code !== 'auto' && getTranslationCoverage(item.code).translated === 0)) {
+    assert.ok(!selectable.some(item => item.code === language.code),
+      `${language.code} remains in the roadmap but is not advertised as selectable`);
   }
 });
