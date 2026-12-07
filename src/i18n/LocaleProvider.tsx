@@ -3212,7 +3212,9 @@ export function getTextDirection(locale: string): 'rtl' | 'ltr' {
 }
 
 export function normalizeLocalePreference(value: string | null | undefined): string {
-  return value === 'auto' || (typeof value === 'string' && LANGUAGE_OPTIONS.some(item => item.code === value))
+  return value === 'auto' || (typeof value === 'string' && LANGUAGE_OPTIONS.some(
+    item => item.code === value && getTranslationCoverage(item.code).translated > 0
+  ))
     ? value
     : 'auto';
 }
