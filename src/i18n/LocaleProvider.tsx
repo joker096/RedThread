@@ -3195,10 +3195,12 @@ export function getTranslationCoverage(locale: string) {
 
 /** Keep roadmap locales available internally, but do not advertise languages
  * with no translated catalog entries in the user-facing selector. */
+const selectableLanguageOptions = LANGUAGE_OPTIONS.filter(option =>
+  option.code === 'auto' || getTranslationCoverage(option.code).translated > 0
+);
+
 export function getSelectableLanguageOptions() {
-  return LANGUAGE_OPTIONS.filter(option =>
-    option.code === 'auto' || getTranslationCoverage(option.code).translated > 0
-  );
+  return selectableLanguageOptions;
 }
 
 const rtlLocales = new Set(['ar', 'he', 'fa', 'ur']);
