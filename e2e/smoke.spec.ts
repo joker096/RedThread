@@ -214,21 +214,25 @@ test('RTL languages set document direction and remain usable on narrow phones', 
   const languageSelector = page.locator('#app-language');
   await expect(languageSelector).toBeVisible();
 
-  for (const locale of ['ar', 'fa', 'he', 'ur']) {
-    await languageSelector.selectOption(locale);
-    await expect(page.locator('html')).toHaveAttribute('lang', locale);
-    await expect(page.locator('html')).toHaveAttribute('dir', 'rtl');
-    await expect(languageSelector).toHaveValue(locale);
+  // Arabic is the only RTL catalog currently available in the language selector.
+  await languageSelector.selectOption('ar');
+  await expect(page.locator('html')).toHaveAttribute('lang', 'ar');
+  await expect(page.locator('html')).toHaveAttribute('dir', 'rtl');
+  await expect(languageSelector).toHaveValue('ar');
 
-    const dimensions = await page.evaluate(() => ({
-      viewport: document.documentElement.clientWidth,
-      document: document.documentElement.scrollWidth,
-      body: document.body.scrollWidth
-    }));
-    expect(
-      dimensions.document,
-      `RTL locale ${locale} causes horizontal overflow at 320px: ${JSON.stringify(dimensions)}`
-    ).toBeLessThanOrEqual(dimensions.viewport);
+  const dimensions = await page.evaluate(() => ({
+    viewport: document.documentElement.clientWidth,
+    document: document.documentElement.scrollWidth,
+    body: document.body.scrollWidth
+  }));
+  expect(
+    dimensions.document,
+    `RTL locale ar causes horizontal overflow at 320px: ${JSON.stringify(dimensions)}`
+  ).toBeLessThanOrEqual(dimensions.viewport);
+
+  // Zero-coverage RTL catalogs remain on the roadmap, not in the selectable menu.
+  for (const unavailableLocale of ['fa', 'he', 'ur']) {
+    await expect(languageSelector.locator(`option[value="${unavailableLocale}"]`)).toHaveCount(0);
   }
 
   // Exercise a real app screen under RTL, not only the root document attributes.
