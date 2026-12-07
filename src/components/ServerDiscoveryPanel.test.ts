@@ -165,3 +165,14 @@ test('discovery compatibility payload is bounded and keeps non-negotiables priva
   }), null);
   assert.equal(normalizeCompatibilityExplanation(null), null);
 });
+
+
+test('server discovery primary controls use the Vow rose palette and accessible focus ring', async () => {
+  const { readFile } = await import('node:fs/promises');
+  const source = await readFile(new URL('./ServerDiscoveryPanel.tsx', import.meta.url), 'utf8');
+  assert.match(source, /data-testid="server-discovery-search"[^>]*bg-rose-600/);
+  assert.doesNotMatch(source, /data-testid="server-discovery-search"[^>]*bg-emerald-700/);
+  assert.match(source, /data-testid="server-discovery-swipe-mode"[^>]*border-rose-400\/50 bg-rose-500\/10 text-rose-100/);
+  assert.match(source, /vow-screen mb-5 rounded-3xl border border-rose-500\/20/);
+  assert.doesNotMatch(source, /focus-visible:outline-sky-400/);
+});
