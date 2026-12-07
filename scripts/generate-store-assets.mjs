@@ -1,12 +1,13 @@
-import { mkdir, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import sharp from 'sharp';
 
 const outputDir = path.resolve('store-assets/google-play');
 await mkdir(outputDir, { recursive: true });
 
-const iconSvg = '<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512"><rect width="512" height="512" rx="112" fill="#0c0a09"/><circle cx="256" cy="256" r="178" fill="#991b1b"/><path d="M155 128c75 44 128 100 202 256" fill="none" stroke="#fecaca" stroke-width="24" stroke-linecap="round"/><path d="M357 128c-75 44-128 100-202 256" fill="none" stroke="#f43f5e" stroke-width="24" stroke-linecap="round"/><circle cx="256" cy="256" r="25" fill="#fff1f2"/></svg>';
-await sharp(Buffer.from(iconSvg)).png().toFile(path.join(outputDir, 'app-icon-512.png'));
+// Single source of truth: public/icon.svg — keep store icon in sync.
+const iconSvg = await readFile(path.resolve('public/icon.svg'));
+await sharp(iconSvg).png().toFile(path.join(outputDir, 'app-icon-512.png'));
 
 const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="500" viewBox="0 0 1024 500">
   <defs>

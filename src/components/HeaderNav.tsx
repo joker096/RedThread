@@ -1,5 +1,5 @@
 import React from 'react';
-import { SlidersHorizontal, Flame, MessageCircle, Brain, Crown, Sun, Moon } from 'lucide-react';
+import { SlidersHorizontal, MessageCircle, Brain, Crown, Sun, Moon } from 'lucide-react';
 import type { DeviceFrame, Gender } from '../types/index.ts';
 import { getTranslationCoverage, LANGUAGE_OPTIONS, useLocale } from '../i18n/LocaleProvider.tsx';
 
@@ -54,12 +54,16 @@ export const HeaderNav: React.FC<HeaderNavProps> = ({
       <div className="mx-auto flex w-full max-w-5xl items-center justify-between gap-2 sm:gap-4">
         {/* NIT brand */}
         <div 
-          className="flex items-center gap-1.5 select-none group shrink-0"
+          className="flex items-center gap-2 select-none group shrink-0"
           title={t('brandTagline')}
         >
-          <div className="w-7 h-7 sm:w-8 sm:h-8 rounded-full bg-gradient-to-tr from-rose-600 via-red-600 to-amber-500 flex items-center justify-center text-white shadow-md shadow-rose-950/60 group-hover:scale-105 transition-transform">
-            <Flame className="w-3.5 h-3.5 sm:w-4 sm:h-4 fill-white" />
-          </div>
+          <img
+            src="/icon.svg"
+            alt=""
+            width={36}
+            height={36}
+            className="h-9 w-9 shrink-0 rounded-[0.6rem] shadow-sm shadow-rose-950/40 ring-1 ring-white/10 transition-transform group-hover:scale-105 sm:h-10 sm:w-10"
+          />
           <div className="flex items-baseline gap-1">
             <span className="font-heading font-black tracking-tight text-sm sm:text-base text-white">
               Vow<span className="text-rose-500">.</span>
