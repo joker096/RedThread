@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { isCurrentDiscoverySearchResponse, isSafeProfilePhotoUrl, normalizeFemaleDailyQuota, isFemaleWeeklyMatchQuotaExhausted, millisecondsUntilNextUtcDay, normalizeCompatibilityExplanation } from './ServerDiscoveryPanel.tsx';
+import { isCurrentDiscoverySearchResponse, isSafeProfilePhotoUrl, normalizeFemaleDailyQuota, isFemaleWeeklyMatchQuotaExhausted, millisecondsUntilNextUtcDay, normalizeCompatibilityExplanation, getDiscoveryErrorMessage } from './ServerDiscoveryPanel.tsx';
 
 test('server profile photos must use private same-origin photo assets', () => {
   assert.equal(
@@ -164,4 +164,37 @@ test('discovery compatibility payload is bounded and keeps non-negotiables priva
     dimensions: valid.dimensions.slice(0, 3)
   }), null);
   assert.equal(normalizeCompatibilityExplanation(null), null);
+});
+
+test('native API configuration and session transport errors never leak internal codes into Discovery', () => {
+  const localized = 'Unable to connect to the server.';
+  for (const code of [
+    'mobile_api_base_url_not_configured',
+    'mobile_api_base_url_invalid',
+    'mobile_api_https_required',
+    'session_refresh_unavailable'
+  ]) {
+    assert.equal(getDiscoveryErrorMessage(new Error(code), localized), localized);
+  }
+  for (const detail of [
+    'custom discovery failure',
+    'TypeError: Failed to fetch',
+    'ECONNREFUSED 127.0.0.1:8080',
+    'internal_database_connection_failed'
+  ]) {
+    assert.equal(getDiscoveryErrorMessage(new Error(detail), localized), localized);
+  }
+  assert.equal(getDiscoveryErrorMessage(null, localized), localized);
+});
+
+
+
+test('server discovery primary controls use the Vow rose palette and accessible focus ring', async () => {
+  const { readFile } = await import('node:fs/promises');
+  const source = await readFile(new URL('./ServerDiscoveryPanel.tsx', import.meta.url), 'utf8');
+  assert.match(source, /data-testid="server-discovery-search"[\s\S]{0,500}bg-rose-600/);
+  assert.doesNotMatch(source, /data-testid="server-discovery-search"[\s\S]{0,500}bg-emerald-700/);
+  assert.match(source, /data-testid="server-discovery-swipe-mode"[\s\S]{0,500}border-rose-400\/50 bg-rose-500\/10 text-rose-100/);
+  assert.match(source, /vow-screen mb-5 rounded-3xl border border-rose-500\/20/);
+  assert.doesNotMatch(source, /focus-visible:outline-sky-400/);
 });
