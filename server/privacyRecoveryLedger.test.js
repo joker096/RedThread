@@ -101,6 +101,13 @@ test('delivery rejects malformed persisted payloads before making a network requ
     }, { env: baseEnv, fetchImpl: async () => { throw new Error('must not call'); } }),
     /invalid_privacy_recovery_event_payload/
   );
+  await assert.rejects(
+    deliverPrivacyRecoveryLedgerPayload({
+      event_id: randomUUID(), schema_version: 1, event_type: 'gift_order_consent_withdrawn',
+      subject_ref: 'd'.repeat(64), occurred_at: '2026-11-16T00:00:00.000Z'
+    }, { env: baseEnv, fetchImpl: async () => { throw new Error('must not call'); } }),
+    /invalid_privacy_recovery_event_payload/
+  );
 });
 
 test('address draft consent withdrawal is a supported pseudonymized Ledger event', async () => {
@@ -132,4 +139,34 @@ test('address draft withdrawal payload requires the exact order resource', async
     }, { env: baseEnv, fetchImpl: async () => { throw new Error('must not call'); } }),
     /invalid_privacy_recovery_event/
   );
+});
+
+
+test('gift-order consent withdrawal requires and pseudonymizes its exact order resource', async () => {
+  await assert.rejects(
+    appendPrivacyRecoveryEvent({
+      eventType: 'gift_order_consent_withdrawn',
+      userId: 'recipient-user'
+    }, { env: baseEnv, fetchImpl: async () => { throw new Error('must not call'); } }),
+    /invalid_privacy_recovery_event/
+  );
+
+  let payload;
+  const result = await appendPrivacyRecoveryEvent({
+    eventType: 'gift_order_consent_withdrawn',
+    userId: 'recipient-user',
+    resourceId: 'gift-order',
+    occurredAt: '2026-11-18T12:00:00.000Z'
+  }, {
+    env: baseEnv,
+    fetchImpl: async (_url, options) => {
+      payload = JSON.parse(options.body);
+      return new Response(JSON.stringify({ accepted: true, event_id: payload.event_id, sequence: 30 }), { status: 201 });
+    }
+  });
+  assert.equal(result.acknowledged, true);
+  assert.equal(payload.event_type, 'gift_order_consent_withdrawn');
+  assert.notEqual(payload.subject_ref, 'recipient-user');
+  assert.notEqual(payload.resource_ref, 'gift-order');
+  assert.match(payload.resource_ref, /^[a-f0-9]{64}$/);
 });

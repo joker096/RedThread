@@ -11,6 +11,8 @@ import {
 
 const root = path.resolve('/srv/vow/private-voice-intros');
 const validPath = path.join(root, randomUUID() + '.enc');
+  const safeStat = async () => ({ isFile: () => true, isSymbolicLink: () => false, nlink: 1 });
+  const syncDirectory = async () => {};
 
 test('private voice intro purge batch size and retry delay are bounded', () => {
   assert.equal(normalizePrivateVoiceIntroPurgeBatchSize('25'), 25);
@@ -43,7 +45,7 @@ test('purge worker deletes encrypted file and queue row transactionally', async 
   };
   const pool = { query: async () => ({ rows: [{ id: task.id }] }), connect: async () => client };
   const removed = [];
-  const summary = await processPrivateVoiceIntroPurgeBatch(pool, { storageRoot: root, unlinkFile: async file => removed.push(file) });
+  const summary = await processPrivateVoiceIntroPurgeBatch(pool, { storageRoot: root, statFile: safeStat, syncDirectory, unlinkFile: async file => removed.push(file) });
   assert.deepEqual(summary, { scanned: 1, deleted: 1, retried: 0, failures: 0 });
   assert.deepEqual(removed, [validPath]);
   assert.ok(statements.some(item => item.sql.startsWith('DELETE FROM private_voice_intro_purge_queue')));
@@ -64,6 +66,8 @@ test('purge worker retains failed encrypted files and schedules a bounded retry'
   const pool = { query: async () => ({ rows: [{ id: task.id }] }), connect: async () => client };
   const summary = await processPrivateVoiceIntroPurgeBatch(pool, {
     storageRoot: root,
+    statFile: safeStat,
+    syncDirectory,
     unlinkFile: async () => { const error = new Error('permission denied'); error.code = 'EACCES'; throw error; }
   });
   assert.deepEqual(summary, { scanned: 1, deleted: 0, retried: 1, failures: 1 });
@@ -88,6 +92,8 @@ test('purge worker treats an already absent encrypted file as idempotently delet
   const pool = { query: async () => ({ rows: [{ id: task.id }] }), connect: async () => client };
   const summary = await processPrivateVoiceIntroPurgeBatch(pool, {
     storageRoot: root,
+    statFile: safeStat,
+    syncDirectory,
     unlinkFile: async () => { const error = new Error('already removed'); error.code = 'ENOENT'; throw error; }
   });
   assert.deepEqual(summary, { scanned: 1, deleted: 1, retried: 0, failures: 0 });
@@ -181,6 +187,8 @@ test('voice purge safely resumes when the worker loses its commit after unlink',
   };
   const first = await processPrivateVoiceIntroPurgeBatch(pool, {
     storageRoot: root,
+    statFile: safeStat,
+    syncDirectory,
     unlinkFile: async () => { unlinkCount += 1; }
   });
   assert.deepEqual(first, { scanned: 1, deleted: 0, retried: 0, failures: 1 });
@@ -189,6 +197,8 @@ test('voice purge safely resumes when the worker loses its commit after unlink',
 
   const second = await processPrivateVoiceIntroPurgeBatch(pool, {
     storageRoot: root,
+    statFile: safeStat,
+    syncDirectory,
     unlinkFile: async () => {
       const error = new Error('file was already removed by the previous worker');
       error.code = 'ENOENT';

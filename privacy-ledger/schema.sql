@@ -12,12 +12,19 @@ CREATE TABLE IF NOT EXISTS privacy_events (
     'gift_order_consent_withdrawn',
     'gift_address_draft_consent_withdrawn'
   )),
-  subject_ref TEXT NOT NULL CHECK (length(subject_ref) = 64),
-  resource_ref TEXT CHECK (resource_ref IS NULL OR length(resource_ref) = 64),
+  subject_ref TEXT NOT NULL CHECK (
+    length(subject_ref) = 64 AND subject_ref NOT GLOB '*[^0-9a-fA-F]*'
+  ),
+  resource_ref TEXT CHECK (
+    resource_ref IS NULL OR
+    (length(resource_ref) = 64 AND resource_ref NOT GLOB '*[^0-9a-fA-F]*')
+  ),
   occurred_at TEXT NOT NULL,
   received_at TEXT NOT NULL,
-  payload_sha256 TEXT NOT NULL CHECK (length(payload_sha256) = 64),
-  CHECK (event_type <> 'gift_address_draft_consent_withdrawn' OR resource_ref IS NOT NULL)
+  payload_sha256 TEXT NOT NULL CHECK (
+    length(payload_sha256) = 64 AND payload_sha256 NOT GLOB '*[^0-9a-fA-F]*'
+  ),
+  CHECK (event_type NOT IN ('gift_order_consent_withdrawn', 'gift_address_draft_consent_withdrawn') OR resource_ref IS NOT NULL)
 );
 
 CREATE INDEX IF NOT EXISTS privacy_events_subject_sequence_idx

@@ -26,7 +26,8 @@ function fakePool({ events = [], users = [], voiceIntros = [], photos = [], gift
       return {
         async query(sql) {
           calls.push(sql);
-          if (sql.includes('current_database()')) return { rows: [{ database_name: 'vow_restore_test', database_role: 'vow_restore_runner' }], rowCount: 1 };
+          if (sql.includes('SELECT current_database() AS database_name')) return { rows: [{ database_name: 'vow_restore_test', database_role: 'vow_restore_runner' }], rowCount: 1 };
+          if (sql.includes('FROM pg_roles r')) return { rows: [{ rolsuper: false, rolcreatedb: false, rolcreaterole: false, rolreplication: false, rolbypassrls: false, rolcanlogin: true, has_role_memberships: false, has_relation_write_privileges: false, has_sequence_write_privileges: false, has_schema_create_privileges: false, has_database_create_privilege: false }], rowCount: 1 };
           if (sql.startsWith('SELECT ledger_sequence')) return { rows: data.events, rowCount: data.events.length };
           if (sql === 'SELECT id FROM users') return { rows: data.users, rowCount: data.users.length };
           if (sql.startsWith('SELECT id, user_id FROM profile_voice_intros')) return { rows: data.voiceIntros, rowCount: data.voiceIntros.length };
@@ -39,6 +40,21 @@ function fakePool({ events = [], users = [], voiceIntros = [], photos = [], gift
     }
   };
 }
+
+test('empty but valid Ledger export is ready for domain replay', async () => {
+  const pool = fakePool();
+  const report = await runPrivacyRecoveryInventory({ pool, env });
+  assert.equal(report.eventCount, 0);
+  assert.equal(report.matchedCount, 0);
+  assert.equal(report.unresolvedCount, 0);
+  assert.equal(report.unsupportedEventCount, 0);
+  assert.equal(report.firstSequence, null);
+  assert.equal(report.lastSequence, null);
+  assert.equal(report.readyForDomainReplay, true,
+    'an authenticated zero-event export has no domain work to replay');
+  assert.ok(pool.calls[0].includes('READ ONLY'));
+  assert.equal(pool.calls.at(-2), 'COMMIT');
+});
 
 test('read-only inventory maps staged event and emits counts without identifiers', async () => {
   const pool = fakePool({
@@ -90,11 +106,9 @@ test('matched events from unsupported domains do not report replay readiness', a
   assert.equal(report.readyForDomainReplay, false);
 });
 
-test('all non-media event domains remain explicitly blocked even with matched subjects', async () => {
+test('account erasure remains blocked even with matched subjects', async () => {
   const eventTypes = [
-    'account_erasure_requested',
-    'ad_consent_revoked',
-    'gift_order_consent_withdrawn'
+    'account_erasure_requested'
   ];
   const giftOrderId = randomUUID();
   const pool = fakePool({
@@ -110,7 +124,7 @@ test('all non-media event domains remain explicitly blocked even with matched su
   assert.equal(report.matchedCount, eventTypes.length);
   assert.equal(report.unresolvedCount, 0);
   assert.equal(report.unsupportedEventCount, eventTypes.length);
-  assert.deepEqual(report.unsupportedEventSequences, [1, 2, 3]);
+  assert.deepEqual(report.unsupportedEventSequences, [1]);
   assert.equal(report.readyForDomainReplay, false);
 });
 
@@ -150,7 +164,7 @@ test('rejects gaps in the staged ledger sequence and rolls back', async () => {
   assert.ok(pool.calls.includes('ROLLBACK'));
 });
 
-test('maps address-draft withdrawal but keeps it outside the approved replay executor', async () => {
+test('maps address-draft withdrawal as supported by the isolated replay executor', async () => {
   const orderId = randomUUID();
   const pool = fakePool({
     events: [{
@@ -163,7 +177,45 @@ test('maps address-draft withdrawal but keeps it outside the approved replay exe
   const report = await runPrivacyRecoveryInventory({ pool, env });
   assert.equal(report.matchedCount, 1);
   assert.equal(report.byEventType.gift_address_draft_consent_withdrawn, 1);
-  assert.equal(report.unsupportedEventCount, 1);
-  assert.equal(report.readyForDomainReplay, false);
+  assert.equal(report.supportedEventCount, 1);
+  assert.equal(report.unsupportedEventCount, 0);
+  assert.equal(report.readyForDomainReplay, true);
   assert.equal(report.candidateCounts.giftOrders, 1);
+});
+
+
+test('maps gift-order consent withdrawal as supported by the isolated replay executor', async () => {
+  const orderId = randomUUID();
+  const pool = fakePool({
+    events: [{
+      sequence: 1, event_id: randomUUID(), event_type: 'gift_order_consent_withdrawn',
+      subject_ref: ref(userId), resource_ref: ref(orderId)
+    }],
+    users: [{ id: userId }],
+    giftOrders: [{ id: orderId, user_id: userId }]
+  });
+  const report = await runPrivacyRecoveryInventory({ pool, env });
+  assert.equal(report.matchedCount, 1);
+  assert.equal(report.byEventType.gift_order_consent_withdrawn, 1);
+  assert.equal(report.supportedEventCount, 1);
+  assert.equal(report.unsupportedEventCount, 0);
+  assert.equal(report.readyForDomainReplay, true);
+  assert.equal(report.candidateCounts.giftOrders, 1);
+});
+
+
+test('maps ad consent revocation as supported by the isolated replay executor', async () => {
+  const pool = fakePool({
+    events: [{
+      sequence: 1, event_id: randomUUID(), event_type: 'ad_consent_revoked',
+      subject_ref: ref(userId), resource_ref: null
+    }],
+    users: [{ id: userId }]
+  });
+  const report = await runPrivacyRecoveryInventory({ pool, env });
+  assert.equal(report.matchedCount, 1);
+  assert.equal(report.byEventType.ad_consent_revoked, 1);
+  assert.equal(report.supportedEventCount, 1);
+  assert.equal(report.unsupportedEventCount, 0);
+  assert.equal(report.readyForDomainReplay, true);
 });

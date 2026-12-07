@@ -31,6 +31,7 @@ test('export reads every event through a pinned watermark', async () => {
     const signedPath = 'GET\n' + parsed.pathname + parsed.search;
     const expected = createHmac('sha256', secret).update(timestamp + '.' + signedPath).digest('hex');
     assert.equal(options.headers['x-ledger-signature'], expected);
+    assert.equal(options.redirect, 'error', 'signed Ledger requests must never follow redirects to another origin');
     calls.push(parsed.search);
     if (calls.length === 1) return pageResponse([event(1)], 2, 1);
     assert.equal(parsed.searchParams.get('through'), '2');
@@ -48,11 +49,59 @@ test('export reads every event through a pinned watermark', async () => {
   assert.equal(calls.length, 2);
 });
 
+test('export refuses a pinned Ledger watermark beyond the restore verifier event limit', async () => {
+  const fetchImpl = async () => pageResponse([event(1), event(2)], 2, 2);
+  await assert.rejects(
+    fetchCompleteLedger({
+      endpoint: 'https://ledger.example.workers.dev',
+      authSecret: secret,
+      fetchImpl,
+      maxEventCount: 1
+    }),
+    /privacy_ledger_export_event_limit_exceeded/
+  );
+});
+
+test('export refuses plaintext larger than the restore verifier accepts', async () => {
+  const fetchImpl = async () => pageResponse([
+    event(1, { extension: 'x'.repeat(128) })
+  ], 1, 1);
+  await assert.rejects(
+    fetchCompleteLedger({
+      endpoint: 'https://ledger.example.workers.dev',
+      authSecret: secret,
+      fetchImpl,
+      maxPlaintextBytes: 64
+    }),
+    /privacy_ledger_export_plaintext_limit_exceeded/
+  );
+});
+
 test('export rejects sequence gaps rather than producing an incomplete archive', async () => {
   const fetchImpl = async () => pageResponse([event(2)], 2, 2);
   await assert.rejects(
     fetchCompleteLedger({ endpoint: 'https://ledger.example.workers.dev', authSecret: secret, fetchImpl }),
     /sequence_gap/
+  );
+});
+
+test('export rejects non-v4 event identifiers', async () => {
+  const fetchImpl = async () => pageResponse([
+    event(1, { event_id: '123e4567-e89b-12d3-a456-426614174001' })
+  ], 1, 1);
+  await assert.rejects(
+    fetchCompleteLedger({ endpoint: 'https://ledger.example.workers.dev', authSecret: secret, fetchImpl }),
+    /sequence_gap_or_invalid_event/
+  );
+});
+
+test('export rejects event schema versions outside the current contract', async () => {
+  const fetchImpl = async () => pageResponse([
+    event(1, { schema_version: 2 })
+  ], 1, 1);
+  await assert.rejects(
+    fetchCompleteLedger({ endpoint: 'https://ledger.example.workers.dev', authSecret: secret, fetchImpl }),
+    /sequence_gap_or_invalid_event/
   );
 });
 
@@ -95,6 +144,18 @@ test('export rejects event types outside the versioned Ledger contract', async (
     fetchCompleteLedger({ endpoint: 'https://ledger.example.workers.dev', authSecret: secret, fetchImpl }),
     /sequence_gap/
   );
+});
+
+test('export rejects gift-order consent withdrawal without its order resource reference', async () => {
+  for (const resource of [undefined, null]) {
+    const fetchImpl = async () => pageResponse([
+      event(1, { event_type: 'gift_order_consent_withdrawn', resource_ref: resource })
+    ], 1, 1);
+    await assert.rejects(
+      fetchCompleteLedger({ endpoint: 'https://ledger.example.workers.dev', authSecret: secret, fetchImpl }),
+      /sequence_gap_or_invalid_event/
+    );
+  }
 });
 
 test('export rejects address-draft withdrawal without its order resource reference', async () => {

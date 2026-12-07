@@ -1,8 +1,12 @@
 import { createHash, createHmac } from 'node:crypto';
 import { lstat, realpath } from 'node:fs/promises';
 import path from 'node:path';
-import { acquireGiftSafetyUserLocks } from './giftOrderCreationService.js';
-import { assertPrivacyRecoveryRestoreTarget, assertPrivacyRecoveryRestoreTargetConfig } from './privacyRecoveryTargetGuard.js';
+import { acquireGiftSafetyPairLock, acquireGiftSafetyUserLocks } from './giftOrderCreationService.js';
+import { withdrawGiftAddressDraft } from './giftAddressDraftService.js';
+import { revokeGiftAddressVaultEntry } from './giftAddressVault.js';
+import { AD_CONSENT_VERSION } from './adConsentPreferences.js';
+import { GIFT_ADDRESS_DRAFT_CONSENT_VERSION } from './giftAddressDraft.js';
+import { assertPrivacyRecoveryReplayTarget, assertPrivacyRecoveryRestoreTargetConfig } from './privacyRecoveryTargetGuard.js';
 import { resolvePrivatePhotoPath, queuePrivatePhotoPurges } from './photoPurge.js';
 import {
   ensurePrivateVoiceIntroStorageRoot,
@@ -15,7 +19,10 @@ const EVENT_OUTCOMES = Object.freeze({
   private_photo_erasure_requested: ['photo_erasure_queued', 'photos'],
   voice_intro_erasure_requested: ['voice_intro_erasure_queued', 'voice'],
   voice_intro_consent_withdrawn: ['voice_intro_consent_withdrawn', 'voice_consent'],
-  identity_l3_consent_withdrawn: ['identity_l3_consent_withdrawn', 'identity_l3_consent']
+  identity_l3_consent_withdrawn: ['identity_l3_consent_withdrawn', 'identity_l3_consent'],
+  gift_address_draft_consent_withdrawn: ['gift_address_draft_consent_withdrawn', 'gift_address_draft'],
+  gift_order_consent_withdrawn: ['gift_order_consent_withdrawn', 'gift_order_consent'],
+  ad_consent_revoked: ['ad_consent_revoked', 'ad_consent']
 });
 
 function canonicalEvent(row) {
@@ -41,10 +48,22 @@ function assertMapping(row, mapping, pseudonymKey) {
   assertUuid(mapping.subjectUserId, 'privacy_recovery_subject_mapping_invalid');
   const subjectRef = createHmac('sha256', pseudonymKey).update(mapping.subjectUserId, 'utf8').digest('hex');
   if (subjectRef !== String(row.subject_ref).toLowerCase()) throw new Error('privacy_recovery_subject_mapping_mismatch');
-  if (!['voice_intro_consent_withdrawn', 'identity_l3_consent_withdrawn'].includes(row.event_type)) {
+  const subjectOnlyEvent = [
+    'voice_intro_consent_withdrawn',
+    'identity_l3_consent_withdrawn',
+    'ad_consent_revoked'
+  ].includes(row.event_type);
+  if (subjectOnlyEvent) {
+    if (row.resource_ref != null || mapping.resourceId != null) {
+      throw new Error('privacy_recovery_unexpected_resource_mapping');
+    }
+  } else {
     assertUuid(mapping.resourceId, 'privacy_recovery_resource_mapping_invalid');
+    if (typeof row.resource_ref !== 'string') {
+      throw new Error('privacy_recovery_resource_reference_missing');
+    }
     const resourceRef = createHmac('sha256', pseudonymKey).update(mapping.resourceId, 'utf8').digest('hex');
-    if (resourceRef !== String(row.resource_ref || '').toLowerCase()) throw new Error('privacy_recovery_resource_mapping_mismatch');
+    if (resourceRef !== row.resource_ref.toLowerCase()) throw new Error('privacy_recovery_resource_mapping_mismatch');
   }
 }
 
@@ -64,7 +83,7 @@ async function readStagedEvent(client, mapping) {
             resource_ref, occurred_at, received_at
        FROM privacy_recovery_events
       WHERE ledger_sequence = $1 AND event_id = $2
-      FOR SHARE`,
+`,
     [mapping.sequence, mapping.eventId]
   );
   if (result.rowCount !== 1) throw new Error('privacy_recovery_staged_event_missing');
@@ -92,21 +111,34 @@ export async function applyPrivateMediaPrivacyRecoveryEvent({
   assertPrivacyRecoveryRestoreTargetConfig(env);
   const client = await pool.connect();
   let transactionOpen = false;
+  let commitAttempted = false;
+  let releaseError;
   let replayEffectResourceId = null;
   let purgeQueueName = null;
   let purgeStoragePaths = [];
   try {
-    await client.query('BEGIN');
-    transactionOpen = true;
-    await assertPrivacyRecoveryRestoreTarget(client, env);
+    transactionOpen = true; // BEGIN may have reached PostgreSQL even if its acknowledgement is lost.
+    try { await client.query('BEGIN'); }
+    catch (error) { releaseError = error; throw error; }
+    await assertPrivacyRecoveryReplayTarget(client, env);
+
+    // Serialize retries by immutable event identity and sequence. Evidence
+    // rows are append-only; row UPDATE locks would require write grants on them.
+    await client.query(
+      "SELECT pg_advisory_xact_lock(hashtext('privacy-recovery-event:' || $1::uuid::text))",
+      [mapping.eventId]
+    );
+    await client.query(
+      "SELECT pg_advisory_xact_lock(hashtext('privacy-recovery-sequence:' || $1::text))",
+      [mapping.sequence]
+    );
 
     // Check an existing receipt before requiring resource mapping: a successful
     // first execution intentionally removed that resource's live row.
     const receiptLookup = await client.query(
       `SELECT ledger_sequence, event_id, event_digest, event_type, outcome_code
          FROM privacy_recovery_replay_receipts
-        WHERE ledger_sequence = $1 OR event_id = $2
-        FOR UPDATE`,
+        WHERE ledger_sequence = $1 OR event_id = $2`,
       [mapping.sequence, mapping.eventId]
     );
     const staged = await readStagedEvent(client, mapping);
@@ -121,28 +153,43 @@ export async function applyPrivateMediaPrivacyRecoveryEvent({
           receipt.event_type !== mapping.eventType) {
         throw new Error('privacy_recovery_replay_receipt_conflict');
       }
+      commitAttempted = true;
       await client.query('COMMIT');
       transactionOpen = false;
+      commitAttempted = false;
       return { applied: false, alreadyApplied: true, outcome: receipt.outcome_code };
     }
 
     assertMapping(staged, mapping, pseudonymKey);
     const [outcome, kind] = EVENT_OUTCOMES[mapping.eventType];
-    await acquireGiftSafetyUserLocks(client, mapping.subjectUserId);
+    let giftOrder = null;
+    if (kind === 'gift_address_draft' || kind === 'gift_order_consent') {
+      const order = await client.query(
+        'SELECT sender_id, recipient_id FROM gift_delivery_orders WHERE id = $1 AND recipient_id = $2',
+        [mapping.resourceId, mapping.subjectUserId]
+      );
+      if (order.rowCount !== 1) throw new Error('privacy_recovery_gift_address_draft_order_conflict');
+      giftOrder = order.rows[0];
+      await acquireGiftSafetyUserLocks(client, giftOrder.sender_id, giftOrder.recipient_id);
+      await acquireGiftSafetyPairLock(client, giftOrder.sender_id, giftOrder.recipient_id);
+    } else {
+      await acquireGiftSafetyUserLocks(client, mapping.subjectUserId);
+    }
     const account = await client.query(
-      'SELECT id FROM users WHERE id = $1 FOR UPDATE',
+      'SELECT id FROM users WHERE id = $1',
       [mapping.subjectUserId]
     );
     if (account.rowCount !== 1) throw new Error('privacy_recovery_subject_missing');
 
     // Recheck after acquiring the same user lock used by live mutations. This
     // closes the concurrent-retry window between the initial receipt lookup
-    // and the domain-row lock.
+    // and the domain-row lock. The isolated restore admission gate excludes
+    // external writers, so the per-user/pair advisory locks serialize replay
+    // without requiring UPDATE grants merely to SELECT FOR UPDATE on assets.
     const concurrentReceipt = await client.query(
       `SELECT ledger_sequence, event_id, event_digest, event_type, outcome_code
          FROM privacy_recovery_replay_receipts
-        WHERE ledger_sequence = $1 OR event_id = $2
-        FOR UPDATE`,
+        WHERE ledger_sequence = $1 OR event_id = $2`,
       [mapping.sequence, mapping.eventId]
     );
     if (concurrentReceipt.rowCount) {
@@ -154,8 +201,10 @@ export async function applyPrivateMediaPrivacyRecoveryEvent({
           receipt.event_type !== mapping.eventType) {
         throw new Error('privacy_recovery_replay_receipt_conflict');
       }
+      commitAttempted = true;
       await client.query('COMMIT');
       transactionOpen = false;
+      commitAttempted = false;
       return { applied: false, alreadyApplied: true, outcome: receipt.outcome_code };
     }
 
@@ -164,7 +213,7 @@ export async function applyPrivateMediaPrivacyRecoveryEvent({
         "SELECT set_config('app.identity_l3_actor_user_id', '', true), set_config('app.identity_l3_reason_code', 'consent_withdrawn', true)"
       );
       const consent = await client.query(
-        'SELECT consent_version, withdrawn_at FROM identity_l3_consents WHERE user_id = $1 FOR UPDATE',
+        'SELECT consent_version, withdrawn_at FROM identity_l3_consents WHERE user_id = $1',
         [mapping.subjectUserId]
       );
       if (consent.rowCount !== 1 || consent.rows[0].withdrawn_at) {
@@ -200,7 +249,7 @@ export async function applyPrivateMediaPrivacyRecoveryEvent({
               OR storage_object_key IS NOT NULL
             )
           ORDER BY created_at, id
-          FOR UPDATE`,
+`,
         [mapping.subjectUserId]
       );
       for (const submission of submissions.rows) {
@@ -243,7 +292,7 @@ export async function applyPrivateMediaPrivacyRecoveryEvent({
              ON j.submission_id = s.id
           WHERE s.user_id = $1 AND s.storage_object_key IS NOT NULL
           ORDER BY s.created_at, s.id
-          FOR UPDATE OF s`,
+`,
         [mapping.subjectUserId]
       );
       for (const job of jobs.rows) {
@@ -257,7 +306,7 @@ export async function applyPrivateMediaPrivacyRecoveryEvent({
     } else if (kind === 'photos') {
       const root = await assertPhotoRoot(photoStorageRoot);
       const asset = await client.query(
-        'SELECT id, user_id, storage_path FROM photo_assets WHERE id = $1 FOR UPDATE',
+        'SELECT id, user_id, storage_path FROM photo_assets WHERE id = $1',
         [mapping.resourceId]
       );
       if (asset.rowCount !== 1 || asset.rows[0].user_id !== mapping.subjectUserId) {
@@ -268,7 +317,7 @@ export async function applyPrivateMediaPrivacyRecoveryEvent({
       purgeQueueName = 'private_photo';
       purgeStoragePaths = [asset.rows[0].storage_path];
       const profile = await client.query(
-        'SELECT photo_urls FROM profiles WHERE user_id = $1 FOR UPDATE',
+        'SELECT photo_urls FROM profiles WHERE user_id = $1',
         [mapping.subjectUserId]
       );
       if (profile.rowCount !== 1) throw new Error('privacy_recovery_photo_profile_missing');
@@ -285,7 +334,7 @@ export async function applyPrivateMediaPrivacyRecoveryEvent({
     } else if (kind === 'voice') {
       const root = await ensurePrivateVoiceIntroStorageRoot(voiceStorageRoot);
       const asset = await client.query(
-        'SELECT id, user_id, storage_path FROM profile_voice_intros WHERE id = $1 FOR UPDATE',
+        'SELECT id, user_id, storage_path FROM profile_voice_intros WHERE id = $1',
         [mapping.resourceId]
       );
       if (asset.rowCount !== 1 || asset.rows[0].user_id !== mapping.subjectUserId) {
@@ -297,17 +346,144 @@ export async function applyPrivateMediaPrivacyRecoveryEvent({
       purgeStoragePaths = [asset.rows[0].storage_path];
       await queuePrivateVoiceIntroPurges(client, [asset.rows[0].storage_path]);
       await client.query('DELETE FROM profile_voice_intros WHERE id = $1 AND user_id = $2', [mapping.resourceId, mapping.subjectUserId]);
+    } else if (kind === 'gift_address_draft') {
+      const current = await client.query(
+        `SELECT action, consent_version
+           FROM gift_address_draft_consent_events
+          WHERE order_id = $1 AND recipient_user_id = $2
+          ORDER BY id DESC LIMIT 1`,
+        [mapping.resourceId, mapping.subjectUserId]
+      );
+      if (current.rowCount !== 1 ||
+          Number(current.rows[0].consent_version) !== GIFT_ADDRESS_DRAFT_CONSENT_VERSION ||
+          !['granted', 'withdrawn'].includes(current.rows[0].action)) {
+        throw new Error('privacy_recovery_gift_address_draft_consent_state_conflict');
+      }
+      if (current.rows[0].action === 'granted') {
+        await client.query(
+          `SELECT
+             set_config('app.privacy_recovery_replay_event_id', $1, true),
+             set_config('app.privacy_recovery_replay_subject_user_id', $2, true),
+             set_config('app.privacy_recovery_replay_resource_id', $3, true)`,
+          [mapping.eventId, mapping.subjectUserId, mapping.resourceId]
+        );
+        const withdrawn = await withdrawGiftAddressDraft(client, {
+          orderId: mapping.resourceId,
+          recipientUserId: mapping.subjectUserId,
+          actorUserId: null,
+          consentVersion: GIFT_ADDRESS_DRAFT_CONSENT_VERSION
+        });
+        if (!withdrawn.withdrawn) throw new Error('privacy_recovery_gift_address_draft_withdrawal_conflict');
+      } else {
+        const remainingDraft = await client.query(
+          'SELECT order_id FROM gift_address_drafts WHERE order_id = $1 AND recipient_user_id = $2',
+          [mapping.resourceId, mapping.subjectUserId]
+        );
+        if (remainingDraft.rowCount !== 0) {
+          throw new Error('privacy_recovery_gift_address_draft_withdrawal_conflict');
+        }
+      }
+      replayEffectResourceId = mapping.resourceId;
+    } else if (kind === 'ad_consent') {
+      const allOff = {
+        adsConsent: false,
+        dateOffersConsent: false,
+        weddingOffersConsent: false,
+        marriagePlanningOptIn: false,
+        categoryConsents: {}
+      };
+      // The Ledger records that at least one purpose was revoked, not which
+      // purpose. Conservatively revoke every ad purpose on restore; a fresh
+      // explicit grant after restore is required before any ad purpose returns.
+      await client.query(
+        `INSERT INTO ad_consent_preferences
+           (user_id, ads_consent, date_offers_consent, wedding_offers_consent,
+            marriage_planning_opt_in, category_consents, consent_version, updated_at)
+         VALUES ($1, FALSE, FALSE, FALSE, FALSE, '{}'::jsonb, $2, statement_timestamp())
+         ON CONFLICT (user_id) DO UPDATE SET
+           ads_consent = FALSE,
+           date_offers_consent = FALSE,
+           wedding_offers_consent = FALSE,
+           marriage_planning_opt_in = FALSE,
+           category_consents = '{}'::jsonb,
+           consent_version = EXCLUDED.consent_version,
+           updated_at = statement_timestamp()`,
+        [mapping.subjectUserId, AD_CONSENT_VERSION]
+      );
+      await client.query(
+        `INSERT INTO ad_consent_history
+           (user_id, consent_version, preferences)
+         VALUES ($1, $2, $3::jsonb)`,
+        [mapping.subjectUserId, AD_CONSENT_VERSION, JSON.stringify(allOff)]
+      );
+    } else if (kind === 'gift_order_consent') {
+      const selected = await client.query(
+        `SELECT id, sender_id, recipient_id, status, payment_status,
+                consent_withdrawn_at, dispatched_at
+           FROM gift_delivery_orders
+          WHERE id = $1 AND recipient_id = $2
+          FOR UPDATE
+`,
+        [mapping.resourceId, mapping.subjectUserId]
+      );
+      const order = selected.rows[0];
+      if (!order ||
+          !['recipient_accepted', 'address_verified'].includes(order.status) ||
+          order.consent_withdrawn_at != null ||
+          order.dispatched_at != null ||
+          !['not_started', 'failed', 'voided'].includes(order.payment_status)) {
+        throw new Error('privacy_recovery_gift_order_consent_state_conflict');
+      }
+      // The order withdrawal can cascade to temporary address-draft consent.
+      // Bind that trigger-generated event to this already imported Ledger event
+      // so replay does not enqueue a duplicate outbound event.
+      await client.query(
+        `SELECT
+           set_config('app.privacy_recovery_replay_event_id', $1, true),
+           set_config('app.privacy_recovery_replay_subject_user_id', $2, true),
+           set_config('app.privacy_recovery_replay_resource_id', $3, true)`,
+        [mapping.eventId, mapping.subjectUserId, mapping.resourceId]
+      );
+      const updated = await client.query(
+        `UPDATE gift_delivery_orders
+            SET status = 'cancelled',
+                consent_withdrawn_at = $3,
+                address_vault_ref = NULL,
+                address_verified_at = NULL,
+                updated_at = statement_timestamp()
+          WHERE id = $1
+            AND recipient_id = $2
+            AND status IN ('recipient_accepted', 'address_verified')
+            AND consent_withdrawn_at IS NULL
+          RETURNING id`,
+        [mapping.resourceId, mapping.subjectUserId, staged.occurred_at]
+      );
+      if (updated.rowCount !== 1) {
+        throw new Error('privacy_recovery_gift_order_consent_state_conflict');
+      }
+      await revokeGiftAddressVaultEntry(client, {
+        orderId: mapping.resourceId,
+        recipientUserId: mapping.subjectUserId,
+        actorUserId: mapping.subjectUserId
+      });
+      await client.query(
+        `INSERT INTO gift_delivery_order_events
+           (order_id, actor_user_id, actor_type, event_type, from_status, to_status, created_at)
+         VALUES ($1, $2, 'recipient', 'consent_withdrawn', $3, 'cancelled', $4)`,
+        [mapping.resourceId, mapping.subjectUserId, order.status, staged.occurred_at]
+      );
+      replayEffectResourceId = mapping.resourceId;
     } else {
       const root = await ensurePrivateVoiceIntroStorageRoot(voiceStorageRoot);
       const consent = await client.query(
-        'SELECT consent_version, withdrawn_at FROM profile_voice_intro_consents WHERE user_id = $1 FOR UPDATE',
+        'SELECT consent_version, withdrawn_at FROM profile_voice_intro_consents WHERE user_id = $1',
         [mapping.subjectUserId]
       );
       if (consent.rowCount !== 1 || consent.rows[0].withdrawn_at) {
         throw new Error('privacy_recovery_voice_consent_state_conflict');
       }
       const assets = await client.query(
-        'SELECT id, storage_path FROM profile_voice_intros WHERE user_id = $1 ORDER BY id FOR UPDATE',
+        'SELECT id, storage_path FROM profile_voice_intros WHERE user_id = $1 ORDER BY id',
         [mapping.subjectUserId]
       );
       for (const asset of assets.rows) resolvePrivateVoiceIntroPath(asset.storage_path, root);
@@ -359,15 +535,19 @@ export async function applyPrivateMediaPrivacyRecoveryEvent({
         [JSON.stringify(obligations)]
       );
     }
+    commitAttempted = true;
     await client.query('COMMIT');
     transactionOpen = false;
+    commitAttempted = false;
     return { applied: true, alreadyApplied: false, outcome };
   } catch (error) {
-    if (transactionOpen) {
-      try { await client.query('ROLLBACK'); } catch { /* preserve original failure */ }
+    if (commitAttempted || releaseError) releaseError ||= error;
+    else if (transactionOpen) {
+      try { await client.query('ROLLBACK'); }
+      catch (rollbackError) { releaseError = rollbackError; }
     }
     throw error;
   } finally {
-    client.release();
+    client.release(releaseError);
   }
 }

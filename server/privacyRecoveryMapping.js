@@ -83,6 +83,7 @@ export function resolvePrivacyRecoveryMappings({
     let status = 'matched';
     if (subjectMatches.length === 0) status = 'subject_unmatched';
     else if (subjectMatches.length > 1) status = 'subject_ambiguous';
+    else if (!resourceRequired && event.resource_ref != null) status = 'unexpected_resource_reference';
     else if (resourceRequired && !event.resource_ref) status = 'resource_reference_missing';
     else if (resourceRequired && resourceMatches.length === 0) status = 'resource_unmatched';
     else if (resourceRequired && resourceMatches.length > 1) status = 'resource_ambiguous';

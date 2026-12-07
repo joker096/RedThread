@@ -1,9 +1,10 @@
 import path from 'node:path';
 import { createHash } from 'node:crypto';
-import { chmod, lstat, mkdir, realpath } from 'node:fs/promises';
+import { chmod, lstat, mkdir, open, realpath } from 'node:fs/promises';
 import { randomBytes, createCipheriv, createDecipheriv } from 'node:crypto';
 import { parseBuffer } from 'music-metadata';
 import { VOICE_INTRO_CONSENT_VERSION } from './voiceIntroConsent.js';
+import { assertPrivateMediaStorageMount } from './privateMediaStorage.js';
 
 const MAGIC = Buffer.from('VOWVOICE1');
 const VERSIONED_MAGIC = Buffer.from('VOWVOICE2');
@@ -105,12 +106,17 @@ export function decryptVoiceIntro(encrypted, key) {
  * enabled, create missing components one at a time only after validating their
  * parent; never let recursive mkdir traverse an untrusted symlink ancestor.
  */
-export async function ensurePrivateVoiceIntroStorageRoot(storageRoot, { create = false, mode = 0o700 } = {}) {
+export async function ensurePrivateVoiceIntroStorageRoot(storageRoot, {
+  create = false, mode = 0o700,
+  requireMount = process.env.PRIVATE_MEDIA_REQUIRE_MOUNT === 'true' || process.env.NODE_ENV === 'production'
+} = {}) {
   if (typeof storageRoot !== 'string' || storageRoot.trim() === '') {
     throw new TypeError('VOICE_INTRO_STORAGE_DIR_required');
   }
   const root = path.resolve(storageRoot);
+  if (requireMount) await assertPrivateMediaStorageMount(root);
   const parsed = path.parse(root);
+  if (root === parsed.root) throw new Error('voice_intro_storage_root_not_private_directory');
   const segments = root.slice(parsed.root.length).split(path.sep).filter(Boolean);
   let current = parsed.root;
   const rootInfo = await lstat(current);
@@ -124,7 +130,8 @@ export async function ensurePrivateVoiceIntroStorageRoot(storageRoot, { create =
       info = await lstat(current);
     } catch (error) {
       if (error?.code !== 'ENOENT' || !create) throw error;
-      await mkdir(current, { mode });
+      try { await mkdir(current, { mode }); }
+      catch (mkdirError) { if (mkdirError?.code !== 'EEXIST') throw mkdirError; }
       info = await lstat(current);
     }
     if (!info.isDirectory() || info.isSymbolicLink()) {
@@ -179,6 +186,11 @@ export const VOICE_INTRO_LIMITS = Object.freeze({
   maxBytes: MAX_BYTES,
   allowedMimeTypes: Object.freeze([...ALLOWED_MIME_TYPES])
 });
+
+async function syncPrivateVoiceIntroDirectory(root) {
+  const handle = await open(root, 'r');
+  try { await handle.sync(); } finally { await handle.close(); }
+}
 
 export const DEFAULT_PRIVATE_VOICE_INTRO_PURGE_BATCH_SIZE = 100;
 export const PRIVATE_VOICE_INTRO_PURGE_MAX_RETRY_DELAY_MS = 6 * 60 * 60 * 1000;
@@ -247,10 +259,14 @@ export async function persistVoiceIntroReview(client, {
 export async function processPrivateVoiceIntroPurgeBatch(pool, {
   storageRoot,
   batchSize = DEFAULT_PRIVATE_VOICE_INTRO_PURGE_BATCH_SIZE,
-  unlinkFile
+  unlinkFile,
+  statFile = lstat,
+  syncDirectory = syncPrivateVoiceIntroDirectory
 } = {}) {
   const limit = normalizePrivateVoiceIntroPurgeBatchSize(batchSize);
-  if (typeof unlinkFile !== 'function') throw new TypeError('unlinkFile is required');
+  if (typeof unlinkFile !== 'function' || typeof statFile !== 'function' || typeof syncDirectory !== 'function') {
+    throw new TypeError('private voice intro purge filesystem dependencies are required');
+  }
   const candidates = await pool.query(
     `SELECT id FROM private_voice_intro_purge_queue
      WHERE next_attempt_at <= statement_timestamp()
@@ -261,23 +277,41 @@ export async function processPrivateVoiceIntroPurgeBatch(pool, {
   const summary = { scanned: candidates.rows.length, deleted: 0, retried: 0, failures: 0 };
   for (const candidate of candidates.rows) {
     let client;
+    let releaseError;
+    let transactionOpen = false;
+    let commitAttempted = false;
     try {
       client = await pool.connect();
-      await client.query('BEGIN');
+      transactionOpen = true; // BEGIN may have reached PostgreSQL even if its acknowledgement is lost.
+      try { await client.query('BEGIN'); }
+      catch (error) { releaseError = error; throw error; }
       const locked = await client.query(
         'SELECT id, storage_path, attempts FROM private_voice_intro_purge_queue WHERE id = $1 AND next_attempt_at <= statement_timestamp() FOR UPDATE SKIP LOCKED',
         [candidate.id]
       );
       const task = locked.rows[0];
       if (!task) {
+        commitAttempted = true;
         await client.query('COMMIT');
+        transactionOpen = false;
+        commitAttempted = false;
         client.release();
         client = null;
         continue;
       }
       try {
         const target = resolvePrivateVoiceIntroPath(task.storage_path, storageRoot);
-        try { await unlinkFile(target); } catch (error) { if (error?.code !== 'ENOENT') throw error; }
+        try {
+          const stat = await statFile(target);
+          if (!stat.isFile() || stat.isSymbolicLink() || stat.nlink !== 1) {
+            const error = new Error('private_voice_intro_purge_object_not_single_link');
+            error.code = 'PRIVATE_MEDIA_OBJECT_HARDLINKED_OR_UNSAFE';
+            throw error;
+          }
+          await unlinkFile(target);
+        } catch (error) { if (error?.code !== 'ENOENT') throw error; }
+        // Persist directory-entry removal before recording durable purge completion.
+        await syncDirectory(storageRoot);
         const storagePathDigest = createHash('sha256').update(task.storage_path, 'utf8').digest('hex');
         await client.query(
           `INSERT INTO privacy_recovery_replay_purge_completions
@@ -289,9 +323,13 @@ export async function processPrivateVoiceIntroPurgeBatch(pool, {
           [storagePathDigest]
         );
         await client.query('DELETE FROM private_voice_intro_purge_queue WHERE id = $1', [task.id]);
+        commitAttempted = true;
         await client.query('COMMIT');
+        transactionOpen = false;
+        commitAttempted = false;
         summary.deleted += 1;
       } catch (error) {
+        if (commitAttempted) throw error;
         const attempts = Number(task.attempts || 0) + 1;
         const delayMs = privateVoiceIntroPurgeRetryDelayMs(attempts);
         const safeCode = /^[A-Z0-9_]{1,64}$/.test(String(error?.code || ''))
@@ -304,17 +342,24 @@ export async function processPrivateVoiceIntroPurgeBatch(pool, {
            WHERE id = $1`,
           [task.id, attempts, delayMs, safeCode]
         );
+        commitAttempted = true;
         await client.query('COMMIT');
+        transactionOpen = false;
+        commitAttempted = false;
         summary.retried += 1;
         summary.failures += 1;
       }
-    } catch {
+    } catch (error) {
       if (client) {
-        try { await client.query('ROLLBACK'); } catch {}
+        if (commitAttempted || releaseError) releaseError ||= error;
+        else if (transactionOpen) {
+          try { await client.query('ROLLBACK'); transactionOpen = false; }
+          catch (rollbackError) { releaseError = rollbackError; }
+        }
       }
       summary.failures += 1;
     } finally {
-      client?.release();
+      client?.release(releaseError);
     }
   }
   return summary;

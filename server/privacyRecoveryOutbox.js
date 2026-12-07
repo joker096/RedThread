@@ -1,4 +1,5 @@
 import { createPrivacyRecoveryLedgerPayload, deliverPrivacyRecoveryLedgerPayload } from './privacyRecoveryLedger.js';
+import { withPooledTransaction } from './withPooledTransaction.js';
 
 const MAX_ATTEMPTS = 12;
 const LEASE_SECONDS = 60;
@@ -52,8 +53,12 @@ export async function processPrivacyRecoveryOutboxBatch({
   }
   const client = await pool.connect();
   let claimed;
+  let releaseError;
+  let transactionOpen = true; // BEGIN may have reached PostgreSQL even if its acknowledgement is lost.
+  let commitAttempted = false;
   try {
-    await client.query('BEGIN');
+    try { await client.query('BEGIN'); }
+    catch (error) { releaseError = error; throw error; }
     const result = await client.query(
       `WITH candidates AS (
          SELECT event_id
@@ -76,12 +81,19 @@ export async function processPrivacyRecoveryOutboxBatch({
       [limit, LEASE_SECONDS]
     );
     claimed = result.rows;
+    commitAttempted = true;
     await client.query('COMMIT');
+    transactionOpen = false;
   } catch (error) {
-    await client.query('ROLLBACK').catch(() => {});
+    if (commitAttempted || releaseError) {
+      releaseError ||= error;
+    } else if (transactionOpen) {
+      try { await client.query('ROLLBACK'); }
+      catch (rollbackError) { releaseError = rollbackError; }
+    }
     throw error;
   } finally {
-    client.release();
+    client.release(releaseError);
   }
 
   const results = [];
@@ -134,4 +146,58 @@ export async function processPrivacyRecoveryOutboxBatch({
     }
   }
   return { claimed: claimed.length, results };
+}
+
+
+/**
+ * Convert database-triggered system withdrawals into pseudonymized outbox
+ * events. The intent row and outbox insert are removed/created in one
+ * transaction; concurrent workers skip locked rows, and a retry after an
+ * ambiguous COMMIT is idempotent by the stable event_id.
+ */
+export async function stageAutomaticPrivacyRecoveryLedgerIntents({
+  pool, env = process.env, limit = 100
+} = {}) {
+  if (!pool || typeof pool.connect !== 'function' ||
+      !Number.isInteger(limit) || limit < 1 || limit > 500) {
+    throw new TypeError('privacy_recovery_intent_worker_input_invalid');
+  }
+
+  return withPooledTransaction(pool, async client => {
+    const selected = await client.query(
+      `SELECT event_id, event_type, subject_user_id, resource_id, occurred_at, consent_event_id
+         FROM privacy_recovery_ledger_intents
+        ORDER BY created_at, event_id
+        LIMIT $1
+        FOR UPDATE SKIP LOCKED`,
+      [limit]
+    );
+
+    let queued = 0;
+    for (const row of selected.rows) {
+      const result = await enqueuePrivacyRecoveryEvent(client, {
+        eventType: row.event_type,
+        userId: row.subject_user_id,
+        resourceId: row.resource_id,
+        eventId: row.event_id,
+        occurredAt: new Date(row.occurred_at).toISOString()
+      }, { env });
+      if (result?.queued !== true || result.eventId !== row.event_id) {
+        throw new Error('privacy_recovery_intent_outbox_enqueue_failed');
+      }
+
+      const removed = await client.query(
+        `DELETE FROM privacy_recovery_ledger_intents
+          WHERE event_id = $1 AND consent_event_id = $2
+          RETURNING event_id`,
+        [row.event_id, row.consent_event_id]
+      );
+      if (removed.rowCount !== 1) {
+        throw new Error('privacy_recovery_intent_state_conflict');
+      }
+      queued += 1;
+    }
+
+    return { claimed: selected.rows.length, queued };
+  });
 }

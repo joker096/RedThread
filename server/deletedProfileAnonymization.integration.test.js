@@ -127,7 +127,7 @@ test('account deletion scrubs profile personal data in the database', {
       'account deletion must retain immutable safety-screening evidence');
     assert.equal(screenings.rows[0].user_id, userId);
     assert.equal(screenings.rows[0].user_ref, userId,
-      'the opaque owner snapshot must survive profile erasure');
+      'the retained owner UUID snapshot must survive profile erasure; this is linkable evidence, not anonymization');
     const photoAssets = await client.query(
       'SELECT COUNT(*)::int AS count FROM photo_assets WHERE user_id = $1',
       [userId]

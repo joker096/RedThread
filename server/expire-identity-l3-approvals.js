@@ -1,3 +1,5 @@
+import { assertPrivacyRecoveryAdmission } from './privacyRecoveryAdmissionGuard.js';
+assertPrivacyRecoveryAdmission();
 import 'dotenv/config';
 import { pathToFileURL } from 'node:url';
 import pg from 'pg';
@@ -51,6 +53,7 @@ export async function processExpiredIdentityL3ApprovalBatch(pool, {
     let client;
     let releaseError;
     let transactionOpen = false;
+    let commitAttempted = false;
     try {
       client = await pool.connect();
       try {
@@ -84,12 +87,15 @@ export async function processExpiredIdentityL3ApprovalBatch(pool, {
          RETURNING id`,
         [candidate.user_id, IDENTITY_L3_PENDING_REVIEW_RETENTION_DAYS]
       );
+      commitAttempted = true;
       await client.query('COMMIT');
       transactionOpen = false;
       summary.approvalsExpired += expiredApprovals.rowCount ?? expiredApprovals.rows?.length ?? 0;
       summary.pendingReviewsExpired += expiredPendingReviews.rowCount ?? expiredPendingReviews.rows?.length ?? 0;
     } catch (error) {
-      if (client && transactionOpen) {
+      if (client && (commitAttempted || releaseError)) {
+        releaseError ||= error;
+      } else if (client && transactionOpen) {
         try {
           await client.query('ROLLBACK');
           transactionOpen = false;

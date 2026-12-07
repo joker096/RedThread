@@ -1,13 +1,19 @@
 import { createHash, createHmac, randomUUID } from 'node:crypto';
+import { constants as fsConstants } from 'node:fs';
 import { spawn as nodeSpawn } from 'node:child_process';
 import { createReadStream } from 'node:fs';
-import { lstat, mkdir, rename, rm, writeFile } from 'node:fs/promises';
+import { chmod, lstat, mkdir, open, realpath, rename, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 function hmacHex(secret, value) {
   return createHmac('sha256', secret).update(value, 'utf8').digest('hex');
 }
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+const MAX_EXPORT_EVENT_COUNT = 100_000;
+const MAX_EXPORT_PLAINTEXT_BYTES = 240 * 1024 * 1024;
+const MAX_EXPORT_ARCHIVE_BYTES = 256 * 1024 * 1024;
 
 const EVENT_TYPES = new Set([
   'account_erasure_requested',
@@ -23,12 +29,12 @@ const EVENT_TYPES = new Set([
 function validEvent(event) {
   if (!event || typeof event !== 'object' || Array.isArray(event)) return false;
   return Number.isSafeInteger(event.sequence) && event.sequence > 0 &&
-    typeof event.event_id === 'string' &&
-    Number.isSafeInteger(event.schema_version) &&
+    typeof event.event_id === 'string' && UUID.test(event.event_id) &&
+    event.schema_version === 1 &&
     EVENT_TYPES.has(event.event_type) &&
     /^[a-f0-9]{64}$/i.test(event.subject_ref) &&
     (event.resource_ref === null || event.resource_ref === undefined || /^[a-f0-9]{64}$/i.test(event.resource_ref)) &&
-    (event.event_type !== 'gift_address_draft_consent_withdrawn' || typeof event.resource_ref === 'string') &&
+    (!['gift_order_consent_withdrawn', 'gift_address_draft_consent_withdrawn'].includes(event.event_type) || typeof event.resource_ref === 'string') &&
     typeof event.occurred_at === 'string' && Number.isFinite(Date.parse(event.occurred_at)) &&
     typeof event.received_at === 'string' && Number.isFinite(Date.parse(event.received_at));
 }
@@ -45,16 +51,24 @@ export async function fetchCompleteLedger({
   authSecret,
   fetchImpl = globalThis.fetch,
   now = Date.now,
-  pageSize = 200
+  pageSize = 200,
+  maxEventCount = MAX_EXPORT_EVENT_COUNT,
+  maxPlaintextBytes = MAX_EXPORT_PLAINTEXT_BYTES
 }) {
   const base = new URL(endpoint);
-  if (base.protocol !== 'https:' || base.pathname !== '/' || base.search || base.hash ||
+  const testLoopbackHttp = process.env.NODE_ENV === 'test' && base.protocol === 'http:' &&
+    base.hostname === '127.0.0.1';
+  if ((base.protocol !== 'https:' && !testLoopbackHttp) || base.pathname !== '/' || base.search || base.hash ||
       base.username || base.password || typeof authSecret !== 'string' || authSecret.length < 32 ||
-      typeof fetchImpl !== 'function' || !Number.isInteger(pageSize) || pageSize < 1 || pageSize > 500) {
+      typeof fetchImpl !== 'function' || !Number.isInteger(pageSize) || pageSize < 1 || pageSize > 500 ||
+      !Number.isSafeInteger(maxEventCount) || maxEventCount < 0 || maxEventCount > MAX_EXPORT_EVENT_COUNT ||
+      !Number.isSafeInteger(maxPlaintextBytes) || maxPlaintextBytes < 1 ||
+      maxPlaintextBytes > MAX_EXPORT_PLAINTEXT_BYTES) {
     throw new Error('privacy_ledger_export_configuration_invalid');
   }
 
   const events = [];
+  let plaintextBytes = 0;
   let after = 0;
   let watermark = null;
   while (watermark === null || after < watermark) {
@@ -70,6 +84,7 @@ export async function fetchCompleteLedger({
         method: 'GET',
         headers: signedHeaders(authSecret, timestamp, signedPath),
         cache: 'no-store',
+        redirect: 'error',
         signal: AbortSignal.timeout(10000)
       });
     } catch {
@@ -88,6 +103,14 @@ export async function fetchCompleteLedger({
     for (const event of page.events) {
       if (!validEvent(event) || event.sequence !== after + 1) {
         throw new Error('privacy_ledger_export_sequence_gap_or_invalid_event');
+      }
+      if (events.length >= maxEventCount) {
+        throw new Error('privacy_ledger_export_event_limit_exceeded');
+      }
+      const encodedEvent = JSON.stringify(event);
+      plaintextBytes += Buffer.byteLength(encodedEvent, 'utf8') + 1;
+      if (plaintextBytes > maxPlaintextBytes) {
+        throw new Error('privacy_ledger_export_plaintext_limit_exceeded');
       }
       events.push(event);
       after = event.sequence;
@@ -129,7 +152,19 @@ export async function writeEncryptedLedgerExport({
   const root = path.resolve(outputDirectory);
   await mkdir(root, { recursive: true, mode: 0o700 });
   const rootInfo = await lstat(root);
-  if (!rootInfo.isDirectory() || rootInfo.isSymbolicLink()) throw new Error('privacy_ledger_export_directory_invalid');
+  const currentUid = typeof process.getuid === 'function' ? process.getuid() : null;
+  if (!rootInfo.isDirectory() || rootInfo.isSymbolicLink() ||
+      await realpath(root) !== root ||
+      (currentUid !== null && rootInfo.uid !== currentUid)) {
+    throw new Error('privacy_ledger_export_directory_invalid');
+  }
+  await chmod(root, 0o700);
+  const securedRoot = await lstat(root);
+  if (!securedRoot.isDirectory() || securedRoot.isSymbolicLink() ||
+      (securedRoot.mode & 0o077) !== 0 ||
+      (currentUid !== null && securedRoot.uid !== currentUid)) {
+    throw new Error('privacy_ledger_export_directory_permissions_invalid');
+  }
 
   const { watermark, events } = await fetchCompleteLedger({ endpoint, authSecret, fetchImpl, now });
   const timestamp = new Date(now()).toISOString().replace(/[-:]/g, '').replace(/\.\d{3}Z$/, 'Z');
@@ -166,13 +201,20 @@ export async function writeEncryptedLedgerExport({
     await closed;
 
     const archiveInfo = await lstat(tempPath);
-    if (!archiveInfo.isFile() || archiveInfo.isSymbolicLink() || archiveInfo.size === 0) {
+    if (!archiveInfo.isFile() || archiveInfo.isSymbolicLink() || archiveInfo.size === 0 ||
+        archiveInfo.size > MAX_EXPORT_ARCHIVE_BYTES) {
       throw new Error('privacy_ledger_export_archive_invalid');
     }
     const checksum = await sha256File(tempPath);
     await writeFile(checksumTemp, checksum + '  ' + fileName + '\n', { flag: 'wx', mode: 0o600 });
     await rename(tempPath, finalPath);
     await rename(checksumTemp, checksumPath);
+    for (const filePath of [finalPath, checksumPath]) {
+      const handle = await open(filePath, 'r+');
+      try { await handle.sync(); } finally { await handle.close(); }
+    }
+    const directoryHandle = await open(root, fsConstants.O_RDONLY);
+    try { await directoryHandle.sync(); } finally { await directoryHandle.close(); }
     return { archive: finalPath, checksum: checksumPath, sha256: checksum, watermark, eventCount: events.length };
   } catch (error) {
     child?.stdin?.destroy();

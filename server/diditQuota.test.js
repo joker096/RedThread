@@ -18,7 +18,7 @@ test('Vow reserves no more than 500 live Didit sessions per UTC month', () => {
 });
 
 
-test('definitive provider rejection deletes only an unbound reservation and returns its exact live quota slot', async () => {
+test('definitive provider rejection marks only an unbound reservation rejected and returns its exact live quota slot', async () => {
   const calls = [];
   const client = {
     async query(sql, params) {
@@ -26,7 +26,7 @@ test('definitive provider rejection deletes only an unbound reservation and retu
       if (String(sql).includes('SELECT environment')) {
         return { rows: [{ environment: 'live', month_start: '2026-11-01' }], rowCount: 1 };
       }
-      if (String(sql).includes('DELETE FROM identity_verification_session_reservations')) {
+      if (String(sql).includes("SET status = 'rejected'")) {
         return { rows: [], rowCount: 1 };
       }
       return { rows: [{ month_start: '2026-11-01' }], rowCount: 1 };
@@ -113,10 +113,11 @@ test('legacy live reservations without a stored quota month release the original
     );
     assert.equal(after.rows[0].reserved_count, usage.rows[0].reserved_count - 1);
     const remaining = await client.query(
-      'SELECT COUNT(*)::int AS count FROM identity_verification_session_reservations WHERE id = $1',
+      'SELECT status, resolved_at FROM identity_verification_session_reservations WHERE id = $1',
       [reservationId]
     );
-    assert.equal(remaining.rows[0].count, 0);
+    assert.equal(remaining.rows[0].status, 'rejected');
+    assert.ok(remaining.rows[0].resolved_at);
     assert.equal(await releaseDiditSessionReservation(client, { userId, reservationId }), false);
   } finally {
     await client.query('ROLLBACK').catch(() => {});

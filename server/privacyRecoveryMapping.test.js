@@ -162,3 +162,24 @@ test('maps address-draft consent withdrawal to the recipient-owned draft lifecyc
   assert.equal(result[0].subjectUserId, recipientId);
   assert.equal(result[0].resourceId, orderId);
 });
+
+
+test('subject-only consent events reject unexpected resource references', () => {
+  const userId = id();
+  const unexpectedResourceId = id();
+  const result = resolvePrivacyRecoveryMappings({
+    pseudonymKey: key,
+    users: [{ id: userId }],
+    events: [
+      event('voice_intro_consent_withdrawn', userId, unexpectedResourceId),
+      event('identity_l3_consent_withdrawn', userId, unexpectedResourceId),
+      event('ad_consent_revoked', userId, unexpectedResourceId)
+    ]
+  });
+  assert.deepEqual(result.map(item => item.status), [
+    'unexpected_resource_reference',
+    'unexpected_resource_reference',
+    'unexpected_resource_reference'
+  ]);
+  assert.ok(result.every(item => item.resourceId === null));
+});

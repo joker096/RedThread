@@ -9,7 +9,7 @@ test('Docker database network is isolated from the public web proxy container', 
     const start = lines.indexOf(`  ${name}:`);
     assert.ok(start >= 0, `missing compose service: ${name}`);
     let end = lines.findIndex((line, index) =>
-      index > start && /^(?:[a-z][a-z-]*:|  [a-z][a-z-]*:)$/.test(line)
+      index > start && /^(?:[a-z][a-z0-9-]*:|  [a-z][a-z0-9-]*:)$/.test(line)
     );
     if (end < 0) end = lines.length;
     return lines.slice(start + 1, end).join(String.fromCharCode(10));
@@ -28,6 +28,51 @@ test('Docker database network is isolated from the public web proxy container', 
   assert.deepEqual(networksFor('ad-event-retention'), ['backend']);
   assert.deepEqual(networksFor('female-profile-exposure-retention'), ['backend']);
   assert.deepEqual(networksFor('account-reuse-retention'), ['backend']);
+  assert.deepEqual(networksFor('privacy-recovery-outbox'), ['backend', 'egress']);
+  assert.deepEqual(networksFor('didit-erasure'), ['backend', 'egress']);
+  const diditErasureWorker = serviceBlock('didit-erasure');
+  assert.match(diditErasureWorker, /cap_drop: \[ALL\]/);
+  assert.match(diditErasureWorker, /no-new-privileges:true/);
+  assert.match(diditErasureWorker, /read_only: true/);
+  assert.match(diditErasureWorker, /DIDIT_ENVIRONMENT/);
+  assert.match(diditErasureWorker, /DIDIT_API_KEY/);
+  assert.match(diditErasureWorker, /VOW_DIDIT_ERASURE_DATABASE_URL/);
+  assert.doesNotMatch(diditErasureWorker, /VOW_RUNTIME_DATABASE_URL/);
+  assert.match(diditErasureWorker, /DIDIT_ERASURE_BATCH_SIZE/);
+  assert.match(diditErasureWorker, /process-didit-erasure.js/);
+  assert.match(diditErasureWorker, /sleep 30/);
+  assert.match(diditErasureWorker, /migrate:\n        condition: service_completed_successfully/);
+  assert.doesNotMatch(diditErasureWorker, /^    ports:/m);
+  assert.doesNotMatch(diditErasureWorker, /profiles:/,
+    'Didit privacy erasure must run in the default deployment, not an optional profile');
+  assert.deepEqual(networksFor('private-media-orphan-sweep'), ['backend']);
+  const mediaOrphanWorker = serviceBlock('private-media-orphan-sweep');
+  assert.match(mediaOrphanWorker, /cap_drop: \[ALL\]/);
+  assert.match(mediaOrphanWorker, /no-new-privileges:true/);
+  assert.match(mediaOrphanWorker, /read_only: true/);
+  assert.match(mediaOrphanWorker, /PHOTO_STORAGE_DIR/);
+  assert.match(mediaOrphanWorker, /VOICE_INTRO_STORAGE_DIR/);
+  assert.match(mediaOrphanWorker, /process-private-media-orphan-sweep.js/);
+  assert.match(mediaOrphanWorker, /sleep 3600/);
+  assert.match(mediaOrphanWorker, /private_photos:\/app\/uploads\/private-photos/);
+  assert.match(mediaOrphanWorker, /private_voice_intros:\/app\/uploads\/private-voice-intros/);
+  assert.doesNotMatch(mediaOrphanWorker, /ports:/);
+
+  const privacyRecoveryWorker = serviceBlock('privacy-recovery-outbox');
+  assert.match(privacyRecoveryWorker, /cap_drop: \[ALL\]/);
+  assert.match(privacyRecoveryWorker, /no-new-privileges:true/);
+  assert.match(privacyRecoveryWorker, /read_only: true/);
+  assert.match(privacyRecoveryWorker, /PRIVACY_RECOVERY_LEDGER_URL/);
+  assert.match(privacyRecoveryWorker, /PRIVACY_RECOVERY_LEDGER_HMAC_SECRET/);
+  assert.match(privacyRecoveryWorker, /PRIVACY_RECOVERY_LEDGER_PSEUDONYM_KEY/);
+  assert.match(privacyRecoveryWorker, /PRIVACY_RECOVERY_LEDGER_REQUIRED/);
+  assert.doesNotMatch(privacyRecoveryWorker, /PRIVACY_RECOVERY_ACK_RESUMER_ENABLED/,
+    'the API-owned ACK resumer must not run in the outbox worker');
+  assert.match(privacyRecoveryWorker, /process-privacy-recovery-outbox.js/);
+  assert.match(privacyRecoveryWorker, /sleep 15/);
+  assert.match(privacyRecoveryWorker, /migrate:\n        condition: service_completed_successfully/);
+  assert.doesNotMatch(privacyRecoveryWorker, /^    ports:/m,
+    'the privacy Ledger worker must not publish a host port');
   const accountReuseWorker = serviceBlock('account-reuse-retention');
   assert.match(accountReuseWorker, /cap_drop: \[ALL\]/);
   assert.match(accountReuseWorker, /no-new-privileges:true/);
@@ -42,6 +87,15 @@ test('Docker database network is isolated from the public web proxy container', 
   assert.match(exposureRetentionWorker, /migrate:\n        condition: service_completed_successfully/);
   assert.doesNotMatch(exposureRetentionWorker, /profiles:/,
     'daily exposure privacy cleanup must remain enabled in the default deployment');
+  assert.deepEqual(networksFor('gift-address-draft-purge'), ['backend']);
+  const giftDraftPurgeWorker = serviceBlock('gift-address-draft-purge');
+  assert.match(giftDraftPurgeWorker, /cap_drop: \[ALL\]/);
+  assert.match(giftDraftPurgeWorker, /no-new-privileges:true/);
+  assert.match(giftDraftPurgeWorker, /GIFT_ADDRESS_DRAFT_PURGE_BATCH_SIZE/);
+  assert.match(giftDraftPurgeWorker, /process-gift-address-draft-purge.js/);
+  assert.match(giftDraftPurgeWorker, /sleep 60/);
+  assert.match(giftDraftPurgeWorker, /migrate:\n        condition: service_completed_successfully/);
+  assert.doesNotMatch(giftDraftPurgeWorker, /ports:/);
   assert.deepEqual(networksFor('gift-request-expiry'), ['backend']);
   assert.deepEqual(networksFor('identity-l3-expiry'), ['backend']);
   assert.deepEqual(networksFor('clamav'), ['backend']);
@@ -88,6 +142,31 @@ test('Docker database network is isolated from the public web proxy container', 
   assert.doesNotMatch(l3PurgeWorker, /clamav:/,
     'the purge-only worker must not depend on or access the malware scanner');
   assert.deepEqual(networksFor('api'), ['backend', 'frontend', 'egress']);
+
+  const admissionServices = [
+    'migrate', 'ad-event-retention', 'female-profile-exposure-retention',
+    'account-reuse-retention', 'privacy-recovery-outbox', 'didit-erasure', 'private-media-orphan-sweep',
+    'gift-address-draft-purge', 'gift-request-expiry', 'identity-l3-worker',
+    'identity-l3-purge-worker', 'identity-l3-expiry', 'private-photo-purge',
+    'private-voice-intro-purge', 'voice-intro-migration', 'api'
+  ];
+  for (const name of admissionServices) {
+    const block = serviceBlock(name);
+    assert.match(block, /<<: \*privacy-admission-env/,
+      name + ' must enable the fail-closed runtime admission environment');
+    assert.match(block, /group_add:[\s\S]*?PRIVACY_RECOVERY_WRITER_GID/,
+      name + ' must join only the dedicated shared lock group');
+    assert.match(block, /volumes:[\s\S]*?\*privacy-admission-volume/,
+      name + ' must mount the host-owned admission lock directory read-only');
+  }
+  const migrationService = serviceBlock('migrate');
+  assert.ok(migrationService.includes('command: ["node", "scripts/migrate.js"]'),
+    'migrations must run Node directly so FD 9 is preserved across exec');
+  const dockerfileAdmission = await readFile(new URL('../Dockerfile', import.meta.url), 'utf8');
+  assert.match(dockerfileAdmission, /PRIVACY_RECOVERY_REQUIRE_ADMISSION=true/);
+  assert.ok(dockerfileAdmission.includes('ENTRYPOINT ["bash", "scripts/privacy-recovery-admission.sh", "writer", "--"]'),
+    'overriding CMD must not bypass the shared admission wrapper');
+
   const photoPurgeWorker = serviceBlock('private-photo-purge');
   assert.doesNotMatch(photoPurgeWorker, /VOICE_INTRO_STORAGE_DIR|VOICE_INTRO_ENCRYPTION_KEY|private_voice_intros:/,
     'the photo purge worker must not receive or mount private voice introduction media');
@@ -112,9 +191,13 @@ test('Docker database network is isolated from the public web proxy container', 
     'the API must mount and use the private voice introduction storage root');
   assert.ok(api.includes('VOICE_INTRO_ENCRYPTION_KEY: ${VOICE_INTRO_ENCRYPTION_KEY:-}'),
     'only the API may receive the voice introduction encryption key');
-  assert.equal((compose.match(/^      - private_voice_intros:\/app\/uploads\/private-voice-intros$/gm) || []).length, 3,
-    'API, purge worker, and opt-in migration runner must share exactly the same named private volume');
+  assert.equal((compose.match(/^      - private_voice_intros:\/app\/uploads\/private-voice-intros$/gm) || []).length, 4,
+    'API, purge worker, orphan reconciler, and opt-in migration runner must share exactly the same named private volume');
   assert.ok(api.includes('ACCOUNT_REUSE_HMAC_KEY: ${ACCOUNT_REUSE_HMAC_KEY:-}'));
+  assert.ok(api.includes('PRIVACY_RECOVERY_LEDGER_REQUIRED: ${PRIVACY_RECOVERY_LEDGER_REQUIRED:-true}'),
+    'the API must receive the fail-closed Ledger requirement flag');
+  assert.ok(api.includes('PRIVACY_RECOVERY_ACK_RESUMER_ENABLED: ${PRIVACY_RECOVERY_ACK_RESUMER_ENABLED:-true}'),
+    'the API must receive the ACK resumer enablement flag');
   assert.ok(api.includes('IDENTITY_L3_ENCRYPTION_KEY: ${IDENTITY_L3_ENCRYPTION_KEY:-}'));
   assert.match(api, /cap_drop: \[ALL\]/);
   assert.match(api, /no-new-privileges:true/);

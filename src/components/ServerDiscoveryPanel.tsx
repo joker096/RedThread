@@ -63,6 +63,12 @@ export const isSafeProfilePhotoUrl = (value: unknown): value is string =>
   value.trim() === value &&
   /^\/api\/photos\/[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value);
 
+export function getDiscoveryErrorMessage(_error: unknown, connectionError: string): string {
+  // Discovery failures may contain transport, server, or internal configuration
+  // details. Never render raw exception text in the user-facing mobile UI.
+  return connectionError;
+}
+
 export function isCurrentDiscoverySearchResponse(
   requestId: number,
   currentRequestId: number,
@@ -366,7 +372,7 @@ export const ServerDiscoveryPanel: React.FC<ServerDiscoveryPanelProps> = ({ onOp
         setProfiles([]);
         setDailyQuota(null);
         setSearchFailed(true);
-        setNotice(error instanceof Error ? error.message : t('connectionError'));
+        setNotice(getDiscoveryErrorMessage(error, t('connectionError')));
       }
     } finally {
       if (isCurrentDiscoverySearchResponse(requestId, searchRequestId.current, actionEpoch, sessionEpoch.current)) {

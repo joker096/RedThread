@@ -26,6 +26,26 @@ function isValidPaddleTimestamp(value) {
   return Number.isFinite(Date.parse(value));
 }
 
+export function isPaddleFixedTermPurchaseTimestamp(value, now = Date.now()) {
+  return isValidPaddleTimestamp(value) && Date.parse(value) <= now + 5 * 60 * 1000;
+}
+
+export function isUnresolvedTimedPremiumWithoutProvider({
+  premiumUntil,
+  hasActiveFixedTermEntitlement = false,
+  subscriptionId = null,
+  now = Date.now()
+} = {}) {
+  if (typeof subscriptionId === 'string' && subscriptionId.trim()) return false;
+  if (hasActiveFixedTermEntitlement === true) return false;
+  if (premiumUntil === null || premiumUntil === undefined || premiumUntil === '') return false;
+  if (!Number.isFinite(now)) return true;
+  const until = premiumUntil instanceof Date
+    ? premiumUntil.getTime()
+    : typeof premiumUntil === 'number' ? premiumUntil : Date.parse(premiumUntil);
+  return !Number.isFinite(until) || until > now;
+}
+
 export function normalizePaddleEvent(event) {
   if (!event || typeof event !== 'object') return null;
   const eventId = event.eventId || event.event_id;
@@ -38,7 +58,9 @@ export function normalizePaddleEvent(event) {
 
 
 export function isPremiumCheckoutBlocked(user, now = Date.now()) {
-  if (isPremiumEntitlementActive(user, now)) return true;
+  // A legacy lifetime flag is a migration/reconciliation hold only. It never
+  // grants access, but it must block duplicate charges until migration 282 settles it.
+  if (user?.premium_lifetime === true || isPremiumEntitlementActive(user, now)) return true;
   const subscriptionId = user?.paddle_subscription_id;
   const status = String(user?.paddle_subscription_status || '').toLowerCase();
   const hasSubscriptionIdentity = typeof subscriptionId === 'string' && subscriptionId.length > 0;
@@ -50,7 +72,6 @@ export function isPremiumCheckoutBlocked(user, now = Date.now()) {
 
 export function isPremiumEntitlementActive(user, now = Date.now()) {
   if (!user || typeof user !== 'object' || !Number.isFinite(now)) return true;
-  if (user.premium_lifetime === true) return true;
   const value = user.premium_until;
   if (value === null || value === undefined || value === '') return false;
   const end = value instanceof Date ? value.getTime() : Date.parse(value);
@@ -73,7 +94,7 @@ async function markPaddleCheckoutAttemptForReconciliation(client, userId, plan, 
   const validTransactionId = typeof transactionId === 'string' &&
     /^txn_[A-Za-z0-9]+$/.test(transactionId);
   if (!validUserId ||
-      (!validAttemptId && (!['1month', '3months', 'lifetime'].includes(plan) || !validTransactionId))) {
+      (!validAttemptId && (!['1month', '3months', '12months', 'lifetime'].includes(plan) || !validTransactionId))) {
     return 0;
   }
   const safeTransactionId = validTransactionId ? transactionId : null;
@@ -145,6 +166,7 @@ function inferPaddleTransactionPlan(data) {
   const items = Array.isArray(data?.items) ? data.items : [];
   const priceIds = items.map(item => item?.priceId || item?.price_id || item?.price?.id).filter(Boolean);
   const configuredPlans = [
+    [process.env.PADDLE_PRICE_ID_12MONTHS, '12months'],
     [process.env.PADDLE_PRICE_ID_LIFETIME, 'lifetime'],
     [process.env.PADDLE_PRICE_ID_1MONTH, '1month'],
     [process.env.PADDLE_PRICE_ID_3MONTHS, '3months']
@@ -502,7 +524,7 @@ async function recordPaddleProviderIdentityConflictCase(client, {
   const providerUserRef = typeof userId === 'string' &&
     /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(userId)
     ? userId : null;
-  const providerPlan = ['1month', '3months', 'lifetime'].includes(plan) ? plan : null;
+  const providerPlan = ['1month', '3months', '12months', 'lifetime'].includes(plan) ? plan : null;
   const safeReasonCode = ['provider_identity_conflict', 'provider_lifecycle_conflict', 'invalid_transaction_timestamp'].includes(reasonCode)
     ? reasonCode : 'provider_identity_conflict';
   const reasonSql = safeReasonCode === 'provider_lifecycle_conflict'
@@ -523,7 +545,7 @@ async function processPaddleAdjustment(client, { eventId, occurredAt, data }) {
   const adjustmentId = data.id;
   const transactionId = data.transactionId || data.transaction_id;
   // Serialize valid events for this provider transaction. transaction.completed
-  // takes the same lock before it grants lifetime Premium, so an adjustment
+  // takes the same lock before it grants a fixed-term Premium purchase, so an adjustment
   // cannot be committed unseen while the purchase is being linked.
   if (typeof transactionId === 'string' && /^txn_[A-Za-z0-9]+$/.test(transactionId)) {
     await client.query(
@@ -655,9 +677,9 @@ async function processPaddleAdjustment(client, { eventId, occurredAt, data }) {
     return { handled: true, adjustmentRecorded: true, reconciliationRequired: true };
   }
 
-  // Recurring Vow purchases are recorded for financial history, but lifetime
-  // entitlement logic must never be applied to them.
-  if (linked.rows[0].plan !== 'lifetime') {
+  // Only fixed-term one-time purchases affect Premium entitlement state.
+  // Legacy lifetime transactions are handled through their converted one-year row.
+  if (!['12months', 'lifetime'].includes(linked.rows[0].plan)) {
     return {
       handled: true,
       adjustmentRecorded: true,
@@ -679,7 +701,7 @@ async function processPaddleAdjustment(client, { eventId, occurredAt, data }) {
     [userId]
   );
   const userResult = await client.query(
-    'SELECT id, status, premium_lifetime FROM users WHERE id = $1 FOR UPDATE',
+    'SELECT id, status FROM users WHERE id = $1 FOR UPDATE',
     [userId]
   );
   const user = userResult.rows[0];
@@ -691,17 +713,10 @@ async function processPaddleAdjustment(client, { eventId, occurredAt, data }) {
     return { handled: true, adjustmentRecorded: true, reconciliationRequired: true };
   }
 
-  // Backfill is deliberately limited to accounts that still have the lifetime
-  // entitlement. A missing provenance row must never be guessed or re-granted.
-  await client.query(
-    `INSERT INTO paddle_lifetime_entitlements (transaction_id, user_id, status)
-     SELECT $2, id, 'active' FROM users
-     WHERE id = $1 AND premium_lifetime IS TRUE
-     ON CONFLICT (transaction_id) DO NOTHING`,
-    [userId, transactionId]
-  );
+  // The legacy lifetime ledger is retained for audit only. All access now
+  // comes from a fixed-term row with an immutable expiry no later than one year.
   const entitlementResult = await client.query(
-    'SELECT status, revoke_reason FROM paddle_lifetime_entitlements WHERE transaction_id = $1 AND user_id = $2 FOR UPDATE',
+    'SELECT status, revoke_reason, expires_at FROM paddle_fixed_term_entitlements WHERE transaction_id = $1 AND user_id = $2 FOR UPDATE',
     [transactionId, userId]
   );
   const entitlement = entitlementResult.rows[0];
@@ -734,19 +749,28 @@ async function processPaddleAdjustment(client, { eventId, occurredAt, data }) {
 
   if (nextStatus !== entitlement.status || revokeReason !== entitlement.revoke_reason) {
     await client.query(
-      `UPDATE paddle_lifetime_entitlements
+      `UPDATE paddle_fixed_term_entitlements
        SET status = $3, revoke_reason = $4, updated_at = statement_timestamp()
        WHERE transaction_id = $1 AND user_id = $2`,
       [transactionId, userId, nextStatus, revokeReason]
     );
-    // Recompute from all verified lifetime purchases so one refunded purchase
-    // cannot revoke a separate still-valid lifetime purchase for the same user.
+    // Recompute from all still-valid fixed terms. An independent active
+    // recurring subscription keeps its provider-confirmed billing period.
     await client.query(
       `UPDATE users
-       SET premium_lifetime = EXISTS (
-         SELECT 1 FROM paddle_lifetime_entitlements
-         WHERE user_id = $1 AND status = 'active'
-       ), updated_at = statement_timestamp()
+       SET premium_lifetime = FALSE,
+           premium_until = CASE
+             WHEN paddle_subscription_id IS NOT NULL
+               AND lower(COALESCE(paddle_subscription_status, '')) IN ('active', 'trialing')
+               THEN premium_until
+             ELSE (
+               SELECT MAX(expires_at)
+               FROM paddle_fixed_term_entitlements
+               WHERE user_id = $1 AND status = 'active'
+                 AND expires_at > statement_timestamp()
+             )
+           END,
+           updated_at = statement_timestamp()
        WHERE id = $1 AND status = 'active'`,
       [userId]
     );
@@ -893,7 +917,7 @@ export async function processPaddleEvent(pool, rawEvent) {
       const providerOwnerIsUnambiguous = !customUserIdMetadataConflict &&
         !subscriptionOwnerMetadataConflict && !ambiguousTransactionOwner;
       const providerUserRef = providerOwnerIsUnambiguous ? customUserId : null;
-      const providerPlan = ['1month', '3months', 'lifetime'].includes(customData.plan)
+      const providerPlan = ['1month', '3months', '12months', 'lifetime'].includes(customData.plan)
         ? customData.plan : null;
       await client.query(
         `INSERT INTO paddle_adjustment_reconciliation_cases
@@ -1102,8 +1126,17 @@ export async function processPaddleEvent(pool, rawEvent) {
           paddle_subscription_status = $4,
           paddle_price_id = COALESCE($5, paddle_price_id),
           paddle_subscription_updated_at = COALESCE($8::timestamptz, NOW()),
-          premium_until = CASE WHEN $6::boolean THEN $7::timestamptz ELSE NULL END,
-          premium_lifetime = CASE WHEN $6::boolean THEN FALSE ELSE premium_lifetime END,
+          premium_until = CASE
+            WHEN $6::boolean THEN $7::timestamptz
+            ELSE (
+              SELECT MAX(term.expires_at)
+              FROM paddle_fixed_term_entitlements AS term
+              WHERE term.user_id = users.id
+                AND term.status = 'active'
+                AND term.expires_at > statement_timestamp()
+            )
+          END,
+          premium_lifetime = FALSE,
           updated_at = NOW()
         WHERE id = COALESCE($1::uuid, (SELECT id FROM users WHERE paddle_subscription_id = $3 LIMIT 1))
           AND users.status = 'active'
@@ -1144,8 +1177,7 @@ export async function processPaddleEvent(pool, rawEvent) {
           AND ($2::text IS NULL OR paddle_customer_id IS NULL OR paddle_customer_id = $2)
           -- A new subscription may replace only a terminal prior subscription, never an active one.
           -- The source timestamp guard above prevents a delayed old lifecycle event from winning.
-          -- A delayed or newly delivered subscription event must not revoke or replace lifetime Premium.
-          AND premium_lifetime IS NOT TRUE`,
+          -- All Premium entitlements are now finite; no legacy lifetime flag can block a verified subscription.`,
         [subscriptionUpdateUserId, subscriptionUpdateCustomerId, subscriptionId, status, subscriptionUpdatePriceId, active, active ? periodEnd : null, occurredAt, eventType === 'subscription.created', eventType === 'subscription.canceled']
       );
       if (eventType === 'subscription.created' && customUserId && checkoutPlan) {
@@ -1243,13 +1275,18 @@ export async function processPaddleEvent(pool, rawEvent) {
         await client.query('COMMIT');
         return { duplicate: false, handled: true };
       }
-      // A verified completed transaction can grant the one-time lifetime plan,
-      // but only when its server-configured Paddle price matches the expected price.
+      // A verified completed transaction can grant only a fixed-term one-time plan.
+      // The legacy lifetime SKU is accepted solely to settle pre-policy checkout attempts,
+      // and is converted to a one-year term rather than a perpetual entitlement.
       const transactionItems = Array.isArray(data.items) ? data.items : [];
       const lifetimePriceId = process.env.PADDLE_PRICE_ID_LIFETIME;
       const includesLifetimePrice = Boolean(lifetimePriceId) && transactionItems.some(item =>
         (item?.priceId || item?.price_id || item?.price?.id) === lifetimePriceId
       );
+      const fixedTermPriceId = customData.plan === '12months' ? process.env.PADDLE_PRICE_ID_12MONTHS : null;
+      const includesFixedTermPrice = Boolean(fixedTermPriceId) &&
+        transactionItems.length === 1 &&
+        (transactionItems[0]?.priceId || transactionItems[0]?.price_id || transactionItems[0]?.price?.id) === fixedTermPriceId;
       const expectedRecurringPriceId = customData.plan === '1month'
         ? process.env.PADDLE_PRICE_ID_1MONTH
         : customData.plan === '3months' ? process.env.PADDLE_PRICE_ID_3MONTHS : null;
@@ -1262,7 +1299,10 @@ export async function processPaddleEvent(pool, rawEvent) {
       // server-created checkout attempt first. Also accept a webhook that races
       // the checkout HTTP response while the attempt is still in "creating".
       const transactionPlanMatches =
-        (customData.plan === 'lifetime' && includesLifetimePrice && transactionPlan === 'lifetime') ||
+        (customData.plan === '12months' && includesFixedTermPrice && transactionPlan === '12months' &&
+          isPaddleFixedTermPurchaseTimestamp(occurredAt)) ||
+        (customData.plan === 'lifetime' && includesLifetimePrice && transactionPlan === 'lifetime' &&
+          isPaddleFixedTermPurchaseTimestamp(occurredAt)) ||
         (customData.plan === '1month' && includesRecurringPrice && transactionPlan === '1month') ||
         (customData.plan === '3months' && includesRecurringPrice && transactionPlan === '3months');
       // Contradictory owner aliases are ambiguous identity evidence. Do not
@@ -1306,7 +1346,7 @@ export async function processPaddleEvent(pool, rawEvent) {
         });
         transactionOwnerUserId = null;
       }
-      // Migration 183 locks users before paddle_transaction_events. A lifetime
+      // Migration 183 locks users before paddle_transaction_events. A fixed-term
       // or recurring completion writes the transaction ledger and then updates
       // users, so acquire the compatible users table lock first to preserve
       // that same order during an online migration.
@@ -1344,72 +1384,77 @@ export async function processPaddleEvent(pool, rawEvent) {
       }
 
       let entitlementLinked = false;
-      if (ownsCheckoutAttempt && customData.plan === 'lifetime' && includesLifetimePrice) {
-        const lifetimeUpdate = await client.query(
+      if (ownsCheckoutAttempt &&
+          ((customData.plan === '12months' && includesFixedTermPrice) ||
+           (customData.plan === 'lifetime' && includesLifetimePrice))) {
+        const fixedTermPrice = fixedTermPriceId || lifetimePriceId;
+        // Link the Paddle customer and exact one-time price before creating the
+        // entitlement. A conflicting customer or active subscription must leave
+        // the purchase in reconciliation, never create an unowned access row.
+        const ownerLink = await client.query(
           `UPDATE users SET
-            paddle_customer_id = COALESCE($2, paddle_customer_id),
-            paddle_subscription_id = NULL,
-            paddle_subscription_status = 'completed',
-            paddle_price_id = $3,
-            premium_lifetime = TRUE,
-            premium_until = NULL,
-            updated_at = NOW()
-          WHERE id = $1::uuid AND users.status = 'active'
-            AND ($2::text IS NULL OR NOT EXISTS (
-              SELECT 1 FROM users AS other
-              WHERE other.paddle_customer_id = $2 AND other.id <> users.id
-            ))
-            -- Do not detach an existing active subscription to grant lifetime access.
-            -- Subscription cancellation/reconciliation must be handled separately first.
-            AND (paddle_subscription_id IS NULL OR lower(paddle_subscription_status) IN ('canceled', 'completed'))
-            -- A transaction may confirm the same customer, but cannot swap account identity.
-            AND ($2::text IS NULL OR paddle_customer_id IS NULL OR paddle_customer_id = $2)`,
-          [customUserId, customerId, lifetimePriceId]
+             paddle_customer_id = COALESCE($2, paddle_customer_id),
+             paddle_price_id = $3,
+             premium_lifetime = FALSE,
+             updated_at = statement_timestamp()
+           WHERE id = $1 AND status = 'active'
+             AND ($2::text IS NULL OR NOT EXISTS (
+               SELECT 1 FROM users AS other
+               WHERE other.paddle_customer_id = $2 AND other.id <> users.id
+             ))
+             AND ($2::text IS NULL OR paddle_customer_id IS NULL OR paddle_customer_id = $2)
+             AND (paddle_subscription_id IS NULL
+               OR lower(COALESCE(paddle_subscription_status, '')) IN ('canceled', 'completed'))`,
+          [customUserId, customerId, fixedTermPrice]
         );
-        entitlementLinked = lifetimeUpdate.rowCount > 0;
-        if (entitlementLinked) {
-          const lifetimeSource = await client.query(
-            `INSERT INTO paddle_lifetime_entitlements (transaction_id, user_id, status)
-             VALUES ($1, $2, 'active')
-             ON CONFLICT (transaction_id) DO UPDATE
-             SET updated_at = paddle_lifetime_entitlements.updated_at
-             WHERE paddle_lifetime_entitlements.user_id = EXCLUDED.user_id
-               AND paddle_lifetime_entitlements.status = 'active'
-             RETURNING transaction_id`,
-            [data.id, customUserId]
+        if (ownerLink.rowCount === 1) {
+          const priorAdjustmentState = await getPaddleAdjustmentState(client, data.id);
+          const fixedTerm = await client.query(
+            `INSERT INTO paddle_fixed_term_entitlements
+               (transaction_id, user_id, plan, starts_at, expires_at, status)
+             VALUES ($1, $2, $3, $4::timestamptz,
+                     LEAST($4::timestamptz + INTERVAL '1 year', statement_timestamp() + INTERVAL '1 year'), 'active')
+             ON CONFLICT (transaction_id) DO NOTHING
+             RETURNING expires_at, status`,
+            [data.id, customUserId, customData.plan, occurredAt]
           );
-          if (lifetimeSource.rowCount !== 1) {
-            entitlementLinked = false;
-            await client.query(
-              `UPDATE users SET premium_lifetime = EXISTS (
-                 SELECT 1 FROM paddle_lifetime_entitlements
-                 WHERE user_id = $1 AND status = 'active'
-               ), updated_at = NOW()
-               WHERE id = $1 AND status = 'active'`,
-              [customUserId]
+          let fixedTermExpiry = fixedTerm.rows?.[0]?.expires_at || null;
+          let fixedTermStatus = fixedTerm.rows?.[0]?.status || null;
+          if (!fixedTermExpiry) {
+            const existingTerm = await client.query(
+              'SELECT expires_at, status FROM paddle_fixed_term_entitlements WHERE transaction_id = $1 AND user_id = $2 AND plan = $3 AND starts_at = $4::timestamptz',
+              [data.id, customUserId, customData.plan, occurredAt]
             );
-          } else {
-            // An adjustment can arrive before transaction.completed. Reconcile
-            // the append-only event ledger before exposing the newly linked plan.
-            const priorAdjustmentState = await getPaddleAdjustmentState(client, data.id);
-            if (priorAdjustmentState.hasAdverseAdjustment) {
-              await client.query(
-                `UPDATE paddle_lifetime_entitlements
-                 SET status = 'revoked', revoke_reason = $2, updated_at = statement_timestamp()
-                 WHERE transaction_id = $1 AND user_id = $3 AND status = 'active'`,
-                [data.id, priorAdjustmentState.revokeReason, customUserId]
-              );
-              await client.query(
-                `UPDATE users
-                 SET premium_lifetime = EXISTS (
-                   SELECT 1 FROM paddle_lifetime_entitlements
-                   WHERE user_id = $1 AND status = 'active'
-                 ), updated_at = statement_timestamp()
-                 WHERE id = $1 AND status = 'active'`,
-                [customUserId]
-              );
-            }
+            fixedTermExpiry = existingTerm.rows?.[0]?.expires_at || null;
+            fixedTermStatus = existingTerm.rows?.[0]?.status || null;
           }
+          // An already-revoked term must never be revived merely because a
+          // duplicate completion webhook arrives after an adverse adjustment.
+          entitlementLinked = Boolean(fixedTermExpiry && fixedTermStatus === 'active');
+          if (entitlementLinked && priorAdjustmentState.hasAdverseAdjustment) {
+            await client.query(
+              `UPDATE paddle_fixed_term_entitlements
+               SET status = 'revoked', revoke_reason = $2, updated_at = statement_timestamp()
+               WHERE transaction_id = $1 AND user_id = $3 AND status = 'active'`,
+              [data.id, priorAdjustmentState.revokeReason, customUserId]
+            );
+          }
+          // Rebuild the projection after both grant and adverse-adjustment
+          // reconciliation. A previously stale premium_until must not survive
+          // merely because this transaction was already refunded/charged back.
+          await client.query(
+            `UPDATE users SET
+               premium_until = (
+                 SELECT MAX(expires_at)
+                 FROM paddle_fixed_term_entitlements
+                 WHERE user_id = $1
+                   AND status = 'active'
+                   AND expires_at > statement_timestamp()
+               ),
+               updated_at = statement_timestamp()
+             WHERE id = $1 AND status = 'active'`,
+            [customUserId]
+          );
         }
       } else if (ownsCheckoutAttempt && includesRecurringPrice) {
         // Recurring subscriptions are provisioned only by verified subscription
@@ -1436,7 +1481,7 @@ export async function processPaddleEvent(pool, rawEvent) {
       }
 
       if (ownsCheckoutAttempt) {
-        const nextCheckoutStatus = customData.plan === 'lifetime'
+        const nextCheckoutStatus = ['12months', 'lifetime'].includes(customData.plan)
           ? (entitlementLinked ? 'linked' : 'reconciliation_required')
           : (includesRecurringPrice ? 'completed' : 'reconciliation_required');
         await client.query(
@@ -1605,7 +1650,7 @@ export async function processPaddleEvent(pool, rawEvent) {
           const providerUserRef = typeof reconciliationContext?.userId === 'string' &&
             /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(reconciliationContext.userId)
             ? reconciliationContext.userId : null;
-          const providerPlan = ['1month', '3months', 'lifetime'].includes(reconciliationContext?.plan)
+          const providerPlan = ['1month', '3months', '12months', 'lifetime'].includes(reconciliationContext?.plan)
             ? reconciliationContext.plan : null;
           await client.query(
             `INSERT INTO paddle_adjustment_reconciliation_cases
@@ -1798,10 +1843,39 @@ function isValidPaddleTransactionId(value) {
   return typeof value === 'string' && /^txn_[A-Za-z0-9]+$/.test(value);
 }
 
+export async function getPaddlePrice({
+  apiKey,
+  environment = 'sandbox',
+  priceId,
+  fetchImpl = globalThis.fetch
+} = {}) {
+  if (environment !== 'sandbox' || typeof apiKey !== 'string' || !apiKey ||
+      typeof priceId !== 'string' || !/^pri_[A-Za-z0-9]+$/.test(priceId) ||
+      typeof fetchImpl !== 'function') {
+    throw new Error('paddle_price_lookup_not_configured');
+  }
+  const response = await fetchImpl(
+    `https://sandbox-api.paddle.com/prices/${encodeURIComponent(priceId)}`,
+    {
+      method: 'GET',
+      headers: { Authorization: `Bearer ${apiKey}`, 'Paddle-Version': '1' },
+      redirect: 'error',
+      signal: AbortSignal.timeout(10_000)
+    }
+  );
+  const payload = await response.json().catch(() => null);
+  const data = payload?.data;
+  if (!response.ok || data?.id !== priceId || data?.status !== 'active' ||
+      !Object.prototype.hasOwnProperty.call(data, 'billing_cycle')) {
+    throw new Error('paddle_price_lookup_unconfirmed');
+  }
+  return { id: data.id, billingCycle: data.billing_cycle };
+}
+
 async function fetchPaddleTransaction({ apiKey, transactionId, expectedUserId, expectedPlan, expectedAttemptId = null, fetchImpl }) {
   if (typeof apiKey !== 'string' || !apiKey || !isValidPaddleTransactionId(transactionId) ||
       typeof expectedUserId !== 'string' || !expectedUserId ||
-      !['1month', '3months', 'lifetime'].includes(expectedPlan) ||
+      !['1month', '3months', '12months', 'lifetime'].includes(expectedPlan) ||
       (expectedAttemptId !== null && (typeof expectedAttemptId !== 'string' ||
         !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(expectedAttemptId))) ||
       typeof fetchImpl !== 'function') {

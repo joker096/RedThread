@@ -71,11 +71,9 @@ export async function withdrawGiftAddressDraft(client, {
       ORDER BY id DESC LIMIT 1`,
     [orderId, recipientUserId]
   );
-  const deleted = await client.query(
-    'DELETE FROM gift_address_drafts WHERE order_id = $1 AND recipient_user_id = $2',
-    [orderId, recipientUserId]
-  );
   if (current.rows[0]?.action === 'granted') {
+    // Append withdrawal before deleting ciphertext; the database DELETE guard
+    // rejects payload removal while the latest consent is still granted.
     await client.query(
       `INSERT INTO gift_address_draft_consent_events
          (order_id, recipient_user_id, consent_version, action, actor_user_id)
@@ -83,5 +81,9 @@ export async function withdrawGiftAddressDraft(client, {
       [orderId, recipientUserId, consentVersion, actorUserId]
     );
   }
+  const deleted = await client.query(
+    'DELETE FROM gift_address_drafts WHERE order_id = $1 AND recipient_user_id = $2',
+    [orderId, recipientUserId]
+  );
   return { deleted: deleted.rowCount > 0, withdrawn: current.rows[0]?.action === 'granted' };
 }

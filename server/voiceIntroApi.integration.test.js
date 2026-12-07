@@ -49,6 +49,7 @@ test('voice intro HTTP API enforces consent, authentication and withdrawal histo
       GOOGLE_CLIENT_ID: '   ',
       AUTH_RATE_LIMIT: '1000',
       USER_DATA_EXPORT_RATE_LIMIT: '100',
+      PROFILE_ACTION_RATE_LIMIT: '1000',
       DATABASE_URL: serverDatabaseUrl.toString(),
       ACCOUNT_REUSE_HMAC_KEY: 'a'.repeat(64),
       VOICE_INTRO_ENCRYPTION_KEY: 'b'.repeat(64),

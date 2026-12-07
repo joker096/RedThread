@@ -1,6 +1,7 @@
 import test from 'node:test';
+import { setTimeout as delay } from 'node:timers/promises';
 import assert from 'node:assert/strict';
-import { chmod, chown, mkdir, mkdtemp, readFile, readdir, rename, rm, symlink, writeFile } from 'node:fs/promises';
+import { chmod, chown, link, mkdir, mkdtemp, readFile, readdir, rename, rm, symlink, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { Readable } from 'node:stream';
@@ -12,7 +13,9 @@ import {
   IdentityL3StorageError,
   openIdentityL3Stream,
   parseIdentityL3EncryptionKey,
-  storeIdentityL3Stream
+  parseIdentityL3EncryptionKeyring,
+  storeIdentityL3Stream,
+  sweepIdentityL3OrphanObjects
 } from './identityL3Storage.js';
 
 const key = '8f'.repeat(32);
@@ -237,9 +240,74 @@ test('L3 storage encrypts streams and decrypts only authenticated content', asyn
     const encrypted = await readFile(path.join(root, stored.objectKey));
     assert.deepEqual(encrypted.subarray(0, 8), Buffer.from([0x56, 0x4f, 0x57, 0x4c, 0x33, 0x56, 0x32, 0x00]));
     assert.equal(encrypted.includes(original), false);
-    assert.deepEqual(await collect(await openIdentityL3Stream({ objectKey: stored.objectKey, root, key })), original);
-    assert.deepEqual((await readdir(root)).sort(), [stored.objectKey]);
+    const decrypted = await openIdentityL3Stream({ objectKey: stored.objectKey, root, key });
+    assert.deepEqual(await collect(decrypted), original);
+    // Cleanup is intentionally attached to the stream's close event; allow the
+    // asynchronous unlink to finish before asserting the scratch directory inventory.
+    let entries = await readdir(root);
+    for (let attempt = 0; attempt < 50 && entries.some(name => name.startsWith('.decrypt-')); attempt += 1) {
+      await delay(10);
+      entries = await readdir(root);
+    }
+    assert.deepEqual(entries.sort(), [stored.objectKey]);
   });
+});
+
+test('L3 keyring retains legacy V2 decryption through the explicit legacy key', async () => {
+  await withStorage(async root => {
+    const legacy = Buffer.from('8f'.repeat(32), 'hex');
+    const plaintext = Buffer.from('existing V2 identity evidence');
+    const stored = await storeIdentityL3Stream({ source: Readable.from([plaintext]), root, key: legacy });
+    const keyring = parseIdentityL3EncryptionKeyring({
+      keyringValue: JSON.stringify({ current: 'a1'.repeat(32) }),
+      activeKeyId: 'current',
+      legacyKeyValue: '8f'.repeat(32)
+    });
+    assert.deepEqual(await collect(await openIdentityL3Stream({ objectKey: stored.objectKey, root, key: keyring })), plaintext);
+  });
+});
+
+test('L3 versioned envelope selects key IDs and supports staged key rotation', async () => {
+  await withStorage(async root => {
+    const oldKey = '8f'.repeat(32);
+    const activeKey = 'a1'.repeat(32);
+    const keyring = parseIdentityL3EncryptionKeyring({
+      keyringValue: JSON.stringify({ l3_2026_01: oldKey, l3_2026_12: activeKey }),
+      activeKeyId: 'l3_2026_12',
+      legacyKeyValue: ''
+    });
+    const plaintext = Buffer.from('identity evidence encrypted with a versioned key id');
+    const stored = await storeIdentityL3Stream({ source: Readable.from([plaintext]), root, key: keyring });
+    const encrypted = await readFile(path.join(root, stored.objectKey));
+    assert.deepEqual(encrypted.subarray(0, 8), Buffer.from([0x56, 0x4f, 0x57, 0x4c, 0x33, 0x56, 0x33, 0x00]));
+    assert.deepEqual(await collect(await openIdentityL3Stream({ objectKey: stored.objectKey, root, key: keyring })), plaintext);
+    const rotated = parseIdentityL3EncryptionKeyring({
+      keyringValue: JSON.stringify({ l3_2026_01: oldKey, l3_2026_12: activeKey }),
+      activeKeyId: 'l3_2026_01',
+      legacyKeyValue: ''
+    });
+    assert.deepEqual(await collect(await openIdentityL3Stream({ objectKey: stored.objectKey, root, key: rotated })), plaintext);
+    const missing = parseIdentityL3EncryptionKeyring({
+      keyringValue: JSON.stringify({ l3_2026_01: oldKey }),
+      activeKeyId: 'l3_2026_01',
+      legacyKeyValue: ''
+    });
+    await assert.rejects(openIdentityL3Stream({ objectKey: stored.objectKey, root, key: missing }),
+      error => error instanceof IdentityL3StorageError && error.code === 'l3_storage_key_unavailable');
+  });
+});
+
+test('L3 keyring parser rejects malformed maps and unknown active key IDs', () => {
+  const key = 'ab'.repeat(32);
+  assert.throws(() => parseIdentityL3EncryptionKeyring({ keyringValue: '{bad', activeKeyId: 'k1' }),
+    error => error.code === 'l3_storage_keyring_invalid');
+  assert.throws(() => parseIdentityL3EncryptionKeyring({ keyringValue: JSON.stringify({ k1: key }), activeKeyId: 'missing' }),
+    error => error.code === 'l3_storage_keyring_invalid');
+  assert.throws(() => parseIdentityL3EncryptionKeyring({ keyringValue: JSON.stringify({ k1: 'bad' }), activeKeyId: 'k1' }),
+    error => error.code === 'l3_storage_keyring_invalid');
+  assert.throws(() => parseIdentityL3EncryptionKeyring({
+    keyringValue: JSON.stringify({ k1: key }), activeKeyId: 'k1', legacyKeyValue: 'not-a-hex-key'
+  }), error => error.code === 'l3_storage_key_invalid');
 });
 
 test('L3 decryption stages plaintext only in a separate private scratch directory', async () => {
@@ -332,6 +400,55 @@ test('L3 storage enforces upload size and removes partial temporary objects', as
   });
 });
 
+
+test('L3 orphan sweep preserves referenced objects and removes only aged unreferenced objects', async () => {
+  await withStorage(async root => {
+    const referencedKey = '123e4567-e89b-42d3-a456-426614174001';
+    const orphanKey = '123e4567-e89b-42d3-a456-426614174002';
+    const temporaryKey = '.tmp-123e4567-e89b-42d3-a456-426614174003';
+    const referencedPath = path.join(root, referencedKey);
+    const orphanPath = path.join(root, orphanKey);
+    const temporaryPath = path.join(root, temporaryKey);
+    await Promise.all([
+      writeFile(referencedPath, 'referenced encrypted object', { mode: 0o600 }),
+      writeFile(orphanPath, 'orphan encrypted object', { mode: 0o600 }),
+      writeFile(temporaryPath, 'abandoned encrypted upload', { mode: 0o600 })
+    ]);
+    const old = new Date(Date.now() - 2 * 60 * 60 * 1000);
+    await Promise.all([utimes(referencedPath, old, old), utimes(orphanPath, old, old), utimes(temporaryPath, old, old)]);
+
+    const result = await sweepIdentityL3OrphanObjects({
+      root,
+      referencedObjectKeys: [referencedKey],
+      olderThanMs: 60 * 60 * 1000,
+      now: Date.now() + 2 * 60 * 60 * 1000
+    });
+    assert.equal(result.deletedCount, 2);
+    assert.deepEqual(await readdir(root), [referencedKey]);
+  });
+});
+
+test('L3 orphan sweep does not delete a recently published UUID object with an old mtime', async () => {
+  await withStorage(async root => {
+    const objectKey = '123e4567-e89b-42d3-a456-426614174004';
+    const temporaryPath = path.join(root, '.tmp-' + objectKey);
+    const publishedPath = path.join(root, objectKey);
+    await writeFile(temporaryPath, 'slow upload published after long transfer', { mode: 0o600 });
+    const old = new Date(Date.now() - 2 * 60 * 60 * 1000);
+    await utimes(temporaryPath, old, old);
+    await rename(temporaryPath, publishedPath);
+
+    const result = await sweepIdentityL3OrphanObjects({
+      root,
+      referencedObjectKeys: [],
+      olderThanMs: 60 * 60 * 1000,
+      now: Date.now()
+    });
+    assert.equal(result.deletedCount, 0);
+    assert.deepEqual(await readdir(root), [objectKey]);
+  });
+});
+
 test('L3 storage validates keys and never accepts caller-controlled object paths', async () => {
   assert.throws(() => parseIdentityL3EncryptionKey('not-a-key'),
     error => error instanceof IdentityL3StorageError && error.code === 'l3_storage_key_invalid');
@@ -359,5 +476,63 @@ test('L3 storage refuses a symlink substituted for a stored object', async () =>
       error => error instanceof IdentityL3StorageError &&
         error.code === 'l3_storage_object_invalid'
     );
+  });
+});
+
+
+test('L3 orphan sweep preserves a hardlinked object instead of reporting physical deletion', async () => {
+  await withStorage(async root => {
+    const objectKey = '123e4567-e89b-42d3-a456-426614174005';
+    const objectPath = path.join(root, objectKey);
+    const aliasPath = path.join(root, 'operator-hardlink-alias');
+    await writeFile(objectPath, 'private L3 object', { mode: 0o600 });
+    const old = new Date(Date.now() - 2 * 60 * 60 * 1000);
+    await utimes(objectPath, old, old);
+    await link(objectPath, aliasPath);
+
+    const result = await sweepIdentityL3OrphanObjects({
+      root,
+      referencedObjectKeys: [],
+      olderThanMs: 60 * 60 * 1000,
+      now: Date.now() + 2 * 60 * 60 * 1000
+    });
+    assert.equal(result.deletedCount, 0);
+    assert.deepEqual((await readdir(root)).sort(), [aliasPath.split(path.sep).at(-1), objectKey].sort());
+    assert.equal((await readFile(objectPath, 'utf8')), 'private L3 object');
+  });
+});
+
+
+test('L3 purge refuses to unlink an object with a hardlink alias', async () => {
+  await withStorage(async root => {
+    const objectKey = '123e4567-e89b-42d3-a456-426614174006';
+    const objectPath = path.join(root, objectKey);
+    const aliasPath = path.join(root, 'operator-hardlink-alias');
+    await writeFile(objectPath, 'encrypted L3 identity media', { mode: 0o600 });
+    await link(objectPath, aliasPath);
+
+    await assert.rejects(
+      deleteIdentityL3Object({ objectKey, root }),
+      error => error instanceof IdentityL3StorageError && error.code === 'l3_storage_object_hardlinked'
+    );
+    assert.equal((await readFile(objectPath, 'utf8')), 'encrypted L3 identity media');
+    assert.equal((await readdir(root)).length, 2);
+  });
+});
+
+
+test('L3 startup scratch cleanup refuses to erase a hardlinked plaintext file', async () => {
+  await withStorage(async root => {
+    const plaintextPath = path.join(root, '.decrypt-123e4567-e89b-42d3-a456-426614174007');
+    const aliasPath = path.join(root, 'plaintext-alias');
+    await writeFile(plaintextPath, 'decrypted private identity media', { mode: 0o600 });
+    await link(plaintextPath, aliasPath);
+
+    await assert.rejects(
+      clearIdentityL3TemporaryFiles({ root }),
+      error => error instanceof IdentityL3StorageError && error.code === 'l3_storage_object_hardlinked'
+    );
+    assert.equal((await readFile(plaintextPath, 'utf8')), 'decrypted private identity media');
+    assert.equal((await readdir(root)).length, 2);
   });
 });

@@ -207,7 +207,7 @@ test('L3 consent withdrawal requires durable ACK before touching consent or medi
   assert.ok(route.includes('granted_at::text AS granted_at'));
   assert.ok(route.includes('withdrawn_at::text AS withdrawn_at'));
   assert.ok(route.includes('apply: transactionClient => applyWithdrawal(transactionClient, expectedConsent, wasActive)'));
-  assert.ok(route.includes('applyDuplicate: transactionClient => applyWithdrawal(transactionClient, expectedConsent, false)'));
+  assert.ok(route.includes('const lifecycleGeneration = expectedConsent'));
   assert.ok(route.includes('current.granted_at === expectedConsent.granted_at'));
   assert.ok(route.includes('current.withdrawn_at === expectedConsent.withdrawn_at'));
   assert.ok(route.includes('FOR UPDATE'), 'the exact consent lifecycle must be rechecked under lock');
@@ -215,4 +215,40 @@ test('L3 consent withdrawal requires durable ACK before touching consent or medi
   assert.ok(route.includes('UPDATE identity_l3_submissions'));
   assert.ok(route.includes('identity_l3_media_purge_jobs'));
   assert.ok(route.includes('INSERT INTO identity_l3_consent_events'));
+});
+
+test('L3 upload retains its published encrypted object when COMMIT outcome is ambiguous', () => {
+  const source = readFileSync(new URL('./index.js', import.meta.url), 'utf8');
+  const start = source.indexOf("app.post('/api/identity/l3/upload',");
+  const end = source.indexOf("app.get('/api/identity/l3/consent'", start);
+  assert.ok(start >= 0 && end > start, 'L3 upload route boundaries must exist');
+  const route = source.slice(start, end);
+  const catchIndex = route.indexOf('} catch (error) {');
+  assert.ok(catchIndex >= 0, 'L3 upload route must have an explicit failure path');
+  const failurePath = route.slice(catchIndex);
+
+  assert.ok(route.includes('committed = true;'), 'the response path must mark a confirmed commit');
+  assert.ok(failurePath.includes('if (storedObject && !committed)'), 'unconfirmed writes must be retained');
+  assert.match(failurePath, /Never unlink here/);
+  assert.match(failurePath, /orphan sweeper waits its age grace period/);
+  assert.equal(
+    /\b(?:unlink|deleteIdentityL3Object)\s*\(/.test(failurePath),
+    false,
+    'the upload failure path must never delete an object after an ambiguous COMMIT'
+  );
+});
+
+
+test('L3 upload holds the shared orphan-sweep barrier through publication and database commit', () => {
+  const source = readFileSync(new URL('./index.js', import.meta.url), 'utf8');
+  const start = source.indexOf("app.post('/api/identity/l3/upload',");
+  const end = source.indexOf("app.get('/api/identity/l3/consent'", start);
+  assert.ok(start >= 0 && end > start, 'L3 upload route boundaries must exist');
+  const route = source.slice(start, end);
+  const barrier = route.indexOf('pg_advisory_xact_lock_shared(hashtext(\'identity-l3-orphan-sweep\'))');
+  const consume = route.indexOf('consumeIdentityL3UploadCapability');
+  const publish = route.indexOf('storeIdentityL3Stream');
+  const reference = route.indexOf('UPDATE identity_l3_submissions');
+  assert.ok(barrier >= 0 && consume > barrier && publish > consume && reference > publish,
+    'shared transaction barrier must be acquired before token consumption/publication and held through reference write');
 });

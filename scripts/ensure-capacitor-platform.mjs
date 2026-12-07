@@ -2,6 +2,7 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { join } from 'node:path';
 import { generateNativeAppIcons } from './generate-native-app-icons.mjs';
+import { ensureIosLocalNetworking } from './capacitor-mobile-dev-network.mjs';
 import { mergeAssociatedDomainsEntitlements } from './capacitor-entitlements.mjs';
 import { ensureAndroidRecordAudioPermission, ensureIosMicrophoneUsageDescription, ensureIosFilesystemPrivacyManifest, createEmptyIosPrivacyManifest, ensureIosPrivacyManifestXcodeResource } from './capacitor-audio-permissions.mjs';
 
@@ -121,7 +122,11 @@ function configureIosMicrophonePermission() {
   const appDirectory = join('ios', 'App', 'App');
   const plistPath = join(appDirectory, 'Info.plist');
   const current = readFileSync(plistPath, 'utf8');
-  const updated = ensureIosMicrophoneUsageDescription(current);
+  const withMicrophone = ensureIosMicrophoneUsageDescription(current);
+  const updated = ensureIosLocalNetworking(
+    withMicrophone,
+    process.env.VOW_ALLOW_INSECURE_MOBILE_DEV === 'true'
+  );
   if (updated !== current) writeFileSync(plistPath, updated);
 
   const privacyManifestPath = join(appDirectory, 'PrivacyInfo.xcprivacy');

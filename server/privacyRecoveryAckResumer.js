@@ -142,5 +142,19 @@ export async function resumePendingPrivacyRecoveryLedgerAcks({
     }
   }
 
+  // Keep acknowledged operations visible: this worker deliberately repairs
+  // Ledger delivery only, so these rows require a domain-specific reconciler
+  // or an authenticated retry. Expose a count without leaking subject/resource
+  // identifiers or pretending that ACK means the domain mutation was applied.
+  const outstanding = await withPooledTransaction(pool, async client => {
+    const result = await client.query(
+      `SELECT COUNT(*)::int AS acknowledged_awaiting_apply
+         FROM privacy_recovery_operations
+        WHERE status = 'acknowledged'`
+    );
+    return Number(result.rows[0]?.acknowledged_awaiting_apply || 0);
+  });
+  summary.acknowledgedAwaitingApply = outstanding;
+
   return summary;
 }

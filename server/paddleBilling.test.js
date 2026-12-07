@@ -1,8 +1,60 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
-import { normalizePaddleEvent, isPaddleSubscriptionEntitled, isPremiumEntitlementActive, isPremiumCheckoutBlocked } from './paddleBilling.js';
+import { normalizePaddleEvent, isPaddleSubscriptionEntitled, isPremiumEntitlementActive, isPremiumCheckoutBlocked, isPaddleFixedTermPurchaseTimestamp, isUnresolvedTimedPremiumWithoutProvider, getPaddlePrice } from './paddleBilling.js';
 import './financialModerationEvidence.integration.test.js';
+
+test('annual Paddle price must be verified as a one-time price before checkout', async () => {
+  const optionsSeen = [];
+  const price = await getPaddlePrice({
+    apiKey: 'sandbox_test_key',
+    environment: 'sandbox',
+    priceId: 'pri_vowannual',
+    fetchImpl: async (url, options) => {
+      optionsSeen.push({ url, options });
+      return {
+        ok: true,
+        async json() {
+          return { data: { id: 'pri_vowannual', status: 'active', billing_cycle: null } };
+        }
+      };
+    }
+  });
+  assert.deepEqual(price, { id: 'pri_vowannual', billingCycle: null });
+  assert.equal(optionsSeen[0].url, 'https://sandbox-api.paddle.com/prices/pri_vowannual');
+  assert.equal(optionsSeen[0].options.redirect, 'error');
+  const recurring = await getPaddlePrice({
+    apiKey: 'sandbox_test_key',
+    environment: 'sandbox',
+    priceId: 'pri_vowrecurringannual',
+    fetchImpl: async () => ({
+      ok: true,
+      async json() {
+        return { data: { id: 'pri_vowrecurringannual', status: 'active', billing_cycle: { interval: 'year', frequency: 1 } } };
+      }
+    })
+  });
+  assert.notEqual(recurring.billingCycle, null,
+    'a recurring annual price must not be treated as the non-renewing 12-month product');
+  await assert.rejects(getPaddlePrice({
+    apiKey: 'sandbox_test_key',
+    environment: 'sandbox',
+    priceId: 'pri_vowarchived',
+    fetchImpl: async () => ({
+      ok: true,
+      async json() {
+        return { data: { id: 'pri_vowarchived', status: 'archived', billing_cycle: null } };
+      }
+    })
+  }), /paddle_price_lookup_unconfirmed/);
+});
+
+test('fixed-term provider timestamps cannot start more than five minutes in the future', () => {
+  const now = Date.parse('2026-12-04T12:00:00.000Z');
+  assert.equal(isPaddleFixedTermPurchaseTimestamp('2026-12-04T12:05:00Z', now), true);
+  assert.equal(isPaddleFixedTermPurchaseTimestamp('2026-12-04T12:05:01Z', now), false);
+  assert.equal(isPaddleFixedTermPurchaseTimestamp('not-a-timestamp', now), false);
+});
 
 test('normalizes Paddle webhook snake_case and SDK camelCase envelopes', () => {
   assert.deepEqual(normalizePaddleEvent({ event_id: 'evt_1', event_type: 'subscription.updated', data: {} }), {
@@ -13,9 +65,48 @@ test('normalizes Paddle webhook snake_case and SDK camelCase envelopes', () => {
 });
 
 
+test('account deletion permits verified nonrenewing terms but blocks unknown timed Premium', () => {
+  const now = Date.parse('2026-12-04T12:00:00Z');
+  const futureTerm = '2027-11-05T12:00:00Z';
+  assert.equal(isUnresolvedTimedPremiumWithoutProvider({
+    premiumUntil: futureTerm,
+    hasActiveFixedTermEntitlement: true,
+    now
+  }), false, 'a provider-backed one-time term has no renewal to reconcile');
+  assert.equal(isUnresolvedTimedPremiumWithoutProvider({
+    premiumUntil: futureTerm,
+    hasActiveFixedTermEntitlement: false,
+    now
+  }), true, 'an unexplained future entitlement without a provider ID must remain blocked');
+  assert.equal(isUnresolvedTimedPremiumWithoutProvider({
+    premiumUntil: futureTerm,
+    hasActiveFixedTermEntitlement: false,
+    subscriptionId: 'sub_canceled',
+    now
+  }), false, 'a known subscription identity is handled by the separate cancellation/status guard');
+  assert.equal(isUnresolvedTimedPremiumWithoutProvider({
+    premiumUntil: 'invalid-date',
+    hasActiveFixedTermEntitlement: false,
+    now
+  }), true, 'corrupt timed entitlement data must fail closed');
+  assert.equal(isUnresolvedTimedPremiumWithoutProvider({
+    premiumUntil: null,
+    hasActiveFixedTermEntitlement: false,
+    now: Number.NaN
+  }), false, 'an absent Premium projection does not become unresolved because the billing clock is invalid');
+});
+
+test('account deletion checks fixed-term provenance before and after the ACK boundary', async () => {
+  const api = await readFile(new URL('./index.js', import.meta.url), 'utf8');
+  assert.equal((api.match(/AS has_active_fixed_term_entitlement/g) || []).length, 2,
+    'fixed-term provenance must be checked during preflight and again in the destructive transaction');
+  assert.equal(api.split('isUnresolvedTimedPremiumWithoutProvider(').length - 1, 2,
+    'both deletion checks must use the same fail-closed Premium rule');
+});
+
 test('active Premium and corrupt entitlement data block duplicate checkout', () => {
   const now = Date.parse('2026-10-30T18:00:00Z');
-  assert.equal(isPremiumEntitlementActive({ premium_lifetime: true }, now), true);
+  assert.equal(isPremiumEntitlementActive({ premium_lifetime: true }, now), false, 'legacy lifetime flags no longer grant access');
   assert.equal(isPremiumEntitlementActive({ premium_until: new Date('2026-11-01T00:00:00Z') }, now), true);
   assert.equal(isPremiumEntitlementActive({ premium_until: '2026-11-01T00:00:00Z' }, now), true);
   assert.equal(isPremiumEntitlementActive({ premium_until: '2026-10-01T00:00:00Z' }, now), false);
@@ -31,6 +122,8 @@ test('checkout stays blocked while a non-terminal Paddle subscription is unresol
   assert.equal(isPremiumCheckoutBlocked({ premium_until: null, paddle_subscription_id: 'sub_canceled', paddle_subscription_status: 'canceled' }, now), false);
   assert.equal(isPremiumCheckoutBlocked({ premium_until: null, paddle_subscription_id: 'sub_completed', paddle_subscription_status: 'completed' }, now), false);
   assert.equal(isPremiumCheckoutBlocked({ premium_until: null, paddle_subscription_id: null }, now), false);
+  assert.equal(isPremiumCheckoutBlocked({ premium_until: null, premium_lifetime: true }, now), true,
+    'legacy lifetime state blocks a duplicate charge while it is converted, but does not grant access');
   assert.equal(isPremiumCheckoutBlocked({ premium_until: null, paddle_subscription_id: null, paddle_subscription_status: 'active' }, now), true,
     'a non-terminal subscription status without its provider ID must fail closed');
   assert.equal(isPremiumCheckoutBlocked({ premium_until: null, paddle_subscription_id: null, paddle_subscription_status: 'past_due' }, now), true);
@@ -177,7 +270,7 @@ test('subscription updates compare source timestamps and do not bypass ordering 
   assert.equal(update.params[8], false, 'ordinary updates must not replace an established subscription ID');
   assert.equal(update.params[9], false, 'ordinary updates must not win equal-timestamp ties against a cancellation');
   assert.match(update.sql, /paddle_customer_id IS NULL OR paddle_customer_id = \$2/);
-  assert.match(update.sql, /premium_lifetime IS NOT TRUE/, 'subscription webhooks must not overwrite lifetime Premium');
+  assert.match(update.sql, /premium_lifetime = FALSE/, 'subscription webhooks must clear the legacy lifetime projection');
   assert.match(update.sql, /users\.status = 'active'/, 'subscription webhooks must not revive deleted accounts');
   assert.equal(update.params[7], '2026-10-24T20:00:00Z');
 });
@@ -318,7 +411,7 @@ test('subscription lifecycle only grants Premium for explicitly configured Vow r
   process.env.PADDLE_PRICE_ID_1MONTH = 'pri_vowmonthly';
   process.env.PADDLE_PRICE_ID_3MONTHS = 'pri_vowquarterly';
 
-  async function runSubscription(priceId, eventId) {
+  async function runSubscription(priceId, eventId, status = 'active') {
     const queries = [];
     const client = {
       async query(sql, params) {
@@ -334,7 +427,7 @@ test('subscription lifecycle only grants Premium for explicitly configured Vow r
       occurredAt: '2026-10-25T20:00:00Z',
       data: {
         id: 'sub_' + eventId.replace(/[^A-Za-z0-9]/g, ''),
-        status: 'active',
+        status,
         currentBillingPeriod: { endsAt: '2027-01-01T00:00:00Z' },
         items: [{ price: { id: priceId } }]
       }
@@ -346,6 +439,16 @@ test('subscription lifecycle only grants Premium for explicitly configured Vow r
     const approvedUpdate = await runSubscription('pri_vowmonthly', 'evt_vow_price');
     assert.ok(approvedUpdate, 'expected the approved subscription update');
     assert.equal(approvedUpdate.params[5], true, 'configured Vow recurring price should grant active Premium');
+    assert.ok(approvedUpdate.sql.includes('FROM paddle_fixed_term_entitlements AS term'));
+    assert.ok(approvedUpdate.sql.includes('WHERE term.user_id = users.id'));
+    assert.ok(approvedUpdate.sql.includes("term.expires_at > statement_timestamp()"),
+      'an inactive recurring subscription must fall back to any still-active fixed-term purchase');
+
+    const canceledUpdate = await runSubscription('pri_vowmonthly', 'evt_vow_canceled', 'canceled');
+    assert.ok(canceledUpdate, 'expected the cancellation lifecycle update');
+    assert.equal(canceledUpdate.params[5], false);
+    assert.equal(canceledUpdate.params[6], null,
+      'a canceled subscription itself must not provide an active billing period');
 
     const unrelatedUpdate = await runSubscription('pri_other_product', 'evt_other_price');
     assert.ok(unrelatedUpdate, 'expected the unrelated subscription update');
@@ -368,7 +471,7 @@ test('subscription lifecycle only grants Premium for explicitly configured Vow r
   }
 });
 
-test('grants lifetime Premium only for a verified matching transaction price', async () => {
+test('converts a legacy lifetime checkout into a verified one-year fixed term', async () => {
   const { processPaddleEvent } = await import('./paddleBilling.js');
   const originalPriceId = process.env.PADDLE_PRICE_ID_LIFETIME;
   process.env.PADDLE_PRICE_ID_LIFETIME = 'pri_lifetime_test';
@@ -376,7 +479,13 @@ test('grants lifetime Premium only for a verified matching transaction price', a
   const client = {
     async query(sql, params) {
       queries.push({ sql: String(sql), params });
+      if (String(sql).includes('SELECT DISTINCT user_id')) {
+        return { rowCount: 1, rows: [{ user_id: '00000000-0000-4000-8000-000000000001' }] };
+      }
       if (String(sql).includes('INSERT INTO paddle_webhook_events')) return { rowCount: 1, rows: [{ event_id: 'evt_lifetime' }] };
+      if (String(sql).includes('INSERT INTO paddle_fixed_term_entitlements')) {
+        return { rowCount: 1, rows: [{ expires_at: '2027-11-05T12:00:00.000Z', status: 'active' }] };
+      }
       return { rowCount: 1, rows: [] };
     },
     release() {}
@@ -394,12 +503,15 @@ test('grants lifetime Premium only for a verified matching transaction price', a
       }
     });
     assert.equal(result.handled, true);
-    const update = queries.find(query => query.sql.includes('premium_lifetime = TRUE'));
-    assert.ok(update, 'expected the lifetime entitlement update');
-    assert.equal(update.params[2], 'pri_lifetime_test');
-    assert.match(update.sql, /users\.status = 'active'/, 'lifetime transactions must not revive deleted accounts');
-    assert.match(update.sql, /paddle_subscription_id IS NULL OR lower\(paddle_subscription_status\) IN \('canceled', 'completed'\)/,
-      'lifetime Premium must not detach an active subscription before cancellation/reconciliation');
+    const update = queries.find(query => query.sql.includes('INSERT INTO paddle_fixed_term_entitlements'));
+    assert.ok(update, 'expected the legacy purchase to become a fixed-term entitlement');
+    assert.deepEqual(update.params, [
+      'txn_0123456789abcdef01234567',
+      '00000000-0000-4000-8000-000000000001',
+      'lifetime',
+      '2026-11-05T12:00:00Z'
+    ]);
+    assert.match(update.sql, /INTERVAL '1 year'/, 'legacy lifetime transactions must expire within one year');
     const attemptClaim = queries.find(query =>
       query.sql.includes('SET transaction_id = $1, status = \'completed\'') &&
       query.sql.includes('status IN (\'creating\', \'pending\', \'completed\', \'reconciliation_required\')')
@@ -426,6 +538,84 @@ test('grants lifetime Premium only for a verified matching transaction price', a
     else process.env.PADDLE_PRICE_ID_LIFETIME = originalPriceId;
   }
 });
+
+test('grants a verified 12-month one-time purchase as a fixed-term entitlement', async () => {
+  const { processPaddleEvent } = await import('./paddleBilling.js');
+  const originalPriceId = process.env.PADDLE_PRICE_ID_12MONTHS;
+  process.env.PADDLE_PRICE_ID_12MONTHS = 'pri_12months_test';
+  const queries = [];
+  const client = {
+    async query(sql, params) {
+      queries.push({ sql: String(sql), params });
+      if (String(sql).includes('SELECT DISTINCT user_id')) {
+        return { rowCount: 1, rows: [{ user_id: '00000000-0000-4000-8000-000000000001' }] };
+      }
+      if (String(sql).includes('INSERT INTO paddle_webhook_events')) return { rowCount: 1, rows: [{ event_id: 'evt_12months' }] };
+      if (String(sql).includes('INSERT INTO paddle_fixed_term_entitlements')) {
+        return { rowCount: 1, rows: [{ expires_at: '2027-11-05T12:00:00.000Z', status: 'active' }] };
+      }
+      return { rowCount: 1, rows: [] };
+    },
+    release() {}
+  };
+  try {
+    const pool = { async connect() { return client; } };
+    const result = await processPaddleEvent(pool, {
+      eventId: 'evt_12months',
+      eventType: 'transaction.completed',
+      occurredAt: '2026-11-05T12:00:00Z',
+      data: {
+        id: 'txn_0123456789abcdef01234567',
+        customData: { userId: '00000000-0000-4000-8000-000000000001', plan: '12months', checkoutAttemptId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa' },
+        items: [{ price: { id: 'pri_12months_test' } }]
+      }
+    });
+    assert.equal(result.handled, true);
+    const update = queries.find(query => query.sql.includes('INSERT INTO paddle_fixed_term_entitlements'));
+    assert.ok(update, 'expected the annual purchase to become a fixed-term entitlement');
+    assert.deepEqual(update.params, [
+      'txn_0123456789abcdef01234567',
+      '00000000-0000-4000-8000-000000000001',
+      '12months',
+      '2026-11-05T12:00:00Z'
+    ]);
+    assert.match(update.sql, /INTERVAL '1 year'/, '12-month purchases must expire within one year');
+    const premiumProjection = queries.find(query =>
+      query.sql.includes('UPDATE users SET') && query.sql.includes('premium_until = (')
+    );
+    assert.ok(premiumProjection, 'expected the access projection to be recomputed from fixed-term evidence');
+    assert.ok(premiumProjection.sql.includes('SELECT MAX(expires_at)'));
+    assert.ok(premiumProjection.sql.includes('FROM paddle_fixed_term_entitlements'));
+    assert.ok(premiumProjection.sql.includes('expires_at > statement_timestamp()'));
+    assert.doesNotMatch(premiumProjection.sql, /GREATEST/);
+    assert.deepEqual(premiumProjection.params, ['00000000-0000-4000-8000-000000000001']);
+    const attemptClaim = queries.find(query =>
+      query.sql.includes('SET transaction_id = $1, status = \'completed\'') &&
+      query.sql.includes('status IN (\'creating\', \'pending\', \'completed\', \'reconciliation_required\')')
+    );
+    assert.ok(attemptClaim, 'expected the verified transaction to claim a durable checkout attempt');
+    assert.deepEqual(attemptClaim.params, [
+      'txn_0123456789abcdef01234567',
+      '00000000-0000-4000-8000-000000000001',
+      '12months',
+      'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'
+    ]);
+    const attemptUpdate = queries.find(query =>
+      query.sql.includes('WHERE transaction_id = $1 AND user_id = $3')
+    );
+    assert.ok(attemptUpdate, 'expected the completed 12-month checkout attempt to be settled');
+    assert.deepEqual(attemptUpdate.params, [
+      'txn_0123456789abcdef01234567',
+      'linked',
+      '00000000-0000-4000-8000-000000000001',
+      'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'
+    ]);
+  } finally {
+    if (originalPriceId === undefined) delete process.env.PADDLE_PRICE_ID_12MONTHS;
+    else process.env.PADDLE_PRICE_ID_12MONTHS = originalPriceId;
+  }
+});
+
 
 test('does not grant lifetime Premium when no matching durable checkout attempt exists', async () => {
   const { processPaddleEvent } = await import('./paddleBilling.js');
@@ -2030,8 +2220,10 @@ test('Paddle webhook destroys a pooled client when transaction rollback fails', 
     error => error === originalError
   );
   assert.equal(releaseCount, 1);
-  assert.equal(releasedWith, rollbackError);
-  assert.deepEqual(queries.slice(-2), ['SAVEPOINT paddle_event_effects', 'ROLLBACK']);
+  assert.ok(releasedWith instanceof Error);
+  assert.equal(releasedWith.message, 'discard pooled client after transaction failure');
+  assert.deepEqual(queries.slice(-1), ['SAVEPOINT paddle_event_effects'],
+    'an unsynchronized client is destroyed rather than sent another rollback command');
 });
 
 test('Paddle webhook rolls back the outer transaction if identity-conflict reconciliation fails', async () => {
@@ -2041,6 +2233,7 @@ test('Paddle webhook rolls back the outer transaction if identity-conflict recon
   const reconciliationError = new Error('reconciliation write failed');
   const queries = [];
   let releaseCount = 0;
+  let releasedWith;
   const client = {
     async query(sql) {
       const statement = String(sql);
@@ -2058,7 +2251,7 @@ test('Paddle webhook rolls back the outer transaction if identity-conflict recon
       }
       return { rowCount: 1, rows: [] };
     },
-    release() { releaseCount += 1; }
+    release(error) { releaseCount += 1; releasedWith = error; }
   };
 
   try {
@@ -2086,12 +2279,15 @@ test('Paddle webhook rolls back the outer transaction if identity-conflict recon
   }
 
   assert.ok(queries.includes('ROLLBACK TO SAVEPOINT paddle_event_effects'));
-  assert.ok(queries.includes('ROLLBACK'), 'the outer transaction must be rolled back after reconciliation failure');
+  assert.equal(queries.includes('ROLLBACK'), false,
+    'the outer transaction is aborted by destroying the client after reconciliation failure');
   assert.equal(releaseCount, 1);
+  assert.ok(releasedWith instanceof Error);
+  assert.equal(releasedWith.message, 'discard pooled client after transaction failure');
 });
 
 
-test('Paddle checkout route reuses its checked-out client instead of querying the pool recursively', async () => {
+test('Paddle checkout route marks durable-attempt reconciliation before an ambiguous COMMIT and releases the client during provider I/O', async () => {
   const source = await readFile(new URL('./index.js', import.meta.url), 'utf8');
   const start = source.indexOf("app.post('/api/paddle/checkout'");
   const end = source.indexOf("app.post('/api/paddle/checkout", start + 10);
@@ -2103,14 +2299,24 @@ test('Paddle checkout route reuses its checked-out client instead of querying th
   assert.ok(route.includes('await client.query('),
     'checkout attempt persistence must use the checked-out client');
 
-  const committed = route.indexOf("await client.query('COMMIT');\n    attemptStarted = true;");
-  const released = route.indexOf('client.release();\n    client = null;', committed);
+  const attemptMarked = route.indexOf('attemptStarted = true;');
+  const commit = route.indexOf("await client.query('COMMIT');", attemptMarked);
+  const released = route.indexOf('client.release();\n    client = null;', commit);
   const providerRequest = route.indexOf("await fetch('https://sandbox-api.paddle.com/transactions'", released);
   const responseParsed = route.indexOf('const payload = await response.json()', providerRequest);
   const reconnected = route.indexOf('client = await pool.connect()', responseParsed);
-  assert.ok(committed >= 0 && released > committed && providerRequest > released &&
+  assert.ok(attemptMarked >= 0 && commit > attemptMarked,
+    'mark the attempt before COMMIT so a lost response triggers durable reconciliation');
+  assert.ok(released > commit && providerRequest > released &&
     responseParsed > providerRequest && reconnected > responseParsed,
     'the database connection must be released during the external Paddle request and reacquired only to persist its result');
+  assert.match(route, /if \(attemptStarted\) \{[\s\S]*?status = CASE WHEN \$4::boolean THEN 'reconciliation_required' ELSE 'canceled' END/,
+    'an ambiguous initial COMMIT must be reconciled only if the external provider request may have started');
+  assert.match(route, /let providerRequestStarted = false/);
+  assert.match(route, /providerRequestStarted = true;[\s\S]*?await fetch\('https:\/\/sandbox-api\.paddle\.com\/transactions'/,
+    'distinguish a durable attempt whose provider request was never sent');
+  assert.match(route, /status = CASE WHEN \$4::boolean THEN 'reconciliation_required' ELSE 'canceled' END/,
+    'a pre-provider ambiguous COMMIT can be safely canceled, while a sent request must be reconciled');
 });
 
 test('Paddle checkout reconciles a provider transaction when the account becomes inactive before response persistence', async () => {
@@ -2134,7 +2340,7 @@ test('Paddle checkout reconciles a provider transaction when the account becomes
   assert.ok(payloadParsed >= 0 && providerIdCaptured > payloadParsed && databaseReconnected > providerIdCaptured,
     'capture the validated provider transaction ID before attempting to reconnect to PostgreSQL');
   assert.match(route, /SET transaction_id = COALESCE\(transaction_id, \$3\)/);
-  assert.match(route, /providerTransactionId\]/);
+  assert.match(route, /providerTransactionId, providerRequestStarted\]/);
 });
 
 test('completed Paddle transactions recover account ownership from archived checkout attempts', async () => {
@@ -2772,14 +2978,14 @@ test('transaction.completed acquires the users table lock before transaction evi
       query.statement.includes('INSERT INTO paddle_transaction_events')
     );
     const userUpdateIndex = queries.findIndex(query =>
-      query.statement.includes('UPDATE users SET') && query.statement.includes('premium_lifetime = TRUE')
+      query.statement.includes('INSERT INTO paddle_fixed_term_entitlements')
     );
     assert.ok(usersTableLockIndex >= 0,
       'transaction.completed must acquire the users table lock before inserting provider evidence');
     assert.ok(ledgerIndex > usersTableLockIndex,
       'transaction evidence must follow the users table lock used by migration 183');
     assert.ok(userUpdateIndex > ledgerIndex,
-      'the completion handler still performs its entitlement update after durable transaction evidence');
+      'the fixed-term entitlement must be inserted after durable transaction evidence');
   } finally {
     if (originalLifetimePriceId === undefined) delete process.env.PADDLE_PRICE_ID_LIFETIME;
     else process.env.PADDLE_PRICE_ID_LIFETIME = originalLifetimePriceId;
@@ -3260,4 +3466,125 @@ test('manual Paddle reconciliation requires later refund-scope evidence only whe
     'a refund with a known full/partial scope must not be blocked waiting for a duplicate provider event');
   assert.match(indexSource, /refund_scope_requires_provider_verified_reconciliation/,
     'unknown refund scope must remain blocked until later verified provider evidence exists');
+});
+
+
+test('Google sign-in destroys the transaction client after an ambiguous COMMIT', async () => {
+  const source = await readFile(new URL('./index.js', import.meta.url), 'utf8');
+  const start = source.indexOf("app.post('/api/auth/google'");
+  const end = source.indexOf("app.post('/api/auth/register'", start + 10);
+  assert.ok(start >= 0 && end > start, 'expected a bounded Google sign-in route');
+  const route = source.slice(start, end);
+  const catchStart = route.lastIndexOf('} catch (error) {');
+  const finallyStart = route.indexOf('} finally {', catchStart);
+  assert.ok(catchStart >= 0 && finallyStart > catchStart);
+  const errorPath = route.slice(catchStart, finallyStart);
+  assert.match(errorPath, /client\.release\(error\);\s*client = null;/,
+    'transaction failures must destroy the client even if a following ROLLBACK could succeed as a no-op');
+  assert.doesNotMatch(errorPath, /query\(['"]ROLLBACK['"]\)/,
+    'do not infer that the transaction aborted from a successful ROLLBACK after a failed COMMIT');
+});
+
+test('Premium policy migration converts legacy lifetime purchases to immutable one-year terms', async () => {
+  const migration = await readFile(
+    new URL('./migrations/282_replace_lifetime_premium_with_one_year_terms.sql', import.meta.url),
+    'utf8'
+  );
+  assert.match(migration, /CREATE TABLE paddle_fixed_term_entitlements/);
+  assert.match(migration, /expires_at <= starts_at \+ INTERVAL '1 year'/);
+  assert.match(migration, /expires_at <= created_at \+ INTERVAL '1 year'/,
+    'provider clock skew must not extend the term beyond one year from server receipt');
+  assert.match(migration, /legacy\.status = 'active'/);
+  assert.match(migration, /event\.occurred_at/);
+  assert.match(migration, /SET premium_lifetime = FALSE/);
+  assert.match(migration, /revoke_reason = 'max_duration_policy'/);
+  assert.match(migration, /paddle_fixed_term_entitlements_owner_evidence_guard/);
+  assert.match(migration, /REVOKE DELETE, TRUNCATE, REFERENCES, TRIGGER/,
+    'the runtime role must not be able to delete or weaken fixed-term evidence');
+});
+
+test('Paddle checkout exposes a non-renewing 12-month plan and rejects lifetime purchases', async () => {
+  const source = await readFile(new URL('./index.js', import.meta.url), 'utf8');
+  const checkoutStart = source.indexOf("app.post('/api/paddle/checkout'");
+  const checkoutEnd = source.indexOf("\napp.", checkoutStart + 10);
+  assert.ok(checkoutStart >= 0 && checkoutEnd > checkoutStart);
+  const checkout = source.slice(checkoutStart, checkoutEnd);
+  assert.match(checkout, /'12months': process\.env\.PADDLE_PRICE_ID_12MONTHS/);
+  assert.match(checkout, /providerPrice\.billingCycle !== null/,
+    'the server must reject an annual recurring price before creating a checkout attempt');
+  assert.doesNotMatch(checkout, /PADDLE_PRICE_ID_LIFETIME|lifetime:/);
+  const configStart = source.indexOf("app.get('/api/paddle/config'");
+  const configEnd = source.indexOf("\nconst photoStorageDir", configStart + 10);
+  const config = source.slice(configStart, configEnd);
+  assert.match(config, /id: '12months'.*billing: 'one-time'/);
+  assert.doesNotMatch(config, /id: 'lifetime'|PADDLE_PRICE_ID_LIFETIME/);
+  const [compose, envExample] = await Promise.all([
+    readFile(new URL('../compose.yaml', import.meta.url), 'utf8'),
+    readFile(new URL('../.env.example', import.meta.url), 'utf8')
+  ]);
+  assert.match(compose, /PADDLE_PRICE_ID_12MONTHS:/);
+  assert.match(envExample, /PADDLE_PRICE_ID_12MONTHS=/);
+  assert.doesNotMatch(envExample, /PADDLE_PRICE_ID_LIFETIME=/,
+    'the deprecated lifetime SKU must not be advertised for new configuration');
+});
+
+test('duplicate completion cannot restore a revoked 12-month entitlement', async () => {
+  const { processPaddleEvent } = await import('./paddleBilling.js');
+  const originalPriceId = process.env.PADDLE_PRICE_ID_12MONTHS;
+  process.env.PADDLE_PRICE_ID_12MONTHS = 'pri_12months_revoked_test';
+  const queries = [];
+  const client = {
+    async query(sql, params) {
+      const statement = String(sql);
+      queries.push({ sql: statement, params });
+      if (statement.includes('SELECT DISTINCT user_id')) {
+        return { rowCount: 1, rows: [{ user_id: '00000000-0000-4000-8000-000000000001' }] };
+      }
+      if (statement.includes('INSERT INTO paddle_webhook_events')) {
+        return { rowCount: 1, rows: [{ event_id: 'evt_12months_duplicate' }] };
+      }
+      if (statement.includes('INSERT INTO paddle_fixed_term_entitlements')) {
+        return { rowCount: 0, rows: [] };
+      }
+      if (statement.includes('SELECT expires_at, status FROM paddle_fixed_term_entitlements')) {
+        return { rowCount: 1, rows: [{ expires_at: '2027-11-05T12:00:00.000Z', status: 'revoked' }] };
+      }
+      return { rowCount: 1, rows: [] };
+    },
+    release() {}
+  };
+  try {
+    const result = await processPaddleEvent({ async connect() { return client; } }, {
+      eventId: 'evt_12months_duplicate',
+      eventType: 'transaction.completed',
+      occurredAt: '2026-11-05T12:00:00Z',
+      data: {
+        id: 'txn_0123456789abcdef01234567',
+        customData: {
+          userId: '00000000-0000-4000-8000-000000000001',
+          plan: '12months',
+          checkoutAttemptId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'
+        },
+        items: [{ price: { id: 'pri_12months_revoked_test' } }]
+      }
+    });
+    assert.equal(result.handled, true);
+    const premiumProjection = queries.find(query =>
+      query.sql.includes('UPDATE users SET') && query.sql.includes('premium_until = (')
+    );
+    assert.ok(premiumProjection,
+      'a duplicate for a revoked term must rebuild the projection instead of preserving a stale date');
+    assert.ok(premiumProjection.sql.includes('SELECT MAX(expires_at)'));
+    assert.ok(premiumProjection.sql.includes("status = 'active'"));
+    assert.ok(premiumProjection.sql.includes('expires_at > statement_timestamp()'));
+    assert.doesNotMatch(premiumProjection.sql, /GREATEST/);
+    assert.deepEqual(premiumProjection.params, ['00000000-0000-4000-8000-000000000001']);
+    const settled = queries.find(query =>
+      query.sql.includes('WHERE transaction_id = $1 AND user_id = $3')
+    );
+    assert.equal(settled.params[1], 'reconciliation_required');
+  } finally {
+    if (originalPriceId === undefined) delete process.env.PADDLE_PRICE_ID_12MONTHS;
+    else process.env.PADDLE_PRICE_ID_12MONTHS = originalPriceId;
+  }
 });

@@ -37,9 +37,9 @@ async function withClient(pool, callback) {
   try {
     return await callback(client);
   } catch (error) {
-    // A callback may have attempted ROLLBACK and swallowed a rollback failure.
-    // Destroy the connection on any failed transaction path rather than return
+    // Destroy the connection after any failed transaction path rather than return
     // a client whose PostgreSQL transaction/protocol state may be uncertain.
+    // In particular, COMMIT acknowledgement loss must never trigger ROLLBACK.
     releaseError = error;
     throw error;
   } finally {
@@ -49,6 +49,7 @@ async function withClient(pool, callback) {
 
 async function persistIntent(pool, operationId, payload) {
   return withClient(pool, async client => {
+    let commitAttempted = false;
     await client.query('BEGIN');
     try {
       const inserted = await client.query(
@@ -79,10 +80,11 @@ async function persistIntent(pool, operationId, payload) {
         if (!sameIdentity) throw new Error('privacy_recovery_operation_id_conflict');
         intent = existing.rows[0];
       }
+      commitAttempted = true;
       await client.query('COMMIT');
       return intent;
     } catch (error) {
-      await client.query('ROLLBACK').catch(() => {});
+      if (!commitAttempted) await client.query('ROLLBACK').catch(() => {});
       throw error;
     }
   });
@@ -97,11 +99,9 @@ async function persistIntent(pool, operationId, payload) {
  * this transaction; it must not perform external side effects.
  */
 export async function runAckGatedPrivacyRecoveryOperation({
-  pool, operationId, event, apply, applyDuplicate = null,
-  env = process.env, fetchImpl = globalThis.fetch, now = Date.now
+  pool, operationId, event, apply, env = process.env, fetchImpl = globalThis.fetch, now = Date.now
 }) {
-  if (!pool || typeof pool.connect !== 'function' || typeof apply !== 'function' ||
-      (applyDuplicate !== null && typeof applyDuplicate !== 'function')) {
+  if (!pool || typeof pool.connect !== 'function' || typeof apply !== 'function') {
     throw new TypeError('privacy_recovery_operation_dependencies_invalid');
   }
   assertUuid(operationId);
@@ -139,7 +139,8 @@ export async function runAckGatedPrivacyRecoveryOperation({
     // transaction fails, a resumer can continue from acknowledged without
     // depending on the remote service being available again.
     await withClient(pool, async client => {
-    await client.query('BEGIN');
+      let commitAttempted = false;
+      await client.query('BEGIN');
     try {
       const locked = await client.query(
         `SELECT status, ledger_sequence
@@ -162,9 +163,10 @@ export async function runAckGatedPrivacyRecoveryOperation({
       } else if (Number(operation.ledger_sequence) !== ledgerSequence) {
         throw new Error('privacy_recovery_operation_ack_sequence_conflict');
       }
+      commitAttempted = true;
       await client.query('COMMIT');
     } catch (error) {
-      await client.query('ROLLBACK').catch(() => {});
+      if (!commitAttempted) await client.query('ROLLBACK').catch(() => {});
       throw error;
     }
     });
@@ -173,6 +175,7 @@ export async function runAckGatedPrivacyRecoveryOperation({
   }
 
   return withClient(pool, async client => {
+    let commitAttempted = false;
     await client.query('BEGIN');
     try {
       const locked = await client.query(
@@ -185,20 +188,9 @@ export async function runAckGatedPrivacyRecoveryOperation({
       if (locked.rowCount !== 1) throw new Error('privacy_recovery_operation_intent_missing');
       const operation = locked.rows[0];
       if (operation.status === 'applied') {
-        // A caller may perform a narrowly scoped, retry-safe follow-up for
-        // obligations created by this already-ACKed lifecycle (for example,
-        // requeueing a failed physical purge). The durable ACK remains the
-        // authorization boundary; the callback still runs under this row lock
-        // and the same PostgreSQL transaction.
-        const result = applyDuplicate ? await applyDuplicate(client) : undefined;
+        commitAttempted = true;
         await client.query('COMMIT');
-        return {
-          operationId,
-          applied: true,
-          duplicate: true,
-          sequence: Number(operation.ledger_sequence),
-          ...(result === undefined ? {} : { result })
-        };
+        return { operationId, applied: true, duplicate: true, sequence: Number(operation.ledger_sequence) };
       }
       if (operation.status !== 'acknowledged') {
         throw new Error('privacy_recovery_operation_ack_required');
@@ -215,10 +207,11 @@ export async function runAckGatedPrivacyRecoveryOperation({
         [operationId]
       );
       if (applied.rowCount !== 1) throw new Error('privacy_recovery_operation_apply_state_conflict');
+      commitAttempted = true;
       await client.query('COMMIT');
       return { operationId, applied: true, duplicate: false, sequence: ledgerSequence, result };
     } catch (error) {
-      await client.query('ROLLBACK').catch(() => {});
+      if (!commitAttempted) await client.query('ROLLBACK').catch(() => {});
       throw error;
     }
   });
@@ -267,6 +260,7 @@ export async function runAckGatedPrivacyRecoveryBatch({
       sequence = acknowledgement.sequence;
 
       await withClient(pool, async client => {
+        let commitAttempted = false;
         await client.query('BEGIN');
         try {
           const locked = await client.query(
@@ -290,9 +284,10 @@ export async function runAckGatedPrivacyRecoveryBatch({
           } else if (Number(current.ledger_sequence) !== sequence) {
             throw new Error('privacy_recovery_operation_ack_sequence_conflict');
           }
+          commitAttempted = true;
           await client.query('COMMIT');
         } catch (error) {
-          await client.query('ROLLBACK').catch(() => {});
+          if (!commitAttempted) await client.query('ROLLBACK').catch(() => {});
           throw error;
         }
       });
@@ -305,6 +300,7 @@ export async function runAckGatedPrivacyRecoveryBatch({
   }
 
   return withClient(pool, async client => {
+    let commitAttempted = false;
     await client.query('BEGIN');
     try {
       const ids = prepared.map(item => item.operationId).sort();
@@ -319,6 +315,7 @@ export async function runAckGatedPrivacyRecoveryBatch({
       if (locked.rowCount !== ids.length) throw new Error('privacy_recovery_batch_intent_missing');
       const statuses = locked.rows.map(row => row.status);
       if (statuses.every(status => status === 'applied')) {
+        commitAttempted = true;
         await client.query('COMMIT');
         return {
           applied: true,
@@ -343,6 +340,7 @@ export async function runAckGatedPrivacyRecoveryBatch({
         );
         if (updated.rowCount !== 1) throw new Error('privacy_recovery_operation_apply_state_conflict');
       }
+      commitAttempted = true;
       await client.query('COMMIT');
       return {
         applied: true,
@@ -352,7 +350,7 @@ export async function runAckGatedPrivacyRecoveryBatch({
         result
       };
     } catch (error) {
-      await client.query('ROLLBACK').catch(() => {});
+      if (!commitAttempted) await client.query('ROLLBACK').catch(() => {});
       throw error;
     }
   });
