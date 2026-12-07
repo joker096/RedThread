@@ -289,11 +289,11 @@ test('text direction is RTL only for locales with right-to-left scripts', () => 
   }
 });
 
-test('locale preferences accept supported values and safely fall back for invalid storage values', () => {
-  for (const locale of ['auto', 'en', 'ru', 'ar', 'he', 'fa', 'ur', 'ka', 'vi', 'zh']) {
-    assert.equal(normalizeLocalePreference(locale), locale);
+test('locale preferences accept selectable languages and reset zero-coverage saved values', () => {
+  for (const language of getSelectableLanguageOptions()) {
+    assert.equal(normalizeLocalePreference(language.code), language.code);
   }
-  for (const invalid of [null, undefined, '', 'xx', 'EN', 'en-US', 'rtl', 'undefined']) {
+  for (const invalid of [null, undefined, '', 'xx', 'EN', 'en-US', 'rtl', 'undefined', 'sw', 'he', 'fa', 'ur']) {
     assert.equal(normalizeLocalePreference(invalid), 'auto', `${String(invalid)} should fall back to automatic language`);
   }
 });
