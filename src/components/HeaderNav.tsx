@@ -1,7 +1,7 @@
 import React from 'react';
 import { SlidersHorizontal, Brain, Crown, Sun, Moon, Heart, ShieldCheck, Venus, Mars } from 'lucide-react';
 import type { DeviceFrame, Gender } from '../types/index.ts';
-import { getTranslationCoverage, LANGUAGE_OPTIONS, useLocale } from '../i18n/LocaleProvider.tsx';
+import { getSelectableLanguageOptions, getTranslationCoverage, useLocale } from '../i18n/LocaleProvider.tsx';
 
 interface HeaderNavProps {
   theme: 'dark' | 'light';
@@ -158,9 +158,9 @@ export const HeaderNav: React.FC<HeaderNavProps> = ({
             aria-label={t('language')}
             title={activeTranslationCoverage < 100 ? `${t('language')} — ${t('partialTranslationHelp')}` : t('language')}
             aria-description={activeTranslationCoverage < 100 ? t('partialTranslationHelp') : undefined}
-            className="focus-visible:border-rose-400 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-rose-300 h-11 w-[76px] min-w-0 max-w-[76px] shrink-0 rounded-full border border-white/10 bg-stone-900 px-1.5 py-2 text-xs text-stone-200 min-[380px]:w-[88px] min-[380px]:max-w-[88px] sm:w-[132px] sm:max-w-[132px]"
+            className="focus-visible:border-rose-400 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-rose-300 h-11 w-[112px] min-w-0 max-w-[112px] shrink-0 rounded-full border border-white/10 bg-stone-900 px-2 py-2 text-xs text-stone-200 sm:w-[132px] sm:max-w-[132px]"
           >
-            {LANGUAGE_OPTIONS.map(option => {
+            {getSelectableLanguageOptions().map(option => {
               const coverage = option.code === 'auto' ? 100 : getTranslationCoverage(option.code).percentage;
               const label = option.code === 'auto'
                 ? t('autoLanguage')
