@@ -3187,6 +3187,14 @@ export function getTranslationCoverage(locale: string) {
   };
 }
 
+/** Only expose languages with at least one translated catalog entry. Zero-coverage
+ * locales remain in LANGUAGE_OPTIONS for the future roadmap but are not selectable. */
+export function getSelectableLanguageOptions() {
+  return LANGUAGE_OPTIONS.filter(option =>
+    option.code === 'auto' || getTranslationCoverage(option.code).translated > 0
+  );
+}
+
 const rtlLocales = new Set(['ar', 'he', 'fa', 'ur']);
 
 export function getTextDirection(locale: string): 'rtl' | 'ltr' {
