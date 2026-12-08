@@ -206,3 +206,21 @@ test('server discovery primary controls use the Vow rose palette and accessible 
   assert.match(source, /vow-screen mb-5 rounded-3xl border border-rose-500\/20/);
   assert.doesNotMatch(source, /focus-visible:outline-sky-400/);
 });
+
+
+test('voice intro playback aborts its private media request when the card unmounts', async () => {
+  const { readFile } = await import('node:fs/promises');
+  const source = await readFile(new URL('./ServerDiscoveryPanel.tsx', import.meta.url), 'utf8');
+  const playerStart = source.indexOf('const VoiceIntroPlayer');
+  const playerEnd = source.indexOf('export const ServerDiscoveryPanel', playerStart);
+  assert.ok(playerStart >= 0 && playerEnd > playerStart, 'voice intro player exists');
+  const player = source.slice(playerStart, playerEnd);
+  assert.match(player, /loadAbortController\.current\?\.abort\(\)/,
+    'unmount must cancel an in-flight media request');
+  assert.match(player, /signal: controller\.signal/,
+    'the request must be connected to its abort controller');
+  assert.match(player, /!controller\.signal\.aborted/,
+    'an aborted request must not surface as a playback error');
+  assert.match(player, /if \(loadAbortController\.current === controller\) loadAbortController\.current = null/,
+    'only the request that owns the controller may clear it');
+});
