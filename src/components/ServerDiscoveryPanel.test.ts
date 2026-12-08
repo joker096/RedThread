@@ -279,7 +279,7 @@ test('registered discovery quick-search fields are accessible, clearable and sub
   assert.match(source, /event\.key === 'Enter' && !busy/);
   assert.match(source, /autoComplete="country-name"/);
   assert.match(source, /autoComplete="address-level2"/);
-  assert.match(source, /focus-visible:ring-2 focus-visible:ring-rose-400\/35/);
+  assert.match(source, /vow-discovery-search-input/);
   assert.equal((source.match(/data-testid="server-discovery-search"/g) || []).length, 1,
     'only one primary search action should be rendered');
 });
