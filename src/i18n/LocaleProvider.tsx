@@ -3199,6 +3199,9 @@ export function getTranslationCoverage(locale: string) {
 const selectableLanguageOptions = LANGUAGE_OPTIONS.filter(option =>
   option.code === 'auto' || getTranslationCoverage(option.code).translated > 0
 );
+const selectableLocaleCodes = new Set(
+  selectableLanguageOptions.filter(option => option.code !== 'auto').map(option => option.code)
+);
 
 export function getSelectableLanguageOptions() {
   return selectableLanguageOptions;
@@ -3212,22 +3215,25 @@ export function getTextDirection(locale: string): 'rtl' | 'ltr' {
 }
 
 export function normalizeLocalePreference(value: string | null | undefined): string {
-  return value === 'auto' || (typeof value === 'string' && LANGUAGE_OPTIONS.some(
-    item => item.code === value && getTranslationCoverage(item.code).translated > 0
-  ))
+  return value === 'auto' || (typeof value === 'string' && selectableLocaleCodes.has(value))
     ? value
     : 'auto';
 }
-const availableTranslations = new Set(Object.keys(messages));
+
+export function selectDeviceLocale(candidates: readonly string[]): string {
+  for (const candidate of candidates) {
+    if (typeof candidate !== 'string') continue;
+    const base = candidate.trim().toLowerCase().split(/[-_]/, 1)[0];
+    if (selectableLocaleCodes.has(base)) return base;
+  }
+  return 'en';
+}
+
 const storageKey = 'vow-locale-preference-v1';
 
 function detectLocale(): string {
   const candidates = typeof navigator === 'undefined' ? ['en'] : [...(navigator.languages || []), navigator.language || 'en'];
-  for (const candidate of candidates) {
-    const base = candidate.toLowerCase().split('-')[0];
-    if (availableTranslations.has(base)) return base;
-  }
-  return 'en';
+  return selectDeviceLocale(candidates);
 }
 
 type LocaleContextValue = {
