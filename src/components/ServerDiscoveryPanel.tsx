@@ -209,7 +209,7 @@ const VoiceIntroPlayer: React.FC<{ userId: string; displayName: string }> = ({ u
         return;
       }
       setAudioUrl(url);
-    } catch (cause) {
+    } catch {
       if (mountedRef.current && !controller.signal.aborted) {
         setError(t('voiceIntroPlaybackError'));
       }
