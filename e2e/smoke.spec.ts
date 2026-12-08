@@ -267,8 +267,6 @@ test('RTL filter drawer keeps relationship options aligned to the logical start'
 });
 
 test('compact discovery header preserves core controls without horizontal overflow', async ({ page }) => {
-  await page.getByTestId('open-demo-preview').click().catch(() => undefined);
-
   for (const width of [320, 360]) {
     await page.setViewportSize({ width, height: 780 });
     await page.goto('/');
