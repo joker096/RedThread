@@ -176,32 +176,45 @@ const VoiceIntroPlayer: React.FC<{ userId: string; displayName: string }> = ({ u
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const mountedRef = useRef(true);
+  const loadAbortController = useRef<AbortController | null>(null);
   useEffect(() => {
     mountedRef.current = true;
-    return () => { mountedRef.current = false; };
+    return () => {
+      mountedRef.current = false;
+      loadAbortController.current?.abort();
+      loadAbortController.current = null;
+    };
   }, []);
   useEffect(() => {
     if (!audioUrl) return;
     return () => URL.revokeObjectURL(audioUrl);
   }, [audioUrl]);
   const load = async () => {
-    if (busy || audioUrl) return;
+    if (busy || audioUrl || loadAbortController.current) return;
+    const controller = new AbortController();
+    loadAbortController.current = controller;
     setBusy(true);
     setError('');
     try {
-      const response = await fetch('/api/profiles/' + encodeURIComponent(userId) + '/voice-intro', { credentials: 'include' });
+      const response = await fetch('/api/profiles/' + encodeURIComponent(userId) + '/voice-intro', {
+        credentials: 'include',
+        signal: controller.signal
+      });
       if (!response.ok) throw new Error(t('voiceIntroPlaybackError'));
       const blob = await response.blob();
       if (blob.size < 64 || blob.size > 2 * 1024 * 1024) throw new Error(t('voiceIntroPlaybackError'));
       const url = URL.createObjectURL(blob);
-      if (!mountedRef.current) {
+      if (!mountedRef.current || controller.signal.aborted) {
         URL.revokeObjectURL(url);
         return;
       }
       setAudioUrl(url);
     } catch (cause) {
-      if (mountedRef.current) setError(cause instanceof Error ? cause.message : t('voiceIntroPlaybackError'));
+      if (mountedRef.current && !controller.signal.aborted) {
+        setError(cause instanceof Error ? cause.message : t('voiceIntroPlaybackError'));
+      }
     } finally {
+      if (loadAbortController.current === controller) loadAbortController.current = null;
       if (mountedRef.current) setBusy(false);
     }
   };
