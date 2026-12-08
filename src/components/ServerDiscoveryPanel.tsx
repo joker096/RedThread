@@ -806,7 +806,10 @@ export const ServerDiscoveryPanel: React.FC<ServerDiscoveryPanelProps> = ({ onOp
                 onChange={event => setCountry(event.target.value)}
                 onKeyDown={event => { if (event.key === 'Enter' && !busy) { event.preventDefault(); setFiltersOpen(false); void search(); } }}
                 placeholder={t('anyCountry')}
-                className="h-11 w-full min-w-0 rounded-2xl border border-white/10 bg-stone-950/70 ps-10 pe-11 text-sm text-white outline-none transition-colors placeholder:text-stone-500 hover:border-white/20 focus-visible:border-rose-400/60 focus-visible:ring-1 focus-visible:ring-rose-400/20"
+                maxLength={100}
+                spellCheck={false}
+                autoCapitalize="words"
+                className="vow-discovery-search-input h-11 w-full min-w-0 rounded-2xl border border-white/10 bg-stone-950/70 ps-10 pe-11 text-sm text-white outline-none transition-colors placeholder:text-stone-500"
               />
               {country && <button type="button" onClick={() => setCountry('')} disabled={busy} aria-label="Clear country" title="Clear country" className="absolute end-2 top-1/2 flex h-8 w-8 -translate-y-1/2 items-center justify-center rounded-full text-stone-400 transition-colors hover:bg-white/10 hover:text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-rose-300 disabled:opacity-40"><X aria-hidden="true" className="h-4 w-4" /></button>}
             </div>
@@ -823,7 +826,10 @@ export const ServerDiscoveryPanel: React.FC<ServerDiscoveryPanelProps> = ({ onOp
                 onChange={event => setCity(event.target.value)}
                 onKeyDown={event => { if (event.key === 'Enter' && !busy) { event.preventDefault(); setFiltersOpen(false); void search(); } }}
                 placeholder={t('anyCity')}
-                className="h-11 w-full min-w-0 rounded-2xl border border-white/10 bg-stone-950/70 ps-10 pe-11 text-sm text-white outline-none transition-colors placeholder:text-stone-500 hover:border-white/20 focus-visible:border-rose-400/60 focus-visible:ring-1 focus-visible:ring-rose-400/20"
+                maxLength={100}
+                spellCheck={false}
+                autoCapitalize="words"
+                className="vow-discovery-search-input h-11 w-full min-w-0 rounded-2xl border border-white/10 bg-stone-950/70 ps-10 pe-11 text-sm text-white outline-none transition-colors placeholder:text-stone-500"
               />
               {city && <button type="button" onClick={() => setCity('')} disabled={busy} aria-label="Clear city" title="Clear city" className="absolute end-2 top-1/2 flex h-8 w-8 -translate-y-1/2 items-center justify-center rounded-full text-stone-400 transition-colors hover:bg-white/10 hover:text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-rose-300 disabled:opacity-40"><X aria-hidden="true" className="h-4 w-4" /></button>}
             </div>
