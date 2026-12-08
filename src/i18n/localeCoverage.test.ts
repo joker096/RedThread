@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { getTextDirection, getTranslationCoverage, LANGUAGE_OPTIONS, normalizeLocalePreference } from './LocaleProvider.tsx';
+import { getSelectableLanguageOptions, getTextDirection, getTranslationCoverage, LANGUAGE_OPTIONS, normalizeLocalePreference, selectDeviceLocale } from './LocaleProvider.tsx';
 
 test('English and Russian catalogs cover every defined message key', () => {
   assert.equal(getTranslationCoverage('en').percentage, 100);
@@ -289,11 +289,11 @@ test('text direction is RTL only for locales with right-to-left scripts', () => 
   }
 });
 
-test('locale preferences accept supported values and safely fall back for invalid storage values', () => {
-  for (const locale of ['auto', 'en', 'ru', 'ar', 'he', 'fa', 'ur', 'ka', 'vi', 'zh']) {
-    assert.equal(normalizeLocalePreference(locale), locale);
+test('locale preferences accept selectable languages and reset zero-coverage saved values', () => {
+  for (const language of getSelectableLanguageOptions()) {
+    assert.equal(normalizeLocalePreference(language.code), language.code);
   }
-  for (const invalid of [null, undefined, '', 'xx', 'EN', 'en-US', 'rtl', 'undefined']) {
+  for (const invalid of [null, undefined, '', 'xx', 'EN', 'en-US', 'rtl', 'undefined', 'sw', 'he', 'fa', 'ur']) {
     assert.equal(normalizeLocalePreference(invalid), 'auto', `${String(invalid)} should fall back to automatic language`);
   }
 });
@@ -311,4 +311,26 @@ test('Georgian catalog covers core discovery, safety, account and messaging UI',
   ] as const) {
     assert.ok(!georgian.missing.includes(key), `Georgian core key "${key}" should be translated`);
   }
+});
+
+
+test('language selector exposes only automatic mode and locales with translated catalog entries', () => {
+  const selectable = getSelectableLanguageOptions();
+  assert.equal(selectable[0]?.code, 'auto', 'automatic language remains the first option');
+  assert.equal(selectable.length, 20, 'only the 19 non-zero-coverage locales plus automatic mode are selectable');
+  for (const language of selectable.filter(item => item.code !== 'auto')) {
+    assert.ok(getTranslationCoverage(language.code).translated > 0,
+      `${language.code} must not appear in the selector with zero translated messages`);
+  }
+  for (const language of LANGUAGE_OPTIONS.filter(item => item.code !== 'auto' && getTranslationCoverage(item.code).translated === 0)) {
+    assert.ok(!selectable.some(item => item.code === language.code),
+      `${language.code} remains in the roadmap but is not advertised as selectable`);
+  }
+});
+
+test('automatic device locale detection never selects a zero-coverage catalog', () => {
+  assert.equal(selectDeviceLocale(['sw-TZ', 'he-IL', 'ru-RU']), 'ru');
+  assert.equal(selectDeviceLocale(['fa-IR', 'en-US']), 'en');
+  assert.equal(selectDeviceLocale(['xx-YY', 'ka-GE']), 'ka');
+  assert.equal(selectDeviceLocale([]), 'en');
 });

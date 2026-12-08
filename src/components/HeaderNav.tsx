@@ -1,7 +1,7 @@
 import React from 'react';
-import { SlidersHorizontal, Brain, Crown, Sun, Moon, Heart, ShieldCheck, Venus, Mars } from 'lucide-react';
+import { SlidersHorizontal, ClipboardCheck, Crown, Sun, Moon, Heart, ShieldCheck, Venus, Mars } from 'lucide-react';
 import type { DeviceFrame, Gender } from '../types/index.ts';
-import { getTranslationCoverage, LANGUAGE_OPTIONS, useLocale } from '../i18n/LocaleProvider.tsx';
+import { getSelectableLanguageOptions, getTranslationCoverage, useLocale } from '../i18n/LocaleProvider.tsx';
 
 interface HeaderNavProps {
   theme: 'dark' | 'light';
@@ -17,7 +17,6 @@ interface HeaderNavProps {
   onToggleDeviceFrame: (frame: DeviceFrame) => void;
   onOpenPremiumModal: () => void;
   showPremiumAction?: boolean;
-  onOpenBotScanner: () => void;
   onOpenAdManager: () => void;
   onOpenFilters: () => void;
   showFilters?: boolean;
@@ -40,7 +39,6 @@ export const HeaderNav: React.FC<HeaderNavProps> = ({
   onToggleDeviceFrame,
   onOpenPremiumModal,
   showPremiumAction = true,
-  onOpenBotScanner,
   onOpenAdManager,
   onOpenFilters,
   showFilters = true,
@@ -98,7 +96,7 @@ export const HeaderNav: React.FC<HeaderNavProps> = ({
                 : 'text-stone-400 hover:text-stone-200'
             }`}
           >
-            <Brain className="w-3.5 h-3.5 text-rose-400" />
+            <ClipboardCheck className="w-3.5 h-3.5 text-rose-400" aria-hidden="true" />
             <span>{t('tests')}</span>
           </button>
 
@@ -158,9 +156,9 @@ export const HeaderNav: React.FC<HeaderNavProps> = ({
             aria-label={t('language')}
             title={activeTranslationCoverage < 100 ? `${t('language')} — ${t('partialTranslationHelp')}` : t('language')}
             aria-description={activeTranslationCoverage < 100 ? t('partialTranslationHelp') : undefined}
-            className="focus-visible:border-rose-400 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-rose-300 h-11 w-[76px] min-w-0 max-w-[76px] shrink-0 rounded-full border border-white/10 bg-stone-900 px-1.5 py-2 text-xs text-stone-200 min-[380px]:w-[88px] min-[380px]:max-w-[88px] sm:w-[132px] sm:max-w-[132px]"
+            className="focus-visible:border-rose-400 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-rose-300 h-11 w-[112px] min-w-0 max-w-[112px] shrink-0 rounded-full border border-white/10 bg-stone-900 px-2 py-2 text-xs text-stone-200 sm:w-[132px] sm:max-w-[132px]"
           >
-            {LANGUAGE_OPTIONS.map(option => {
+            {getSelectableLanguageOptions().map(option => {
               const coverage = option.code === 'auto' ? 100 : getTranslationCoverage(option.code).percentage;
               const label = option.code === 'auto'
                 ? t('autoLanguage')
@@ -168,13 +166,13 @@ export const HeaderNav: React.FC<HeaderNavProps> = ({
               return <option key={option.code} value={option.code}>{label}</option>;
             })}
           </select>
-          {/* Demo-only persona switcher */}
+          {/* Demo-only persona switcher; keep the compact phone header focused on core actions. */}
           {showDemoPersonaControl && <button
             type="button"
             onClick={allowDemoGenderSwitch ? onToggleGender : undefined}
             disabled={!allowDemoGenderSwitch}
             aria-disabled={!allowDemoGenderSwitch}
-            className={`focus-visible:border-rose-400 disabled:cursor-not-allowed disabled:opacity-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-rose-300 vow-motion-button flex min-h-11 min-w-11 shrink-0 items-center gap-1.5 rounded-full border px-2.5 py-2 text-[11px] font-semibold transition-all ${
+            className={`focus-visible:border-rose-400 disabled:cursor-not-allowed disabled:opacity-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-rose-300 vow-motion-button hidden min-h-11 min-w-11 shrink-0 items-center gap-1.5 rounded-full border px-2.5 py-2 text-[11px] font-semibold transition-all sm:flex ${
               currentGender === 'female'
                 ? 'bg-rose-950/40 border-rose-500/40 text-rose-200'
                 : 'bg-blue-950/40 border-blue-500/40 text-blue-200'
@@ -184,12 +182,12 @@ export const HeaderNav: React.FC<HeaderNavProps> = ({
             {currentGender === 'female' ? <Venus className="h-4 w-4" aria-hidden="true" /> : <Mars className="h-4 w-4" aria-hidden="true" />}
           </button>}
 
-          {/* Demo filters only: registered-account discovery has its own connected filters. */}
+          {/* Demo filters only: registered-account discovery has its own connected filters. Hide below 360px to prevent header crowding. */}
           {showFilters && <button
             type="button"
             data-testid="open-filters"
             onClick={onOpenFilters}
-            className="vow-motion-button flex min-h-11 min-w-11 shrink-0 items-center justify-center rounded-full border border-white/10 bg-stone-900 text-stone-300 transition-colors hover:border-rose-500/40 hover:text-white focus-visible:border-rose-400 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-rose-300"
+            className="vow-motion-button hidden min-h-11 min-w-11 shrink-0 items-center justify-center rounded-full border border-white/10 bg-stone-900 text-stone-300 transition-colors hover:border-rose-500/40 hover:text-white focus-visible:border-rose-400 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-rose-300 min-[360px]:flex"
             title={t('filters')}
             aria-label={t('filters')}
             aria-haspopup="dialog"
@@ -201,15 +199,17 @@ export const HeaderNav: React.FC<HeaderNavProps> = ({
             <button
               type="button"
               onClick={onOpenPremiumModal}
-              className={`focus-visible:border-rose-400 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-rose-300 vow-motion-button hidden min-h-11 shrink-0 items-center gap-1.5 rounded-full px-3 text-xs font-bold lg:flex ${
+              className={`focus-visible:border-rose-400 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-rose-300 vow-motion-button flex min-h-11 min-w-11 shrink-0 items-center justify-center gap-1.5 rounded-full px-2.5 text-xs font-bold lg:px-3 ${
                 isLadyPremium
                   ? 'bg-amber-400 text-stone-950'
                   : 'border border-rose-500/30 bg-rose-950/50 text-rose-100 hover:bg-rose-900/60'
               }`}
               aria-label={isLadyPremium ? t('vipLabel') : t('ladyVipLabel')}
+              title={isLadyPremium ? t('vipLabel') : t('ladyVipLabel')}
+              aria-haspopup="dialog"
             >
-              <Crown className="h-3.5 w-3.5" />
-              <span>{isLadyPremium ? t('vipLabel') : t('ladyVipLabel')}</span>
+              <Crown className="h-4 w-4 shrink-0" aria-hidden="true" />
+              <span className="hidden lg:inline">{isLadyPremium ? t('vipLabel') : t('ladyVipLabel')}</span>
             </button>
           )}
 

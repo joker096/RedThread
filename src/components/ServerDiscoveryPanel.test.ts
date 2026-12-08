@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { isCurrentDiscoverySearchResponse, isSafeProfilePhotoUrl, normalizeFemaleDailyQuota, isFemaleWeeklyMatchQuotaExhausted, millisecondsUntilNextUtcDay, normalizeCompatibilityExplanation } from './ServerDiscoveryPanel.tsx';
+import { isCurrentDiscoverySearchResponse, isSafeProfilePhotoUrl, normalizeFemaleDailyQuota, isFemaleWeeklyMatchQuotaExhausted, millisecondsUntilNextUtcDay, normalizeCompatibilityExplanation, getDiscoveryErrorMessage } from './ServerDiscoveryPanel.tsx';
 
 test('server profile photos must use private same-origin photo assets', () => {
   assert.equal(
@@ -164,4 +164,104 @@ test('discovery compatibility payload is bounded and keeps non-negotiables priva
     dimensions: valid.dimensions.slice(0, 3)
   }), null);
   assert.equal(normalizeCompatibilityExplanation(null), null);
+});
+
+test('native API configuration and session transport errors never leak internal codes into Discovery', () => {
+  const localized = 'Unable to connect to the server.';
+  for (const code of [
+    'mobile_api_base_url_not_configured',
+    'mobile_api_base_url_invalid',
+    'mobile_api_https_required',
+    'session_refresh_unavailable'
+  ]) {
+    assert.equal(getDiscoveryErrorMessage(new Error(code), localized), localized);
+  }
+  for (const detail of [
+    'custom discovery failure',
+    'TypeError: Failed to fetch',
+    'ECONNREFUSED 127.0.0.1:8080',
+    'internal_database_connection_failed'
+  ]) {
+    assert.equal(getDiscoveryErrorMessage(new Error(detail), localized), localized);
+  }
+  assert.equal(getDiscoveryErrorMessage(null, localized), localized);
+});
+
+
+
+test('server discovery exposes a disabled-when-clean reset action for all filters', async () => {
+  const { readFile } = await import('node:fs/promises');
+  const source = await readFile(new URL('./ServerDiscoveryPanel.tsx', import.meta.url), 'utf8');
+  assert.match(source, /data-testid="server-discovery-reset-filters"/);
+  assert.match(source, /setCountry\(''\)[\s\S]*setCity\(''\)[\s\S]*setMinAge\(18\)[\s\S]*setMaxAge\(99\)[\s\S]*setIntent\('all'\)[\s\S]*setFamilyFormat\('all'\)[\s\S]*setChildrenFilter\('all'\)[\s\S]*setMinFinancialAlignment\(0\)/);
+  assert.match(source, /disabled=\{busy \|\| \(!country\.trim\(\)[\s\S]*minFinancialAlignment === 0\)\}/);
+});
+
+test('server discovery primary controls use the Vow rose palette and accessible focus ring', async () => {
+  const { readFile } = await import('node:fs/promises');
+  const source = await readFile(new URL('./ServerDiscoveryPanel.tsx', import.meta.url), 'utf8');
+  assert.match(source, /data-testid="server-discovery-search"[\s\S]{0,500}bg-rose-600/);
+  assert.doesNotMatch(source, /data-testid="server-discovery-search"[\s\S]{0,500}bg-emerald-700/);
+  assert.match(source, /data-testid="server-discovery-swipe-mode"[\s\S]{0,500}border-rose-400\/50 bg-rose-500\/10 text-rose-100/);
+  assert.match(source, /vow-screen mb-5 rounded-3xl border border-rose-500\/20/);
+  assert.doesNotMatch(source, /focus-visible:outline-sky-400/);
+});
+
+
+test('voice intro playback aborts its private media request when the card unmounts', async () => {
+  const { readFile } = await import('node:fs/promises');
+  const source = await readFile(new URL('./ServerDiscoveryPanel.tsx', import.meta.url), 'utf8');
+  const playerStart = source.indexOf('const VoiceIntroPlayer');
+  const playerEnd = source.indexOf('export const ServerDiscoveryPanel', playerStart);
+  assert.ok(playerStart >= 0 && playerEnd > playerStart, 'voice intro player exists');
+  const player = source.slice(playerStart, playerEnd);
+  assert.match(player, /loadAbortController\.current\?\.abort\(\)/,
+    'unmount must cancel an in-flight media request');
+  assert.match(player, /signal: controller\.signal/,
+    'the request must be connected to its abort controller');
+  assert.match(player, /!controller\.signal\.aborted/,
+    'an aborted request must not surface as a playback error');
+  assert.match(player, /if \(loadAbortController\.current === controller\) loadAbortController\.current = null/,
+    'only the request that owns the controller may clear it');
+});
+
+
+test('discovery and profile actions never render server-controlled error messages', async () => {
+  const { readFile } = await import('node:fs/promises');
+  const source = await readFile(new URL('./ServerDiscoveryPanel.tsx', import.meta.url), 'utf8');
+  assert.ok(!source.includes('setNotice(error instanceof Error ? error.message'), 'transport exceptions must not be rendered verbatim');
+  assert.doesNotMatch(source, /throw new Error\(data\?\.message/);
+  assert.match(source, /response\.status === 402\) throw new Error\(t\('trialEndedLike'\)\)/);
+  assert.match(source, /response\.status === 402\) throw new Error\(t\('trialEndedPass'\)\)/);
+  assert.match(source, /response\.status === 402\) throw new Error\(t\('premiumUndoRequired'\)\)/);
+  assert.match(source, /setNotice\(t\('trialEndedSearch'\)\)/);
+});
+
+
+test('discovery action transport exceptions are mapped to localized notices', async () => {
+  const { readFile } = await import('node:fs/promises');
+  const source = await readFile(new URL('./ServerDiscoveryPanel.tsx', import.meta.url), 'utf8');
+  assert.ok(!source.includes('setNotice(error instanceof Error ? error.message'), 'transport exceptions must not be rendered verbatim');
+  for (const key of [
+    'sendLikeError',
+    'passError',
+    'undoActionError',
+    'reportError',
+    'blockOperationError',
+    'blockedProfilesLoadError'
+  ]) {
+    assert.ok(source.includes(`setNotice(t('${key}')`), `${key} must be the localized notice`);
+  }
+});
+
+
+test('voice intro playback never exposes raw transport or media errors', async () => {
+  const { readFile } = await import('node:fs/promises');
+  const source = await readFile(new URL('./ServerDiscoveryPanel.tsx', import.meta.url), 'utf8');
+  const playerStart = source.indexOf('const VoiceIntroPlayer');
+  const playerEnd = source.indexOf('export const ServerDiscoveryPanel', playerStart);
+  const player = source.slice(playerStart, playerEnd);
+  assert.ok(playerStart >= 0 && playerEnd > playerStart, 'voice intro player exists');
+  assert.ok(player.includes("setError(t('voiceIntroPlaybackError'))"));
+  assert.ok(!player.includes('cause.message'), 'raw fetch and media errors must not reach the UI');
 });

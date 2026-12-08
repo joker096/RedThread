@@ -312,6 +312,9 @@ const messages = {
     authDeletePasswordIncorrect: 'The password is incorrect. The account was not deleted.',
     authDeleteFailed: 'Could not delete the account.',
     authDeleteL3PurgePending: 'Your account has not been deleted because the L3 verification video is still awaiting secure deletion. Withdraw L3 verification consent (or retry the withdrawal if deletion previously failed), wait for the purge to finish, then try deleting your account again.',
+    authDeleteDiditPurgePending: 'Your account is temporarily suspended while Didit securely deletes your verification sessions. Account deletion will finish only after the provider confirms that no sessions remain. Please try again later.',
+    authDeleteDiditPurgeReview: 'Your account is suspended, but Didit has placed a hold on verification-data deletion. The provider hold must be reviewed and cleared before account deletion can finish.',
+    authDeleteProviderDocumentPurgePending: 'Your account has not been deleted because partner verification documents still need a verified secure-deletion process.',
     authLogoutFailed: 'Could not sign out.',
     authLogoutSuccess: 'You have signed out.',
     authDeleteConfirmPrompt: 'Enter your password, then press again to confirm deletion.',
@@ -750,6 +753,9 @@ const messages = {
     authDeletePasswordIncorrect: 'Пароль не подошёл. Аккаунт не удалён.',
     authDeleteFailed: 'Не удалось удалить аккаунт.',
     authDeleteL3PurgePending: 'Аккаунт не удалён: видео L3 ещё ожидает безопасного удаления. Отзовите согласие на L3-проверку (или повторите отзыв, если очистка ранее завершилась ошибкой), дождитесь завершения очистки и повторите удаление аккаунта.',
+    authDeleteDiditPurgePending: 'Аккаунт временно приостановлен, пока Didit безопасно удаляет сессии проверки. Удаление аккаунта завершится только после подтверждения отсутствия сессий провайдером. Повторите попытку позже.',
+    authDeleteDiditPurgeReview: 'Аккаунт приостановлен, но Didit установил ограничение на удаление данных проверки. Для завершения удаления аккаунта сначала нужно проверить и снять ограничение провайдера.',
+    authDeleteProviderDocumentPurgePending: 'Аккаунт не удалён: для документов проверки партнёра ещё не готов подтверждённый механизм безопасного физического удаления.',
     authLogoutFailed: 'Не удалось завершить сессию.',
     authLogoutSuccess: 'Вы вышли из аккаунта.',
     authDeleteConfirmPrompt: 'Введите пароль, затем нажмите ещё раз для подтверждения удаления.',
@@ -3187,6 +3193,20 @@ export function getTranslationCoverage(locale: string) {
   };
 }
 
+/** Keep roadmap locales available internally, but do not advertise languages
+ * with no translated catalog entries in the user-facing selector. */
+// The catalogs are static; avoid recounting hundreds of keys on every header render.
+const selectableLanguageOptions = LANGUAGE_OPTIONS.filter(option =>
+  option.code === 'auto' || getTranslationCoverage(option.code).translated > 0
+);
+const selectableLocaleCodes = new Set<string>(
+  selectableLanguageOptions.filter(option => option.code !== 'auto').map(option => option.code)
+);
+
+export function getSelectableLanguageOptions() {
+  return selectableLanguageOptions;
+}
+
 const rtlLocales = new Set(['ar', 'he', 'fa', 'ur']);
 
 export function getTextDirection(locale: string): 'rtl' | 'ltr' {
@@ -3195,20 +3215,25 @@ export function getTextDirection(locale: string): 'rtl' | 'ltr' {
 }
 
 export function normalizeLocalePreference(value: string | null | undefined): string {
-  return value === 'auto' || (typeof value === 'string' && LANGUAGE_OPTIONS.some(item => item.code === value))
+  return value === 'auto' || (typeof value === 'string' && selectableLocaleCodes.has(value))
     ? value
     : 'auto';
 }
-const availableTranslations = new Set(Object.keys(messages));
+
+export function selectDeviceLocale(candidates: readonly string[]): string {
+  for (const candidate of candidates) {
+    if (typeof candidate !== 'string') continue;
+    const base = candidate.trim().toLowerCase().split(/[-_]/, 1)[0];
+    if (selectableLocaleCodes.has(base)) return base;
+  }
+  return 'en';
+}
+
 const storageKey = 'vow-locale-preference-v1';
 
 function detectLocale(): string {
   const candidates = typeof navigator === 'undefined' ? ['en'] : [...(navigator.languages || []), navigator.language || 'en'];
-  for (const candidate of candidates) {
-    const base = candidate.toLowerCase().split('-')[0];
-    if (availableTranslations.has(base)) return base;
-  }
-  return 'en';
+  return selectDeviceLocale(candidates);
 }
 
 type LocaleContextValue = {

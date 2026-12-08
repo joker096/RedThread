@@ -1,11 +1,9 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { 
   Heart, 
   X, 
   Sparkles, 
   ShieldCheck, 
-  Volume2, 
-  VolumeX, 
   MapPin, 
   Briefcase, 
   CheckCircle2, 
@@ -14,7 +12,7 @@ import {
   ChevronUp,
   Award, 
   Zap, 
-  Brain, 
+  UserRound, 
   ExternalLink, 
   Gift,
   Star
@@ -40,7 +38,6 @@ interface RadarDiscoveryProps {
   ) => boolean | void;
   onPass: (profile: UserProfile) => void;
   onOpenCompatibilityMatrix: (profile: UserProfile) => void;
-  onInspectBotSafety: (profile: UserProfile) => void;
   onOpenLadyPremium: () => void;
   onOpenAdManager: () => void;
   onOpenFilters: () => void;
@@ -58,7 +55,6 @@ export const RadarDiscovery: React.FC<RadarDiscoveryProps> = ({
   onUndoAction,
   onPass,
   onOpenCompatibilityMatrix,
-  onInspectBotSafety,
   onOpenLadyPremium,
   onOpenAdManager,
   onOpenFilters,
@@ -66,10 +62,9 @@ export const RadarDiscovery: React.FC<RadarDiscoveryProps> = ({
 }) => {
   // Defense in depth: discovery never renders sponsored placements, even if
   // a caller accidentally bypasses the upstream candidate filters.
-  const profiles = suppliedProfiles.filter(profile => !profile.isSponsorAd);
+  const profiles = useMemo(() => suppliedProfiles.filter(profile => !profile.isSponsorAd), [suppliedProfiles]);
   const { t } = useLocale();
   const [currentIndex, setCurrentIndex] = useState(0);
-  const [isPlayingAudio, setIsPlayingAudio] = useState(false);
   const [photoIndex, setPhotoIndex] = useState(0);
   const [photoCollapsed, setPhotoCollapsed] = useState(false);
   const [activePsychCardIndex, setActivePsychCardIndex] = useState(0);
@@ -107,7 +102,7 @@ export const RadarDiscovery: React.FC<RadarDiscoveryProps> = ({
 
   const currentProfile = profiles[currentIndex];
   useEffect(() => { setPhotoCollapsed(false); setPhotoIndex(0); photoTouchStart.current = null; suppressPhotoNavClick.current = false; }, [currentProfile?.id]);
-  const profilePoolSignature = profiles.map(profile => profile.id).join('\u001f');
+  const profilePoolSignature = useMemo(() => profiles.map(profile => profile.id).join('\u001f'), [profiles]);
   const previousPoolSignature = useRef(profilePoolSignature);
 
   useEffect(() => {
@@ -126,7 +121,6 @@ export const RadarDiscovery: React.FC<RadarDiscoveryProps> = ({
       setCurrentIndex(0);
       setPhotoIndex(0);
       setActivePsychCardIndex(0);
-      setIsPlayingAudio(false);
       return;
     }
     if (profiles[currentIndex]?.isSponsorAd && dismissedSponsorAds.current.has(profiles[currentIndex].id)) {
@@ -138,8 +132,7 @@ export const RadarDiscovery: React.FC<RadarDiscoveryProps> = ({
       setHistory([]);
       setPhotoIndex(0);
       setActivePsychCardIndex(0);
-      setIsPlayingAudio(false);
-    } else if (currentIndex > profiles.length) {
+      } else if (currentIndex > profiles.length) {
       setCurrentIndex(profiles.length);
     }
   }, [profilePoolSignature, profiles.length, currentIndex]);
@@ -155,7 +148,7 @@ export const RadarDiscovery: React.FC<RadarDiscoveryProps> = ({
       wasLiked: Boolean(currentProfile.likedByMe),
       wasSuperLiked: Boolean(currentProfile.superLikedByMe)
     }].slice(-50));
-    setIsPlayingAudio(false);
+
     setPhotoIndex(0);
     setPhotoCollapsed(false);
     setActivePsychCardIndex(0);
@@ -198,7 +191,7 @@ export const RadarDiscovery: React.FC<RadarDiscoveryProps> = ({
     setCurrentIndex(previousProfile ? profiles.findIndex(profile => profile.id === previousProfile.id) : previous.index);
     setPhotoIndex(0);
     setActivePsychCardIndex(0);
-    setIsPlayingAudio(false);
+
   };
 
   const handleTouchStart = (event: React.TouchEvent<HTMLDivElement>) => {
@@ -266,9 +259,10 @@ export const RadarDiscovery: React.FC<RadarDiscoveryProps> = ({
     });
   };
 
-  const toggleAudio = () => {
-    setIsPlayingAudio(!isPlayingAudio);
-  };
+  const compatibilityResult = useMemo(
+    () => currentProfile ? calculateCompatibility(myAnswers, myIntent, myInterests, currentProfile) : null,
+    [myAnswers, myIntent, myInterests, currentProfile]
+  );
 
   if (!currentProfile) {
     return (
@@ -287,7 +281,7 @@ export const RadarDiscovery: React.FC<RadarDiscoveryProps> = ({
         {profiles.length > 0 && currentIndex >= profiles.length && (
           <button
             type="button"
-            onClick={() => { setHistory([]); setCurrentIndex(0); setPhotoIndex(0); setActivePsychCardIndex(0); setIsPlayingAudio(false); }}
+            onClick={() => { setHistory([]); setCurrentIndex(0); setPhotoIndex(0); setActivePsychCardIndex(0); }}
             className="mb-3 inline-flex min-h-11 items-center justify-center px-6 py-2.5 rounded-full bg-emerald-600 hover:bg-emerald-500 font-bold text-white text-xs focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-rose-300"
           >
             {t('restartViewing')}
@@ -304,7 +298,7 @@ export const RadarDiscovery: React.FC<RadarDiscoveryProps> = ({
     );
   }
 
-  const compatibility = calculateCompatibility(myAnswers, myIntent, myInterests, currentProfile);
+  const compatibility = compatibilityResult!;
 
   return (
     <div className="vow-discovery-stage w-full max-w-sm sm:max-w-md mx-auto flex flex-col items-center select-none">
@@ -421,6 +415,8 @@ export const RadarDiscovery: React.FC<RadarDiscoveryProps> = ({
               <img
                 src={currentProfile.photos[photoIndex] || currentProfile.avatar}
                 alt={currentProfile.name}
+                loading="eager"
+                decoding="async"
                 className="w-full h-full object-cover transition-transform duration-500"
               />
 
@@ -488,46 +484,19 @@ export const RadarDiscovery: React.FC<RadarDiscoveryProps> = ({
                 </div>
               </button>
 
-              {/* Verified Anti-Bot Badge (Top Right) */}
-              <button
-                type="button"
-                onClick={() => onInspectBotSafety(currentProfile)}
-                className="absolute bottom-3 right-3 z-20 inline-flex min-h-11 items-center cursor-pointer bg-stone-950/75 hover:bg-stone-950/90 border border-emerald-500/30 text-emerald-400 px-3 max-[379px]:px-2 py-1 rounded-2xl backdrop-blur-xl gap-1 max-[379px]:gap-0 shadow-lg transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400"
+              {/* Verification state is informational; it does not launch a simulated scan. */}
+              <div
+                className="absolute bottom-3 right-3 z-20 inline-flex min-h-11 items-center bg-stone-950/75 border border-emerald-500/30 text-emerald-400 px-3 max-[379px]:px-2 py-1 rounded-2xl backdrop-blur-xl gap-1 max-[379px]:gap-0 shadow-lg"
                 title={t('livenessVerification')}
                 aria-label={t('livenessVerification')}
               >
-                <ShieldCheck className="w-3.5 h-3.5 text-emerald-400" />
+                <ShieldCheck className="w-3.5 h-3.5 text-emerald-400" aria-hidden="true" />
                 <span className="text-[10px] font-bold text-white max-[379px]:hidden">
                   {currentProfile.verification.isVerified ? t('verifiedDemo') : t('notVerified')}
                 </span>
-              </button>
+              </div>
 
-              {/* Voice Intro Floating Button */}
-              {currentProfile.voiceIntroSeconds && (
-                <button
-                  type="button"
-                  onClick={toggleAudio}
-                  aria-pressed={isPlayingAudio}
-                  aria-label={t('voiceIntroLabel').replace('{seconds}', String(currentProfile.voiceIntroSeconds))}
-                  className={`absolute bottom-3 left-3 z-20 flex min-h-11 items-center gap-1.5 px-3 py-1 rounded-full backdrop-blur-xl border text-[11px] font-semibold transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-300 focus-visible:ring-offset-2 focus-visible:ring-offset-stone-950 ${
-                    isPlayingAudio
-                      ? 'bg-rose-600 text-white border-rose-400 red-glow'
-                      : 'bg-stone-950/75 hover:bg-stone-900 text-stone-200 border-white/20'
-                  }`}
-                >
-                  {isPlayingAudio ? (
-                    <>
-                      <VolumeX className="w-3 h-3 animate-pulse" />
-                      <span>{t('voiceIntroLabel').replace('{seconds}', String(currentProfile.voiceIntroSeconds))}</span>
-                    </>
-                  ) : (
-                    <>
-                      <Volume2 className="w-3 h-3 text-rose-400" />
-                      <span>{t('voiceIntroLabel').replace('{seconds}', String(currentProfile.voiceIntroSeconds))}</span>
-                    </>
-                  )}
-                </button>
-              )}
+              { /* Voice intro playback is provided only by the server-backed player. */ }
 
               {/* Vignette Shadow */}
               <div className="absolute inset-0 bg-gradient-to-t from-stone-950 via-stone-950/20 to-transparent pointer-events-none"></div>
@@ -564,7 +533,7 @@ export const RadarDiscovery: React.FC<RadarDiscoveryProps> = ({
               <div className="flex flex-wrap gap-1.5 mb-2.5">
                 {currentProfile.mbti && (
                   <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-rose-500/15 border border-rose-500/30 text-rose-300 flex items-center gap-1">
-                    <Brain className="w-3 h-3 text-rose-400" />
+                    <UserRound className="w-3 h-3 text-rose-400" aria-hidden="true" />
                     {currentProfile.mbti}
                   </span>
                 )}

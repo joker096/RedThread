@@ -214,21 +214,25 @@ test('RTL languages set document direction and remain usable on narrow phones', 
   const languageSelector = page.locator('#app-language');
   await expect(languageSelector).toBeVisible();
 
-  for (const locale of ['ar', 'fa', 'he', 'ur']) {
-    await languageSelector.selectOption(locale);
-    await expect(page.locator('html')).toHaveAttribute('lang', locale);
-    await expect(page.locator('html')).toHaveAttribute('dir', 'rtl');
-    await expect(languageSelector).toHaveValue(locale);
+  // Arabic is the only RTL catalog currently available in the language selector.
+  await languageSelector.selectOption('ar');
+  await expect(page.locator('html')).toHaveAttribute('lang', 'ar');
+  await expect(page.locator('html')).toHaveAttribute('dir', 'rtl');
+  await expect(languageSelector).toHaveValue('ar');
 
-    const dimensions = await page.evaluate(() => ({
-      viewport: document.documentElement.clientWidth,
-      document: document.documentElement.scrollWidth,
-      body: document.body.scrollWidth
-    }));
-    expect(
-      dimensions.document,
-      `RTL locale ${locale} causes horizontal overflow at 320px: ${JSON.stringify(dimensions)}`
-    ).toBeLessThanOrEqual(dimensions.viewport);
+  const dimensions = await page.evaluate(() => ({
+    viewport: document.documentElement.clientWidth,
+    document: document.documentElement.scrollWidth,
+    body: document.body.scrollWidth
+  }));
+  expect(
+    dimensions.document,
+    `RTL locale ar causes horizontal overflow at 320px: ${JSON.stringify(dimensions)}`
+  ).toBeLessThanOrEqual(dimensions.viewport);
+
+  // Zero-coverage RTL catalogs remain on the roadmap, not in the selectable menu.
+  for (const unavailableLocale of ['fa', 'he', 'ur']) {
+    await expect(languageSelector.locator(`option[value="${unavailableLocale}"]`)).toHaveCount(0);
   }
 
   // Exercise a real app screen under RTL, not only the root document attributes.
@@ -260,6 +264,31 @@ test('RTL filter drawer keeps relationship options aligned to the logical start'
   const firstOption = options.getByRole('button').first();
   await expect(firstOption).toHaveCSS('text-align', 'start');
   await expect(dialog).toHaveCSS('direction', 'rtl');
+});
+
+test('compact discovery header preserves core controls without horizontal overflow', async ({ page }) => {
+  for (const width of [320, 360]) {
+    await page.setViewportSize({ width, height: 780 });
+    await page.goto('/');
+    await page.getByTestId('open-demo-preview').click();
+    await expect(page.locator('#app-language')).toBeVisible();
+    await expect(page.locator('header').getByRole('button').first()).toBeVisible();
+
+    const filters = page.getByTestId('open-filters');
+    if (width < 360) {
+      await expect(filters).toBeHidden();
+    } else {
+      await expect(filters).toBeVisible();
+    }
+
+    const dimensions = await page.evaluate(() => ({
+      viewport: document.documentElement.clientWidth,
+      document: document.documentElement.scrollWidth,
+      body: document.body.scrollWidth
+    }));
+    expect(dimensions.document, `header overflows at ${width}px: ${JSON.stringify(dimensions)}`).toBeLessThanOrEqual(dimensions.viewport + 1);
+    expect(dimensions.body).toBeLessThanOrEqual(dimensions.viewport + 1);
+  }
 });
 
 test('profile editor reloads the active account after a session change', async ({ page }) => {
@@ -1466,7 +1495,7 @@ test('mobile photo toggle and verification badge keep separate touch areas', asy
 
     const photo = page.locator('.vow-profile-card').first().locator('.vow-profile-photo');
     const toggle = photo.locator('button[aria-expanded="true"]');
-    const verificationBadge = photo.locator('button:has(svg.lucide-shield-check)');
+    const verificationBadge = photo.locator('div:has(svg.lucide-shield-check)');
 
     await expect(toggle).toBeVisible();
     await expect(verificationBadge).toBeVisible();
@@ -1482,28 +1511,19 @@ test('mobile photo toggle and verification badge keep separate touch areas', asy
 });
 
 
-test('mobile voice intro and verification badge keep separate touch areas', async ({ page }) => {
+test('demo profile does not expose fake voice playback and keeps verification informational', async ({ page }) => {
   for (const viewport of [{ width: 320, height: 720 }, { width: 360, height: 800 }]) {
     await page.setViewportSize(viewport);
     await page.goto('/');
     await page.getByTestId('open-demo-preview').click();
 
     const photo = page.locator('.vow-profile-card').first().locator('.vow-profile-photo');
-    const voiceIntro = photo.locator('button[aria-pressed]');
-    const verificationBadge = photo.locator('button:has(svg.lucide-shield-check)');
+    const fakeVoiceControl = photo.locator('button[aria-pressed]');
+    const verificationBadge = photo.locator('div:has(svg.lucide-shield-check)');
 
-    if (await voiceIntro.count() === 0) continue;
-    await expect(voiceIntro).toBeVisible();
+    await expect(fakeVoiceControl).toHaveCount(0);
     await expect(verificationBadge).toBeVisible();
-
-    await expect.poll(async () => {
-      const voiceBox = await voiceIntro.boundingBox();
-      const badgeBox = await verificationBadge.boundingBox();
-      if (!voiceBox || !badgeBox) return -1;
-      const overlapWidth = Math.max(0, Math.min(voiceBox.x + voiceBox.width, badgeBox.x + badgeBox.width) - Math.max(voiceBox.x, badgeBox.x));
-      const overlapHeight = Math.max(0, Math.min(voiceBox.y + voiceBox.height, badgeBox.y + badgeBox.height) - Math.max(voiceBox.y, badgeBox.y));
-      return overlapWidth * overlapHeight;
-    }).toBe(0);
+    await expect(verificationBadge).not.toHaveAttribute('role', 'button');
   }
 });
 

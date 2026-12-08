@@ -63,6 +63,12 @@ export const isSafeProfilePhotoUrl = (value: unknown): value is string =>
   value.trim() === value &&
   /^\/api\/photos\/[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value);
 
+export function getDiscoveryErrorMessage(_error: unknown, connectionError: string): string {
+  // Discovery failures may contain transport, server, or internal configuration
+  // details. Never render raw exception text in the user-facing mobile UI.
+  return connectionError;
+}
+
 export function isCurrentDiscoverySearchResponse(
   requestId: number,
   currentRequestId: number,
@@ -170,32 +176,45 @@ const VoiceIntroPlayer: React.FC<{ userId: string; displayName: string }> = ({ u
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const mountedRef = useRef(true);
+  const loadAbortController = useRef<AbortController | null>(null);
   useEffect(() => {
     mountedRef.current = true;
-    return () => { mountedRef.current = false; };
+    return () => {
+      mountedRef.current = false;
+      loadAbortController.current?.abort();
+      loadAbortController.current = null;
+    };
   }, []);
   useEffect(() => {
     if (!audioUrl) return;
     return () => URL.revokeObjectURL(audioUrl);
   }, [audioUrl]);
   const load = async () => {
-    if (busy || audioUrl) return;
+    if (busy || audioUrl || loadAbortController.current) return;
+    const controller = new AbortController();
+    loadAbortController.current = controller;
     setBusy(true);
     setError('');
     try {
-      const response = await fetch('/api/profiles/' + encodeURIComponent(userId) + '/voice-intro', { credentials: 'include' });
+      const response = await fetch('/api/profiles/' + encodeURIComponent(userId) + '/voice-intro', {
+        credentials: 'include',
+        signal: controller.signal
+      });
       if (!response.ok) throw new Error(t('voiceIntroPlaybackError'));
       const blob = await response.blob();
       if (blob.size < 64 || blob.size > 2 * 1024 * 1024) throw new Error(t('voiceIntroPlaybackError'));
       const url = URL.createObjectURL(blob);
-      if (!mountedRef.current) {
+      if (!mountedRef.current || controller.signal.aborted) {
         URL.revokeObjectURL(url);
         return;
       }
       setAudioUrl(url);
-    } catch (cause) {
-      if (mountedRef.current) setError(cause instanceof Error ? cause.message : t('voiceIntroPlaybackError'));
+    } catch {
+      if (mountedRef.current && !controller.signal.aborted) {
+        setError(t('voiceIntroPlaybackError'));
+      }
     } finally {
+      if (loadAbortController.current === controller) loadAbortController.current = null;
       if (mountedRef.current) setBusy(false);
     }
   };
@@ -337,7 +356,7 @@ export const ServerDiscoveryPanel: React.FC<ServerDiscoveryPanelProps> = ({ onOp
         setProfiles([]);
         setDailyQuota(null);
         setAuthenticated(true);
-        setNotice(data?.message || t('trialEndedSearch'));
+        setNotice(t('trialEndedSearch'));
         return;
       }
       if (!response.ok) throw new Error(t('searchSetupError'));
@@ -366,7 +385,7 @@ export const ServerDiscoveryPanel: React.FC<ServerDiscoveryPanelProps> = ({ onOp
         setProfiles([]);
         setDailyQuota(null);
         setSearchFailed(true);
-        setNotice(error instanceof Error ? error.message : t('connectionError'));
+        setNotice(getDiscoveryErrorMessage(error, t('connectionError')));
       }
     } finally {
       if (isCurrentDiscoverySearchResponse(requestId, searchRequestId.current, actionEpoch, sessionEpoch.current)) {
@@ -451,7 +470,7 @@ export const ServerDiscoveryPanel: React.FC<ServerDiscoveryPanelProps> = ({ onOp
         setNotice(t('signInToLike'));
         return;
       }
-      if (response.status === 402) throw new Error(data?.message || t('trialEndedLike'));
+      if (response.status === 402) throw new Error(t('trialEndedLike'));
       if (response.status === 403 && data?.error === 'profile_not_issued_today') {
         await search();
         if (actionEpoch === sessionEpoch.current) setNotice(t('profileNotIssuedToday'));
@@ -485,7 +504,7 @@ export const ServerDiscoveryPanel: React.FC<ServerDiscoveryPanelProps> = ({ onOp
       setProfiles(current => current.filter(item => item.id !== profile.id));
     } catch (error) {
       if (actionEpoch === sessionEpoch.current) {
-        setNotice(error instanceof Error ? error.message : t('sendLikeError'));
+        setNotice(t('sendLikeError'));
       }
     } finally {
       if (actionEpoch === sessionEpoch.current) setBusy(false);
@@ -508,7 +527,7 @@ export const ServerDiscoveryPanel: React.FC<ServerDiscoveryPanelProps> = ({ onOp
         setNotice(t('signInToPass'));
         return;
       }
-      if (response.status === 402) throw new Error(data?.message || t('trialEndedPass'));
+      if (response.status === 402) throw new Error(t('trialEndedPass'));
       if (response.status === 403 && data?.error === 'profile_not_issued_today') {
         await search();
         if (actionEpoch === sessionEpoch.current) setNotice(t('profileNotIssuedToday'));
@@ -525,7 +544,7 @@ export const ServerDiscoveryPanel: React.FC<ServerDiscoveryPanelProps> = ({ onOp
       setNotice(t('passedProfileNotice'));
     } catch (error) {
       if (actionEpoch === sessionEpoch.current) {
-        setNotice(error instanceof Error ? error.message : t('passError'));
+        setNotice(t('passError'));
       }
     } finally {
       if (actionEpoch === sessionEpoch.current) setBusy(false);
@@ -578,7 +597,7 @@ export const ServerDiscoveryPanel: React.FC<ServerDiscoveryPanelProps> = ({ onOp
         setNotice(t('signInToUndoAction'));
         return;
       }
-      if (response.status === 402) throw new Error(data?.message || t('premiumUndoRequired'));
+      if (response.status === 402) throw new Error(t('premiumUndoRequired'));
       if (response.status === 404) throw new Error(t('undoUnavailable'));
       if (response.status === 409 && data?.error === 'quota_policy_changed_retry') {
         await search();
@@ -610,7 +629,7 @@ export const ServerDiscoveryPanel: React.FC<ServerDiscoveryPanelProps> = ({ onOp
         ? t('undoLikeSuccess').replace('{name}', restoredProfile.displayName)
         : t('undoPassSuccess'));
     } catch (error) {
-      if (actionEpoch === sessionEpoch.current) setNotice(error instanceof Error ? error.message : t('undoActionError'));
+      if (actionEpoch === sessionEpoch.current) setNotice(t('undoActionError'));
     } finally {
       if (actionEpoch === sessionEpoch.current) setBusy(false);
     }
@@ -639,7 +658,7 @@ export const ServerDiscoveryPanel: React.FC<ServerDiscoveryPanelProps> = ({ onOp
       setReportDetails('');
       setNotice(t('reportSuccess'));
     } catch (error) {
-      if (actionEpoch === sessionEpoch.current) setNotice(error instanceof Error ? error.message : t('reportError'));
+      if (actionEpoch === sessionEpoch.current) setNotice(t('reportError'));
     } finally {
       if (actionEpoch === sessionEpoch.current) setBusy(false);
     }
@@ -669,7 +688,7 @@ export const ServerDiscoveryPanel: React.FC<ServerDiscoveryPanelProps> = ({ onOp
       setProfiles(current => current.filter(item => item.id !== profile.id));
       setNotice(t('blockedProfileNotice').replace('{name}', profile.displayName));
     } catch (error) {
-      if (actionEpoch === sessionEpoch.current) setNotice(error instanceof Error ? error.message : t('blockOperationError'));
+      if (actionEpoch === sessionEpoch.current) setNotice(t('blockOperationError'));
     } finally {
       if (actionEpoch === sessionEpoch.current) setBusy(false);
     }
@@ -704,7 +723,7 @@ export const ServerDiscoveryPanel: React.FC<ServerDiscoveryPanelProps> = ({ onOp
       setBlockedIds(nextProfiles.map(item => item.id));
       setBlockedProfilesOpen(true);
     } catch (error) {
-      if (actionEpoch === sessionEpoch.current) setNotice(error instanceof Error ? error.message : t('blockedProfilesLoadError'));
+      if (actionEpoch === sessionEpoch.current) setNotice(t('blockedProfilesLoadError'));
     } finally {
       if (actionEpoch === sessionEpoch.current) setBusy(false);
     }
@@ -730,16 +749,16 @@ export const ServerDiscoveryPanel: React.FC<ServerDiscoveryPanelProps> = ({ onOp
       setBlockedIds(current => current.filter(id => id !== profile.id));
       setNotice(t('unblockSuccess').replace('{name}', profile.displayName));
     } catch (error) {
-      if (actionEpoch === sessionEpoch.current) setNotice(error instanceof Error ? error.message : t('blockOperationError'));
+      if (actionEpoch === sessionEpoch.current) setNotice(t('blockOperationError'));
     } finally {
       if (actionEpoch === sessionEpoch.current) setBusy(false);
     }
   };
 
   return (
-    <section className="vow-screen mb-5 rounded-3xl border border-emerald-500/20 bg-stone-900/80 p-4 sm:p-5">
+    <section className="vow-screen mb-5 rounded-3xl border border-rose-500/20 bg-stone-900/80 p-4 sm:p-5">
       <div className="mb-3">
-        <p className="text-[10px] uppercase tracking-[0.2em] text-emerald-300">{t('serverSearchEyebrow')}</p>
+        <p className="text-[10px] uppercase tracking-[0.2em] text-rose-300">{t('serverSearchEyebrow')}</p>
         <h3 className="mt-1 text-lg font-bold text-white">{t('serverProfilesTitle')}</h3>
         <p className="mt-1 text-xs leading-relaxed text-stone-400">{t('realProfilesNote')}</p>
       </div>
@@ -755,36 +774,54 @@ export const ServerDiscoveryPanel: React.FC<ServerDiscoveryPanelProps> = ({ onOp
       {authenticated === false ? (
         <div className="rounded-2xl border border-white/10 bg-stone-950/60 p-4">
           <p className="text-sm text-stone-200">{t('signInToSearch')}</p>
-          <button type="button" onClick={onOpenAccount} className="mt-3 min-h-11 rounded-xl bg-rose-600 px-4 py-2.5 text-xs font-bold text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-400">{t('login')}</button>
+          <button type="button" onClick={onOpenAccount} className="mt-3 min-h-11 rounded-xl bg-rose-600 px-4 py-2.5 text-xs font-bold text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-rose-300">{t('login')}</button>
         </div>
       ) : (
         <>
           <div className="mb-3 flex items-center justify-between gap-3">
             <p className="text-xs text-stone-400">{t('registeredProfiles')}{profiles.length ? ` · ${formatNumber(profiles.length)}` : ''}</p>
-            <button type="button" onClick={() => setFiltersOpen(value => !value)} aria-expanded={filtersOpen} aria-controls="server-discovery-filters" className="flex min-h-11 shrink-0 items-center gap-2 rounded-xl border border-white/10 bg-stone-950/50 px-3 text-xs font-semibold text-stone-200 hover:border-emerald-400/40 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-400">
+            <button type="button" onClick={() => setFiltersOpen(value => !value)} aria-expanded={filtersOpen} aria-controls="server-discovery-filters" className="flex min-h-11 shrink-0 items-center gap-2 rounded-xl border border-white/10 bg-stone-950/50 px-3 text-xs font-semibold text-stone-200 hover:border-rose-400/40 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-rose-300">
               <span>{t('filters')}</span>
               {(() => {
                 const activeFilters = Number(Boolean(country.trim())) + Number(Boolean(city.trim())) + Number(minAge !== 18 || maxAge !== 99) + Number(intent !== 'all') + Number(familyFormat !== 'all') + Number(childrenFilter !== 'all') + Number(minFinancialAlignment > 0);
-                return activeFilters > 0 ? <span className="inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-emerald-500/20 px-1.5 text-[10px] text-emerald-200">{activeFilters}</span> : null;
+                return activeFilters > 0 ? <span className="inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-rose-500/20 px-1.5 text-[10px] text-rose-200">{activeFilters}</span> : null;
               })()}
             </button>
           </div>
           {filtersOpen && <div id="server-discovery-filters" className="mb-4 grid grid-cols-1 gap-2 rounded-2xl border border-white/10 bg-stone-950/50 p-3 min-[360px]:grid-cols-2">
-            <label className="text-xs text-stone-300">{t('country')}<input name="filter-country" value={country} onChange={e => setCountry(e.target.value)} placeholder={t('anyCountry')} className="mt-1 min-h-11 w-full rounded-xl border border-white/10 bg-stone-950 p-2.5 text-sm text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-400" /></label>
-            <label className="text-xs text-stone-300">{t('city')}<input name="filter-city" value={city} onChange={e => setCity(e.target.value)} placeholder={t('anyCity')} className="mt-1 min-h-11 w-full rounded-xl border border-white/10 bg-stone-950 p-2.5 text-sm text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-400" /></label>
-            <label className="text-xs text-stone-300">{t('ageFrom')}<input name="filter-age-from" type="number" min="18" max={maxAge} value={minAge} onChange={e => setMinAge(Math.min(maxAge, Math.max(18, Number(e.target.value) || 18)))} className="mt-1 min-h-11 w-full rounded-xl border border-white/10 bg-stone-950 p-2.5 text-sm text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-400" /></label>
-            <label className="text-xs text-stone-300">{t('ageTo')}<input name="filter-age-to" type="number" min={minAge} max="120" value={maxAge} onChange={e => setMaxAge(Math.max(minAge, Math.min(120, Number(e.target.value) || minAge)))} className="mt-1 min-h-11 w-full rounded-xl border border-white/10 bg-stone-950 p-2.5 text-sm text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-400" /></label>
-            <label className="text-xs text-stone-300">{t('relationshipGoal')}<select name="filter-relationship-goal" value={intent} onChange={e => setIntent(e.target.value)} className="mt-1 min-h-11 w-full rounded-xl border border-white/10 bg-stone-950 p-2.5 text-sm text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-400"><option value="all">{t('any')}</option><option value="marriage_family">{t('marriageFamily')}</option><option value="family_without_marriage">{t('familyWithoutMarriage')}</option><option value="serious_relationship">{t('seriousRelationship')}</option></select></label>
-            <label className="text-xs text-stone-300">{t('familyFormat')}<select name="filter-family-format" value={familyFormat} onChange={e => setFamilyFormat(e.target.value)} className="mt-1 min-h-11 w-full rounded-xl border border-white/10 bg-stone-950 p-2.5 text-sm text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-400"><option value="all">{t('anyFormat')}</option><option value="marriage">{t('marriageOnly')}</option><option value="cohabitation">{t('cohabitation')}</option><option value="open_to_both">{t('openToBoth')}</option></select></label>
-            <label className="text-xs text-stone-300">{t('children')}<select name="filter-children" value={childrenFilter} onChange={e => setChildrenFilter(e.target.value)} className="mt-1 min-h-11 w-full rounded-xl border border-white/10 bg-stone-950 p-2.5 text-sm text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-400"><option value="all">{t('notImportant')}</option><option value="false">{t('noChildren')}</option><option value="true">{t('hasChildren')}</option></select></label>
-            <label className="text-xs text-stone-300">{t('financialMatch')}<select name="filter-financial-alignment" value={minFinancialAlignment} onChange={e => setMinFinancialAlignment(Number(e.target.value))} className="mt-1 min-h-11 w-full rounded-xl border border-white/10 bg-stone-950 p-2.5 text-sm text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-400"><option value="0">{t('doNotFilter')}</option><option value="33">{t('financialFrom33')}</option><option value="67">{t('financialFrom67')}</option><option value="100">{t('financialOnly100')}</option></select></label>
+            <label className="text-xs text-stone-300">{t('country')}<input name="filter-country" value={country} onChange={e => setCountry(e.target.value)} placeholder={t('anyCountry')} className="mt-1 min-h-11 w-full rounded-xl border border-white/10 bg-stone-950 p-2.5 text-sm text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-rose-300" /></label>
+            <label className="text-xs text-stone-300">{t('city')}<input name="filter-city" value={city} onChange={e => setCity(e.target.value)} placeholder={t('anyCity')} className="mt-1 min-h-11 w-full rounded-xl border border-white/10 bg-stone-950 p-2.5 text-sm text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-rose-300" /></label>
+            <label className="text-xs text-stone-300">{t('ageFrom')}<input name="filter-age-from" type="number" min="18" max={maxAge} value={minAge} onChange={e => setMinAge(Math.min(maxAge, Math.max(18, Number(e.target.value) || 18)))} className="mt-1 min-h-11 w-full rounded-xl border border-white/10 bg-stone-950 p-2.5 text-sm text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-rose-300" /></label>
+            <label className="text-xs text-stone-300">{t('ageTo')}<input name="filter-age-to" type="number" min={minAge} max="120" value={maxAge} onChange={e => setMaxAge(Math.max(minAge, Math.min(120, Number(e.target.value) || minAge)))} className="mt-1 min-h-11 w-full rounded-xl border border-white/10 bg-stone-950 p-2.5 text-sm text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-rose-300" /></label>
+            <label className="text-xs text-stone-300">{t('relationshipGoal')}<select name="filter-relationship-goal" value={intent} onChange={e => setIntent(e.target.value)} className="mt-1 min-h-11 w-full rounded-xl border border-white/10 bg-stone-950 p-2.5 text-sm text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-rose-300"><option value="all">{t('any')}</option><option value="marriage_family">{t('marriageFamily')}</option><option value="family_without_marriage">{t('familyWithoutMarriage')}</option><option value="serious_relationship">{t('seriousRelationship')}</option></select></label>
+            <label className="text-xs text-stone-300">{t('familyFormat')}<select name="filter-family-format" value={familyFormat} onChange={e => setFamilyFormat(e.target.value)} className="mt-1 min-h-11 w-full rounded-xl border border-white/10 bg-stone-950 p-2.5 text-sm text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-rose-300"><option value="all">{t('anyFormat')}</option><option value="marriage">{t('marriageOnly')}</option><option value="cohabitation">{t('cohabitation')}</option><option value="open_to_both">{t('openToBoth')}</option></select></label>
+            <label className="text-xs text-stone-300">{t('children')}<select name="filter-children" value={childrenFilter} onChange={e => setChildrenFilter(e.target.value)} className="mt-1 min-h-11 w-full rounded-xl border border-white/10 bg-stone-950 p-2.5 text-sm text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-rose-300"><option value="all">{t('notImportant')}</option><option value="false">{t('noChildren')}</option><option value="true">{t('hasChildren')}</option></select></label>
+            <label className="text-xs text-stone-300">{t('financialMatch')}<select name="filter-financial-alignment" value={minFinancialAlignment} onChange={e => setMinFinancialAlignment(Number(e.target.value))} className="mt-1 min-h-11 w-full rounded-xl border border-white/10 bg-stone-950 p-2.5 text-sm text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-rose-300"><option value="0">{t('doNotFilter')}</option><option value="33">{t('financialFrom33')}</option><option value="67">{t('financialFrom67')}</option><option value="100">{t('financialOnly100')}</option></select></label>
           </div>}
+          <button
+            type="button"
+            data-testid="server-discovery-reset-filters"
+            onClick={() => {
+              setCountry('');
+              setCity('');
+              setMinAge(18);
+              setMaxAge(99);
+              setIntent('all');
+              setFamilyFormat('all');
+              setChildrenFilter('all');
+              setMinFinancialAlignment(0);
+            }}
+            disabled={busy || (!country.trim() && !city.trim() && minAge === 18 && maxAge === 99 && intent === 'all' && familyFormat === 'all' && childrenFilter === 'all' && minFinancialAlignment === 0)}
+            className="mb-3 min-h-11 w-full rounded-xl border border-white/10 px-3 py-2 text-xs font-semibold text-stone-300 transition-colors hover:border-rose-400/40 hover:text-rose-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-rose-300 disabled:cursor-not-allowed disabled:opacity-40"
+          >
+            {t('resetFilters')}
+          </button>
           <div className="mb-3 grid grid-cols-2 gap-2">
-            <button type="button" data-testid="server-discovery-search" onClick={() => { setFiltersOpen(false); void search(); }} disabled={busy} className="min-h-11 rounded-xl bg-emerald-700 px-3 py-2.5 text-sm font-bold text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-400 disabled:opacity-50">{busy ? t('searching') : t('search')}</button>
-            <button type="button" data-testid="server-discovery-swipe-mode" onClick={() => setSwipeMode(value => !value)} aria-pressed={swipeMode} className={`min-h-11 rounded-xl border px-3 py-2.5 text-xs font-semibold focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-400 ${swipeMode ? 'border-emerald-400/50 bg-emerald-500/10 text-emerald-100' : 'border-white/10 text-stone-300'}`}>{swipeMode ? t('listMode') : t('swipeMode')}</button>
+            <button type="button" data-testid="server-discovery-search" onClick={() => { setFiltersOpen(false); void search(); }} disabled={busy} className="min-h-11 rounded-xl bg-rose-600 px-3 py-2.5 text-sm font-bold text-white hover:bg-rose-500 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-rose-300 disabled:opacity-50">{busy ? t('searching') : t('search')}</button>
+            <button type="button" data-testid="server-discovery-swipe-mode" onClick={() => setSwipeMode(value => !value)} aria-pressed={swipeMode} className={`min-h-11 rounded-xl border px-3 py-2.5 text-xs font-semibold focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-rose-300 ${swipeMode ? 'border-rose-400/50 bg-rose-500/10 text-rose-100' : 'border-white/10 text-stone-300'}`}>{swipeMode ? t('listMode') : t('swipeMode')}</button>
           </div>
-          <button type="button" onClick={() => void undoPass()} disabled={busy} className="mb-3 min-h-11 w-full rounded-xl border border-amber-500/30 px-4 py-2.5 text-xs font-semibold text-amber-200 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-400 disabled:opacity-50">↶ {t('undoAction')}</button>
-          <button type="button" onClick={() => void toggleBlockedProfiles()} disabled={busy} aria-expanded={blockedProfilesOpen} aria-controls="blocked-profiles-panel" className="mb-3 min-h-11 w-full rounded-xl border border-white/10 px-4 py-2.5 text-xs font-semibold text-stone-200 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-400 disabled:opacity-50">
+          <button type="button" onClick={() => void undoPass()} disabled={busy} className="mb-3 min-h-11 w-full rounded-xl border border-amber-500/30 px-4 py-2.5 text-xs font-semibold text-amber-200 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-rose-300 disabled:opacity-50">↶ {t('undoAction')}</button>
+          <button type="button" onClick={() => void toggleBlockedProfiles()} disabled={busy} aria-expanded={blockedProfilesOpen} aria-controls="blocked-profiles-panel" className="mb-3 min-h-11 w-full rounded-xl border border-white/10 px-4 py-2.5 text-xs font-semibold text-stone-200 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-rose-300 disabled:opacity-50">
             {blockedProfilesOpen ? t('hideBlockedProfiles') : t('manageBlockedProfiles')}
           </button>
           {blockedProfilesOpen && (
@@ -797,7 +834,7 @@ export const ServerDiscoveryPanel: React.FC<ServerDiscoveryPanelProps> = ({ onOp
                   {blockedProfiles.map(profile => (
                     <li key={profile.id} className="flex items-center justify-between gap-3 rounded-xl border border-white/5 p-2">
                       <span className="min-w-0 truncate text-xs text-stone-200">{profile.displayName}</span>
-                      <button type="button" onClick={() => void unblock(profile)} disabled={busy} className="min-h-11 min-w-11 shrink-0 rounded-lg border border-emerald-500/30 px-3 py-2 text-xs font-semibold text-emerald-200 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-400 disabled:opacity-50">{t('unblock')}</button>
+                      <button type="button" onClick={() => void unblock(profile)} disabled={busy} className="min-h-11 min-w-11 shrink-0 rounded-lg border border-emerald-500/30 px-3 py-2 text-xs font-semibold text-emerald-200 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-rose-300 disabled:opacity-50">{t('unblock')}</button>
                     </li>
                   ))}
                 </ul>
@@ -810,7 +847,7 @@ export const ServerDiscoveryPanel: React.FC<ServerDiscoveryPanelProps> = ({ onOp
             <div className="mb-3 rounded-2xl border border-white/10 bg-stone-950/60 p-4 text-center" aria-live="polite">
               <p className="text-sm font-semibold text-stone-200">{searchFailed ? (notice || t('connectionError')) : t('noProfilesForFilters')}</p>
               {!searchFailed && <p className="mt-1 text-xs leading-relaxed text-stone-400">{t('demoFilterHint')}</p>}
-              <button type="button" onClick={() => void search()} className="mt-3 min-h-11 rounded-xl border border-emerald-500/30 px-4 py-2.5 text-sm font-semibold text-emerald-200 hover:bg-emerald-950/40 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-300">{t('retry')}</button>
+              <button type="button" onClick={() => void search()} className="mt-3 min-h-11 rounded-xl border border-rose-500/30 px-4 py-2.5 text-sm font-semibold text-rose-200 hover:bg-rose-950/40 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-rose-300">{t('retry')}</button>
             </div>
           )}
           {busy && <p role="status" aria-live="polite" aria-atomic="true" className="mb-3 rounded-xl border border-white/10 bg-stone-950/40 px-3 py-3 text-center text-xs text-stone-300">{t('searching')}</p>}
@@ -879,7 +916,7 @@ export const ServerDiscoveryPanel: React.FC<ServerDiscoveryPanelProps> = ({ onOp
                         type="button"
                         onClick={() => setCollapsedPhotoProfileId(current => current === profile.id ? null : profile.id)}
                         aria-expanded={collapsedPhotoProfileId !== profile.id}
-                        className="flex min-h-11 w-full items-center justify-center rounded-xl border border-white/10 px-3 py-2 text-xs font-semibold text-stone-300 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-400"
+                        className="flex min-h-11 w-full items-center justify-center rounded-xl border border-white/10 px-3 py-2 text-xs font-semibold text-stone-300 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-rose-300"
                       >
                         {collapsedPhotoProfileId === profile.id ? t('expandPhoto') : t('collapsePhoto')}
                       </button>
@@ -918,7 +955,7 @@ export const ServerDiscoveryPanel: React.FC<ServerDiscoveryPanelProps> = ({ onOp
                                   aria-current={isSelected ? "true" : undefined}
                                   aria-label={t('photoAlt').replace('{name}', profile.displayName).replace('{number}', String(index + 1))}
                                   aria-pressed={isSelected}
-                                  className={'min-h-14 min-w-14 h-14 w-14 shrink-0 overflow-hidden rounded-lg border-2 bg-stone-900 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-400 ' + (isSelected ? 'border-rose-400' : 'border-white/15')}
+                                  className={'min-h-14 min-w-14 h-14 w-14 shrink-0 overflow-hidden rounded-lg border-2 bg-stone-900 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-rose-300 ' + (isSelected ? 'border-rose-400' : 'border-white/15')}
                                 >
                                   <img src={url} alt="" loading="lazy" decoding="async" draggable={false} referrerPolicy="no-referrer" className="h-full w-full object-cover" />
                                 </button>
@@ -981,18 +1018,18 @@ export const ServerDiscoveryPanel: React.FC<ServerDiscoveryPanelProps> = ({ onOp
                 {profile.languages?.length ? <p className="mt-1 text-xs text-stone-400">{t('languages')}: {profile.languages.join(', ')}</p> : null}
                 <p className="mt-2 text-[10px] text-stone-500">{profile.relationshipIntent === 'marriage_family' ? t('profileMarriage') : t('profileSerious')}</p>
                 <div className="mt-4 grid grid-cols-1 gap-2 min-[360px]:grid-cols-2">
-                  <button type="button" onClick={() => void pass(profile)} disabled={busy} className="vow-motion-button vow-pass-button flex min-h-12 items-center justify-center rounded-xl border border-white/10 px-3 py-3 text-sm font-semibold text-stone-300 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-400 disabled:opacity-50">{t('pass')}</button>
-                  <button type="button" onClick={() => void like(profile)} disabled={busy || likedIds.includes(profile.id)} className="vow-motion-button vow-like-button flex min-h-12 items-center justify-center rounded-xl border border-rose-500/30 bg-rose-500/10 px-3 py-3 text-sm font-bold text-rose-200 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-400 disabled:opacity-50">{likedIds.includes(profile.id) ? t('liked') : t('like')}</button>
+                  <button type="button" onClick={() => void pass(profile)} disabled={busy} className="vow-motion-button vow-pass-button flex min-h-12 items-center justify-center rounded-xl border border-white/10 px-3 py-3 text-sm font-semibold text-stone-300 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-rose-300 disabled:opacity-50">{t('pass')}</button>
+                  <button type="button" onClick={() => void like(profile)} disabled={busy || likedIds.includes(profile.id)} className="vow-motion-button vow-like-button flex min-h-12 items-center justify-center rounded-xl border border-rose-500/30 bg-rose-500/10 px-3 py-3 text-sm font-bold text-rose-200 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-rose-300 disabled:opacity-50">{likedIds.includes(profile.id) ? t('liked') : t('like')}</button>
                 </div>
                 <div className="mt-2 grid grid-cols-1 gap-2 min-[360px]:grid-cols-2">
-                  <button type="button" onClick={() => void block(profile)} disabled={busy || blockedIds.includes(profile.id)} className="min-h-11 rounded-xl border border-white/10 px-3 py-2 text-xs text-stone-400 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-400 disabled:opacity-50">{t('block')}</button>
-                  <button type="button" onClick={() => { setReportTargetId(reportTargetId === profile.id ? null : profile.id); setReportCategory('fake_profile'); setReportDetails(''); }} aria-expanded={reportTargetId === profile.id} aria-controls={`report-panel-${profileIndex}`} className="min-h-11 rounded-xl border border-white/10 px-3 py-2 text-xs text-stone-400 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-400">{t('report')}</button>
+                  <button type="button" onClick={() => void block(profile)} disabled={busy || blockedIds.includes(profile.id)} className="min-h-11 rounded-xl border border-white/10 px-3 py-2 text-xs text-stone-400 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-rose-300 disabled:opacity-50">{t('block')}</button>
+                  <button type="button" onClick={() => { setReportTargetId(reportTargetId === profile.id ? null : profile.id); setReportCategory('fake_profile'); setReportDetails(''); }} aria-expanded={reportTargetId === profile.id} aria-controls={`report-panel-${profileIndex}`} className="min-h-11 rounded-xl border border-white/10 px-3 py-2 text-xs text-stone-400 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-rose-300">{t('report')}</button>
                 </div>
                 {reportTargetId === profile.id && (
                   <div id={`report-panel-${profileIndex}`} className="mt-2 space-y-2 rounded-xl border border-white/10 bg-stone-900 p-3">
-                    <label htmlFor={`discovery-report-category-${profileIndex}`} className="block text-xs text-stone-300">{t('reportReason')}<select id={`discovery-report-category-${profileIndex}`} name="report-category" value={reportCategory} onChange={e => setReportCategory(e.target.value)} className="mt-1 min-h-11 w-full rounded-lg border border-white/10 bg-stone-950 p-2 text-xs text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-400"><option value="fake_profile">{t('reportFake')}</option><option value="spam">{t('reportSpam')}</option><option value="harassment">{t('reportHarassment')}</option><option value="safety">{t('reportSafety')}</option><option value="children_misrepresentation">{t('reportChildren')}</option><option value="duplicate_profile">{t('reportDuplicate')}</option><option value="other">{t('reportOther')}</option></select></label>
-                    <label htmlFor={`discovery-report-details-${profileIndex}`} className="block text-xs text-stone-300">{t('reportComment')}<textarea id={`discovery-report-details-${profileIndex}`} name="report-details" value={reportDetails} onChange={e => setReportDetails(e.target.value)} maxLength={2000} rows={2} className="mt-1 min-h-11 w-full rounded-lg border border-white/10 bg-stone-950 p-2 text-xs text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-400" /></label>
-                    <button type="button" onClick={() => void submitReport(profile)} disabled={busy} className="min-h-11 w-full rounded-lg bg-rose-700 px-3 py-2 text-xs font-bold text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-400 disabled:opacity-50">{busy ? t('sending') : t('sendReport')}</button>
+                    <label htmlFor={`discovery-report-category-${profileIndex}`} className="block text-xs text-stone-300">{t('reportReason')}<select id={`discovery-report-category-${profileIndex}`} name="report-category" value={reportCategory} onChange={e => setReportCategory(e.target.value)} className="mt-1 min-h-11 w-full rounded-lg border border-white/10 bg-stone-950 p-2 text-xs text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-rose-300"><option value="fake_profile">{t('reportFake')}</option><option value="spam">{t('reportSpam')}</option><option value="harassment">{t('reportHarassment')}</option><option value="safety">{t('reportSafety')}</option><option value="children_misrepresentation">{t('reportChildren')}</option><option value="duplicate_profile">{t('reportDuplicate')}</option><option value="other">{t('reportOther')}</option></select></label>
+                    <label htmlFor={`discovery-report-details-${profileIndex}`} className="block text-xs text-stone-300">{t('reportComment')}<textarea id={`discovery-report-details-${profileIndex}`} name="report-details" value={reportDetails} onChange={e => setReportDetails(e.target.value)} maxLength={2000} rows={2} className="mt-1 min-h-11 w-full rounded-lg border border-white/10 bg-stone-950 p-2 text-xs text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-rose-300" /></label>
+                    <button type="button" onClick={() => void submitReport(profile)} disabled={busy} className="min-h-11 w-full rounded-lg bg-rose-700 px-3 py-2 text-xs font-bold text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-rose-300 disabled:opacity-50">{busy ? t('sending') : t('sendReport')}</button>
                   </div>
                 )}
               </article>
@@ -1012,7 +1049,7 @@ export const ServerDiscoveryPanel: React.FC<ServerDiscoveryPanelProps> = ({ onOp
             <button ref={matchDialogButtonRef} type="button" onClick={() => {
               setMatchedProfile(null);
               window.dispatchEvent(new CustomEvent('vow:match-created'));
-            }} className="vow-motion-button mt-5 min-h-11 w-full rounded-xl bg-rose-600 px-4 py-3 text-sm font-bold text-white hover:bg-rose-500 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-400">{t('sendMessage')}</button>
+            }} className="vow-motion-button mt-5 min-h-11 w-full rounded-xl bg-rose-600 px-4 py-3 text-sm font-bold text-white hover:bg-rose-500 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-rose-300">{t('sendMessage')}</button>
           </div>
         </div>
       )}
