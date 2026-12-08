@@ -83,3 +83,16 @@ test('account reuse digest is keyed, normalized, and fails closed without a stro
   assert.equal(createAccountReuseDigest('user@example.com', 'short'), null);
   assert.equal(createAccountReuseDigest('', key), null);
 });
+
+
+test('discovery search is session-protected, rate-limited, and bounds location filters server-side', async () => {
+  const { readFile } = await import('node:fs/promises');
+  const source = await readFile(new URL('./index.js', import.meta.url), 'utf8');
+  assert.match(source, /app\.get\('\/api\/profiles\/search', profileActionLimiter, requireSession,/);
+  assert.match(source, /const country = cleanFilter\(req\.query\.country, 100\)/);
+  assert.match(source, /const city = cleanFilter\(req\.query\.city, 120\)/);
+  assert.match(source, /const profileActionLimiter = rateLimit\([\s\S]*?windowMs: 15 \* 60 \* 1000,[\s\S]*?limit: 60/);
+  assert.match(source, /p\.country ILIKE '%' \|\| \$2 \|\| '%'/);
+  assert.match(source, /p\.city ILIKE '%' \|\| \$3 \|\| '%'/);
+  assert.match(source, /const \{ assessment_answers: candidateAnswers, my_assessment_answers: myAnswers, \.\.\.publicProfile \} = profile/);
+});
