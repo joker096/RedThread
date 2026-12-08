@@ -785,6 +785,24 @@ export const ServerDiscoveryPanel: React.FC<ServerDiscoveryPanelProps> = ({ onOp
             <label className="text-xs text-stone-300">{t('children')}<select name="filter-children" value={childrenFilter} onChange={e => setChildrenFilter(e.target.value)} className="mt-1 min-h-11 w-full rounded-xl border border-white/10 bg-stone-950 p-2.5 text-sm text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-rose-300"><option value="all">{t('notImportant')}</option><option value="false">{t('noChildren')}</option><option value="true">{t('hasChildren')}</option></select></label>
             <label className="text-xs text-stone-300">{t('financialMatch')}<select name="filter-financial-alignment" value={minFinancialAlignment} onChange={e => setMinFinancialAlignment(Number(e.target.value))} className="mt-1 min-h-11 w-full rounded-xl border border-white/10 bg-stone-950 p-2.5 text-sm text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-rose-300"><option value="0">{t('doNotFilter')}</option><option value="33">{t('financialFrom33')}</option><option value="67">{t('financialFrom67')}</option><option value="100">{t('financialOnly100')}</option></select></label>
           </div>}
+          <button
+            type="button"
+            data-testid="server-discovery-reset-filters"
+            onClick={() => {
+              setCountry('');
+              setCity('');
+              setMinAge(18);
+              setMaxAge(99);
+              setIntent('all');
+              setFamilyFormat('all');
+              setChildrenFilter('all');
+              setMinFinancialAlignment(0);
+            }}
+            disabled={busy || (!country.trim() && !city.trim() && minAge === 18 && maxAge === 99 && intent === 'all' && familyFormat === 'all' && childrenFilter === 'all' && minFinancialAlignment === 0)}
+            className="mb-3 min-h-11 w-full rounded-xl border border-white/10 px-3 py-2 text-xs font-semibold text-stone-300 transition-colors hover:border-rose-400/40 hover:text-rose-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-rose-300 disabled:cursor-not-allowed disabled:opacity-40"
+          >
+            {t('resetFilters')}
+          </button>
           <div className="mb-3 grid grid-cols-2 gap-2">
             <button type="button" data-testid="server-discovery-search" onClick={() => { setFiltersOpen(false); void search(); }} disabled={busy} className="min-h-11 rounded-xl bg-rose-600 px-3 py-2.5 text-sm font-bold text-white hover:bg-rose-500 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-rose-300 disabled:opacity-50">{busy ? t('searching') : t('search')}</button>
             <button type="button" data-testid="server-discovery-swipe-mode" onClick={() => setSwipeMode(value => !value)} aria-pressed={swipeMode} className={`min-h-11 rounded-xl border px-3 py-2.5 text-xs font-semibold focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-rose-300 ${swipeMode ? 'border-rose-400/50 bg-rose-500/10 text-rose-100' : 'border-white/10 text-stone-300'}`}>{swipeMode ? t('listMode') : t('swipeMode')}</button>
