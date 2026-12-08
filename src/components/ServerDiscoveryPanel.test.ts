@@ -224,3 +224,15 @@ test('voice intro playback aborts its private media request when the card unmoun
   assert.match(player, /if \(loadAbortController\.current === controller\) loadAbortController\.current = null/,
     'only the request that owns the controller may clear it');
 });
+
+
+test('discovery and profile actions never render server-controlled error messages', async () => {
+  const { readFile } = await import('node:fs/promises');
+  const source = await readFile(new URL('./ServerDiscoveryPanel.tsx', import.meta.url), 'utf8');
+  assert.doesNotMatch(source, /setNotice\(data\?\.message/);
+  assert.doesNotMatch(source, /throw new Error\(data\?\.message/);
+  assert.match(source, /response\.status === 402\) throw new Error\(t\('trialEndedLike'\)\)/);
+  assert.match(source, /response\.status === 402\) throw new Error\(t\('trialEndedPass'\)\)/);
+  assert.match(source, /response\.status === 402\) throw new Error\(t\('premiumUndoRequired'\)\)/);
+  assert.match(source, /setNotice\(t\('trialEndedSearch'\)\)/);
+});
