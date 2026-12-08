@@ -250,6 +250,6 @@ test('discovery action transport exceptions are mapped to localized notices', as
     'blockOperationError',
     'blockedProfilesLoadError'
   ]) {
-    assert.match(source, new RegExp('setNotice\\\\(t\\\\(\\\\'' + key + '\\\\'\\\\)\\\\)'));
+    assert.match(source, new RegExp(`setNotice\\\\(t\\\\('${key}'\\\\)\\\\)`));
   }
 });
