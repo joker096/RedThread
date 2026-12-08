@@ -3199,7 +3199,7 @@ export function getTranslationCoverage(locale: string) {
 const selectableLanguageOptions = LANGUAGE_OPTIONS.filter(option =>
   option.code === 'auto' || getTranslationCoverage(option.code).translated > 0
 );
-const selectableLocaleCodes = new Set(
+const selectableLocaleCodes = new Set<string>(
   selectableLanguageOptions.filter(option => option.code !== 'auto').map(option => option.code)
 );
 
