@@ -172,7 +172,7 @@ export const HeaderNav: React.FC<HeaderNavProps> = ({
             onClick={allowDemoGenderSwitch ? onToggleGender : undefined}
             disabled={!allowDemoGenderSwitch}
             aria-disabled={!allowDemoGenderSwitch}
-            className={`focus-visible:border-rose-400 disabled:cursor-not-allowed disabled:opacity-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-rose-300 vow-motion-button hidden min-h-11 min-w-11 shrink-0 items-center gap-1.5 rounded-full border px-2.5 py-2 text-[11px] font-semibold transition-all min-[360px]:flex ${
+            className={`focus-visible:border-rose-400 disabled:cursor-not-allowed disabled:opacity-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-rose-300 vow-motion-button hidden min-h-11 min-w-11 shrink-0 items-center gap-1.5 rounded-full border px-2.5 py-2 text-[11px] font-semibold transition-all sm:flex ${
               currentGender === 'female'
                 ? 'bg-rose-950/40 border-rose-500/40 text-rose-200'
                 : 'bg-blue-950/40 border-blue-500/40 text-blue-200'
