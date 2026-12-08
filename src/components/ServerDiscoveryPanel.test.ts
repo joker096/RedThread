@@ -276,7 +276,7 @@ test('registered discovery quick-search fields are accessible, clearable and sub
   assert.match(source, /htmlFor="server-search-city"/);
   assert.match(source, /aria-label="Clear country"/);
   assert.match(source, /aria-label="Clear city"/);
-  assert.match(source, /event\.key === 'Enter' && !busy/);
+  assert.match(source, /event\.key === 'Enter' && !event\.nativeEvent\.isComposing && !busy/);
   assert.match(source, /autoComplete="country-name"/);
   assert.match(source, /autoComplete="address-level2"/);
   assert.match(source, /vow-discovery-search-input/);
