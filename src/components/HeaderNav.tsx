@@ -1,5 +1,5 @@
 import React from 'react';
-import { SlidersHorizontal, Brain, Crown, Sun, Moon, Heart, ShieldCheck, Venus, Mars } from 'lucide-react';
+import { SlidersHorizontal, ClipboardCheck, Crown, Sun, Moon, Heart, ShieldCheck, Venus, Mars } from 'lucide-react';
 import type { DeviceFrame, Gender } from '../types/index.ts';
 import { getSelectableLanguageOptions, getTranslationCoverage, useLocale } from '../i18n/LocaleProvider.tsx';
 
@@ -98,7 +98,7 @@ export const HeaderNav: React.FC<HeaderNavProps> = ({
                 : 'text-stone-400 hover:text-stone-200'
             }`}
           >
-            <Brain className="w-3.5 h-3.5 text-rose-400" />
+            <ClipboardCheck className="w-3.5 h-3.5 text-rose-400" aria-hidden="true" />
             <span>{t('tests')}</span>
           </button>
 
