@@ -200,7 +200,7 @@ test('server discovery exposes a disabled-when-clean reset action for all filter
 test('server discovery primary controls use the Vow rose palette and accessible focus ring', async () => {
   const { readFile } = await import('node:fs/promises');
   const source = await readFile(new URL('./ServerDiscoveryPanel.tsx', import.meta.url), 'utf8');
-  assert.match(source, /data-testid="server-discovery-search"[\s\S]{0,500}bg-rose-600/);
+  assert.match(source, /data-testid="server-discovery-search"[\s\S]{0,500}from-rose-600/);
   assert.doesNotMatch(source, /data-testid="server-discovery-search"[\s\S]{0,500}bg-emerald-700/);
   assert.match(source, /data-testid="server-discovery-swipe-mode"[\s\S]{0,500}border-rose-400\/50 bg-rose-500\/10 text-rose-100/);
   assert.match(source, /vow-screen mb-5 rounded-3xl border border-rose-500\/20/);
@@ -264,4 +264,22 @@ test('voice intro playback never exposes raw transport or media errors', async (
   assert.ok(playerStart >= 0 && playerEnd > playerStart, 'voice intro player exists');
   assert.ok(player.includes("setError(t('voiceIntroPlaybackError'))"));
   assert.ok(!player.includes('cause.message'), 'raw fetch and media errors must not reach the UI');
+});
+
+
+test('registered discovery quick-search fields are accessible, clearable and submit on Enter', async () => {
+  const { readFile } = await import('node:fs/promises');
+  const source = await readFile(new URL('./ServerDiscoveryPanel.tsx', import.meta.url), 'utf8');
+  assert.match(source, /id="server-search-country"/);
+  assert.match(source, /id="server-search-city"/);
+  assert.match(source, /htmlFor="server-search-country"/);
+  assert.match(source, /htmlFor="server-search-city"/);
+  assert.match(source, /aria-label="Clear country"/);
+  assert.match(source, /aria-label="Clear city"/);
+  assert.match(source, /event\.key === 'Enter' && !busy/);
+  assert.match(source, /autoComplete="country-name"/);
+  assert.match(source, /autoComplete="address-level2"/);
+  assert.match(source, /focus-visible:ring-2 focus-visible:ring-rose-400\/35/);
+  assert.equal((source.match(/data-testid="server-discovery-search"/g) || []).length, 1,
+    'only one primary search action should be rendered');
 });
