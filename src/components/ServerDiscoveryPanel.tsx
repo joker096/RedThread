@@ -795,7 +795,7 @@ export const ServerDiscoveryPanel: React.FC<ServerDiscoveryPanelProps> = ({ onOp
           <div className="mb-3 grid grid-cols-1 gap-2 min-[420px]:grid-cols-2" role="search" aria-label={t('serverProfilesTitle')}>
             <div className="relative min-w-0">
               <label htmlFor="server-search-country" className="sr-only">{t('country')}</label>
-              <Search aria-hidden="true" className="pointer-events-none absolute start-3 top-1/2 h-4 w-4 -translate-y-1/2 text-rose-300/80" />
+              <Search aria-hidden="true" className="pointer-events-none absolute start-3 top-1/2 h-4 w-4 -translate-y-1/2 text-stone-400/80" />
               <input
                 id="server-search-country"
                 name="search-country"
@@ -804,9 +804,10 @@ export const ServerDiscoveryPanel: React.FC<ServerDiscoveryPanelProps> = ({ onOp
                 enterKeyHint="search"
                 value={country}
                 onChange={event => setCountry(event.target.value)}
-                onKeyDown={event => { if (event.key === 'Enter' && !busy) { event.preventDefault(); setFiltersOpen(false); void search(); } }}
+                onKeyDown={event => { if (event.key === 'Enter' && !event.nativeEvent.isComposing && !busy) { event.preventDefault(); setFiltersOpen(false); void search(); } }}
                 placeholder={t('anyCountry')}
                 maxLength={100}
+                disabled={busy}
                 spellCheck={false}
                 autoCapitalize="words"
                 className="vow-discovery-search-input h-11 w-full min-w-0 rounded-2xl border border-white/10 bg-stone-950/70 ps-10 pe-11 text-sm text-white outline-none transition-colors placeholder:text-stone-500"
@@ -826,7 +827,8 @@ export const ServerDiscoveryPanel: React.FC<ServerDiscoveryPanelProps> = ({ onOp
                 onChange={event => setCity(event.target.value)}
                 onKeyDown={event => { if (event.key === 'Enter' && !busy) { event.preventDefault(); setFiltersOpen(false); void search(); } }}
                 placeholder={t('anyCity')}
-                maxLength={100}
+                maxLength={120}
+                disabled={busy}
                 spellCheck={false}
                 autoCapitalize="words"
                 className="vow-discovery-search-input h-11 w-full min-w-0 rounded-2xl border border-white/10 bg-stone-950/70 ps-10 pe-11 text-sm text-white outline-none transition-colors placeholder:text-stone-500"
