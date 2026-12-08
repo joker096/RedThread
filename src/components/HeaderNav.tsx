@@ -199,15 +199,17 @@ export const HeaderNav: React.FC<HeaderNavProps> = ({
             <button
               type="button"
               onClick={onOpenPremiumModal}
-              className={`focus-visible:border-rose-400 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-rose-300 vow-motion-button hidden min-h-11 shrink-0 items-center gap-1.5 rounded-full px-3 text-xs font-bold lg:flex ${
+              className={`focus-visible:border-rose-400 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-rose-300 vow-motion-button flex min-h-11 min-w-11 shrink-0 items-center justify-center gap-1.5 rounded-full px-2.5 text-xs font-bold lg:px-3 ${
                 isLadyPremium
                   ? 'bg-amber-400 text-stone-950'
                   : 'border border-rose-500/30 bg-rose-950/50 text-rose-100 hover:bg-rose-900/60'
               }`}
               aria-label={isLadyPremium ? t('vipLabel') : t('ladyVipLabel')}
+              title={isLadyPremium ? t('vipLabel') : t('ladyVipLabel')}
+              aria-haspopup="dialog"
             >
-              <Crown className="h-3.5 w-3.5" />
-              <span>{isLadyPremium ? t('vipLabel') : t('ladyVipLabel')}</span>
+              <Crown className="h-4 w-4 shrink-0" aria-hidden="true" />
+              <span className="hidden lg:inline">{isLadyPremium ? t('vipLabel') : t('ladyVipLabel')}</span>
             </button>
           )}
 
