@@ -236,3 +236,20 @@ test('discovery and profile actions never render server-controlled error message
   assert.match(source, /response\.status === 402\) throw new Error\(t\('premiumUndoRequired'\)\)/);
   assert.match(source, /setNotice\(t\('trialEndedSearch'\)\)/);
 });
+
+
+test('discovery action transport exceptions are mapped to localized notices', async () => {
+  const { readFile } = await import('node:fs/promises');
+  const source = await readFile(new URL('./ServerDiscoveryPanel.tsx', import.meta.url), 'utf8');
+  assert.doesNotMatch(source, /setNotice\\(error instanceof Error \\? error\\.message/);
+  for (const key of [
+    'sendLikeError',
+    'passError',
+    'undoActionError',
+    'reportError',
+    'blockOperationError',
+    'blockedProfilesLoadError'
+  ]) {
+    assert.match(source, new RegExp('setNotice\\\\(t\\\\(\\\\'' + key + '\\\\'\\\\)\\\\)'));
+  }
+});
