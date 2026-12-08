@@ -14,7 +14,7 @@ import {
   ChevronUp,
   Award, 
   Zap, 
-  Brain, 
+  UserRound, 
   ExternalLink, 
   Gift,
   Star
@@ -560,7 +560,7 @@ export const RadarDiscovery: React.FC<RadarDiscoveryProps> = ({
               <div className="flex flex-wrap gap-1.5 mb-2.5">
                 {currentProfile.mbti && (
                   <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-rose-500/15 border border-rose-500/30 text-rose-300 flex items-center gap-1">
-                    <Brain className="w-3 h-3 text-rose-400" />
+                    <UserRound className="w-3 h-3 text-rose-400" aria-hidden="true" />
                     {currentProfile.mbti}
                   </span>
                 )}
