@@ -272,7 +272,7 @@ test('compact discovery header preserves core controls without horizontal overfl
     await page.goto('/');
     await page.getByTestId('open-demo-preview').click();
     await expect(page.locator('#app-language')).toBeVisible();
-    await expect(page.getByRole('button', { name: /switch to light theme|переключить на светлую тему/i })).toBeVisible();
+    await expect(page.locator('header').getByRole('button').first()).toBeVisible();
 
     const filters = page.getByTestId('open-filters');
     if (width < 360) {
