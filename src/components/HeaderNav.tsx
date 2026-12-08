@@ -17,7 +17,6 @@ interface HeaderNavProps {
   onToggleDeviceFrame: (frame: DeviceFrame) => void;
   onOpenPremiumModal: () => void;
   showPremiumAction?: boolean;
-  onOpenBotScanner: () => void;
   onOpenAdManager: () => void;
   onOpenFilters: () => void;
   showFilters?: boolean;
@@ -40,7 +39,6 @@ export const HeaderNav: React.FC<HeaderNavProps> = ({
   onToggleDeviceFrame,
   onOpenPremiumModal,
   showPremiumAction = true,
-  onOpenBotScanner,
   onOpenAdManager,
   onOpenFilters,
   showFilters = true,
