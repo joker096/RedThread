@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { 
   Heart, 
   X, 
@@ -64,7 +64,7 @@ export const RadarDiscovery: React.FC<RadarDiscoveryProps> = ({
 }) => {
   // Defense in depth: discovery never renders sponsored placements, even if
   // a caller accidentally bypasses the upstream candidate filters.
-  const profiles = suppliedProfiles.filter(profile => !profile.isSponsorAd);
+  const profiles = useMemo(() => suppliedProfiles.filter(profile => !profile.isSponsorAd), [suppliedProfiles]);
   const { t } = useLocale();
   const [currentIndex, setCurrentIndex] = useState(0);
   const [isPlayingAudio, setIsPlayingAudio] = useState(false);
@@ -105,7 +105,7 @@ export const RadarDiscovery: React.FC<RadarDiscoveryProps> = ({
 
   const currentProfile = profiles[currentIndex];
   useEffect(() => { setPhotoCollapsed(false); setPhotoIndex(0); photoTouchStart.current = null; suppressPhotoNavClick.current = false; }, [currentProfile?.id]);
-  const profilePoolSignature = profiles.map(profile => profile.id).join('\u001f');
+  const profilePoolSignature = useMemo(() => profiles.map(profile => profile.id).join('\u001f'), [profiles]);
   const previousPoolSignature = useRef(profilePoolSignature);
 
   useEffect(() => {
@@ -265,7 +265,7 @@ export const RadarDiscovery: React.FC<RadarDiscoveryProps> = ({
   };
 
   const toggleAudio = () => {
-    setIsPlayingAudio(!isPlayingAudio);
+    setIsPlayingAudio(playing => !playing);
   };
 
   if (!currentProfile) {
@@ -302,7 +302,10 @@ export const RadarDiscovery: React.FC<RadarDiscoveryProps> = ({
     );
   }
 
-  const compatibility = calculateCompatibility(myAnswers, myIntent, myInterests, currentProfile);
+  const compatibility = useMemo(
+    () => calculateCompatibility(myAnswers, myIntent, myInterests, currentProfile),
+    [myAnswers, myIntent, myInterests, currentProfile]
+  );
 
   return (
     <div className="vow-discovery-stage w-full max-w-sm sm:max-w-md mx-auto flex flex-col items-center select-none">
