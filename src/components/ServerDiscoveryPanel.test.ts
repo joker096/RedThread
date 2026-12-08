@@ -283,3 +283,18 @@ test('registered discovery quick-search fields are accessible, clearable and sub
   assert.equal((source.match(/data-testid="server-discovery-search"/g) || []).length, 1,
     'only one primary search action should be rendered');
 });
+
+
+test('editing location fields does not trigger a network search for every keystroke', async () => {
+  const { readFile } = await import('node:fs/promises');
+  const source = await readFile(new URL('./ServerDiscoveryPanel.tsx', import.meta.url), 'utf8');
+  const initialSearchEffect = source.slice(
+    source.indexOf('// Load once on entry.'),
+    source.indexOf('useEffect(() => {', source.indexOf('// Load once on entry.') + 1)
+  );
+  assert.match(initialSearchEffect, /void search\(\)/);
+  assert.match(initialSearchEffect, /\}, \[\]\);/,
+    'the initial fetch runs once; field edits wait for explicit submit');
+  assert.match(source, /onKeyDown=\{event => \{ if \(event\.key === 'Enter' && !busy\)/);
+  assert.match(source, /onClick=\{\(\) => \{ setFiltersOpen\(false\); void search\(\); \}\}/);
+});
