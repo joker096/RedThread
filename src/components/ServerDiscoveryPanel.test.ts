@@ -295,7 +295,7 @@ test('editing location fields does not trigger a network search for every keystr
   assert.match(initialSearchEffect, /void search\(\)/);
   assert.match(initialSearchEffect, /\}, \[\]\);/,
     'the initial fetch runs once; field edits wait for explicit submit');
-  assert.match(source, /onKeyDown=\{event => \{ if \(event\.key === 'Enter' && !busy\)/);
+  assert.match(source, /onKeyDown=\{event => \{ if \(event\.key === 'Enter' && !event\.nativeEvent\.isComposing && !busy\)/);
   assert.match(source, /onClick=\{\(\) => \{ setFiltersOpen\(false\); void search\(\); \}\}/);
 });
 
