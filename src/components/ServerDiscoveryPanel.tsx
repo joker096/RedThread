@@ -504,7 +504,7 @@ export const ServerDiscoveryPanel: React.FC<ServerDiscoveryPanelProps> = ({ onOp
       setProfiles(current => current.filter(item => item.id !== profile.id));
     } catch (error) {
       if (actionEpoch === sessionEpoch.current) {
-        setNotice(error instanceof Error ? error.message : t('sendLikeError'));
+        setNotice(t('sendLikeError'));
       }
     } finally {
       if (actionEpoch === sessionEpoch.current) setBusy(false);
@@ -544,7 +544,7 @@ export const ServerDiscoveryPanel: React.FC<ServerDiscoveryPanelProps> = ({ onOp
       setNotice(t('passedProfileNotice'));
     } catch (error) {
       if (actionEpoch === sessionEpoch.current) {
-        setNotice(error instanceof Error ? error.message : t('passError'));
+        setNotice(t('passError'));
       }
     } finally {
       if (actionEpoch === sessionEpoch.current) setBusy(false);
@@ -629,7 +629,7 @@ export const ServerDiscoveryPanel: React.FC<ServerDiscoveryPanelProps> = ({ onOp
         ? t('undoLikeSuccess').replace('{name}', restoredProfile.displayName)
         : t('undoPassSuccess'));
     } catch (error) {
-      if (actionEpoch === sessionEpoch.current) setNotice(error instanceof Error ? error.message : t('undoActionError'));
+      if (actionEpoch === sessionEpoch.current) setNotice(t('undoActionError'));
     } finally {
       if (actionEpoch === sessionEpoch.current) setBusy(false);
     }
@@ -658,7 +658,7 @@ export const ServerDiscoveryPanel: React.FC<ServerDiscoveryPanelProps> = ({ onOp
       setReportDetails('');
       setNotice(t('reportSuccess'));
     } catch (error) {
-      if (actionEpoch === sessionEpoch.current) setNotice(error instanceof Error ? error.message : t('reportError'));
+      if (actionEpoch === sessionEpoch.current) setNotice(t('reportError'));
     } finally {
       if (actionEpoch === sessionEpoch.current) setBusy(false);
     }
@@ -688,7 +688,7 @@ export const ServerDiscoveryPanel: React.FC<ServerDiscoveryPanelProps> = ({ onOp
       setProfiles(current => current.filter(item => item.id !== profile.id));
       setNotice(t('blockedProfileNotice').replace('{name}', profile.displayName));
     } catch (error) {
-      if (actionEpoch === sessionEpoch.current) setNotice(error instanceof Error ? error.message : t('blockOperationError'));
+      if (actionEpoch === sessionEpoch.current) setNotice(t('blockOperationError'));
     } finally {
       if (actionEpoch === sessionEpoch.current) setBusy(false);
     }
@@ -723,7 +723,7 @@ export const ServerDiscoveryPanel: React.FC<ServerDiscoveryPanelProps> = ({ onOp
       setBlockedIds(nextProfiles.map(item => item.id));
       setBlockedProfilesOpen(true);
     } catch (error) {
-      if (actionEpoch === sessionEpoch.current) setNotice(error instanceof Error ? error.message : t('blockedProfilesLoadError'));
+      if (actionEpoch === sessionEpoch.current) setNotice(t('blockedProfilesLoadError'));
     } finally {
       if (actionEpoch === sessionEpoch.current) setBusy(false);
     }
@@ -749,7 +749,7 @@ export const ServerDiscoveryPanel: React.FC<ServerDiscoveryPanelProps> = ({ onOp
       setBlockedIds(current => current.filter(id => id !== profile.id));
       setNotice(t('unblockSuccess').replace('{name}', profile.displayName));
     } catch (error) {
-      if (actionEpoch === sessionEpoch.current) setNotice(error instanceof Error ? error.message : t('blockOperationError'));
+      if (actionEpoch === sessionEpoch.current) setNotice(t('blockOperationError'));
     } finally {
       if (actionEpoch === sessionEpoch.current) setBusy(false);
     }
