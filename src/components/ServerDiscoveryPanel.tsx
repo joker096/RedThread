@@ -816,7 +816,7 @@ export const ServerDiscoveryPanel: React.FC<ServerDiscoveryPanelProps> = ({ onOp
             </div>
             <div className="relative min-w-0">
               <label htmlFor="server-search-city" className="sr-only">{t('city')}</label>
-              <Search aria-hidden="true" className="pointer-events-none absolute start-3 top-1/2 h-4 w-4 -translate-y-1/2 text-rose-300/80" />
+              <Search aria-hidden="true" className="pointer-events-none absolute start-3 top-1/2 h-4 w-4 -translate-y-1/2 text-stone-400/80" />
               <input
                 id="server-search-city"
                 name="search-city"
