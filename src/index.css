@@ -1319,8 +1319,8 @@ main article[class*="rounded-2xl"][class*="border"] {
 
 .vow-discovery-search-input:focus,
 .vow-discovery-search-input:focus-visible {
-  border-color: rgb(136 19 55 / 72%) !important;
-  box-shadow: 0 0 0 2px rgb(136 19 55 / 14%) !important;
+  border-color: rgb(184 138 75 / 78%) !important;
+  box-shadow: 0 0 0 2px rgb(184 138 75 / 18%) !important;
   outline: none !important;
 }
 
@@ -1341,8 +1341,8 @@ main article[class*="rounded-2xl"][class*="border"] {
 
 :root[data-theme="light"] .vow-discovery-search-input:focus,
 :root[data-theme="light"] .vow-discovery-search-input:focus-visible {
-  border-color: rgb(136 19 55 / 62%) !important;
-  box-shadow: 0 0 0 2px rgb(136 19 55 / 10%) !important;
+  border-color: rgb(154 113 69 / 72%) !important;
+  box-shadow: 0 0 0 2px rgb(154 113 69 / 14%) !important;
 }
 
 :root[data-theme="light"] .vow-discovery-search-input::placeholder {
