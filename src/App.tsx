@@ -891,7 +891,7 @@ export default function App() {
                 }`}
                 title={t('tests')}
               >
-                <Brain className="w-5 h-5" />
+                <ClipboardCheck className="w-5 h-5" />
                 <span className="sr-only">{t('testsShort')}</span>
               </button>
 
@@ -1034,7 +1034,7 @@ export default function App() {
                       activeTab === 'tests' ? 'bg-rose-500/10 text-rose-400 font-bold' : 'text-stone-400 hover:bg-white/5'
                     }`}
                   >
-                    <Brain className="w-4 h-4" />
+                    <ClipboardCheck className="w-4 h-4" />
                     <span className="sr-only">{t('testsShort')}</span>
                   </button>
 
