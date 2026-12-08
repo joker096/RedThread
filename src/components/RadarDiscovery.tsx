@@ -4,8 +4,6 @@ import {
   X, 
   Sparkles, 
   ShieldCheck, 
-  Volume2, 
-  VolumeX, 
   MapPin, 
   Briefcase, 
   CheckCircle2, 
@@ -67,7 +65,6 @@ export const RadarDiscovery: React.FC<RadarDiscoveryProps> = ({
   const profiles = useMemo(() => suppliedProfiles.filter(profile => !profile.isSponsorAd), [suppliedProfiles]);
   const { t } = useLocale();
   const [currentIndex, setCurrentIndex] = useState(0);
-  const [isPlayingAudio, setIsPlayingAudio] = useState(false);
   const [photoIndex, setPhotoIndex] = useState(0);
   const [photoCollapsed, setPhotoCollapsed] = useState(false);
   const [activePsychCardIndex, setActivePsychCardIndex] = useState(0);
@@ -124,7 +121,6 @@ export const RadarDiscovery: React.FC<RadarDiscoveryProps> = ({
       setCurrentIndex(0);
       setPhotoIndex(0);
       setActivePsychCardIndex(0);
-      setIsPlayingAudio(false);
       return;
     }
     if (profiles[currentIndex]?.isSponsorAd && dismissedSponsorAds.current.has(profiles[currentIndex].id)) {
@@ -136,8 +132,7 @@ export const RadarDiscovery: React.FC<RadarDiscoveryProps> = ({
       setHistory([]);
       setPhotoIndex(0);
       setActivePsychCardIndex(0);
-      setIsPlayingAudio(false);
-    } else if (currentIndex > profiles.length) {
+      } else if (currentIndex > profiles.length) {
       setCurrentIndex(profiles.length);
     }
   }, [profilePoolSignature, profiles.length, currentIndex]);
@@ -262,10 +257,6 @@ export const RadarDiscovery: React.FC<RadarDiscoveryProps> = ({
       if (key === 'ArrowLeft') return Math.max(0, index - 1);
       return Math.min(lastPhotoIndex, index + 1);
     });
-  };
-
-  const toggleAudio = () => {
-    setIsPlayingAudio(playing => !playing);
   };
 
   const compatibilityResult = useMemo(
@@ -503,32 +494,7 @@ export const RadarDiscovery: React.FC<RadarDiscoveryProps> = ({
                 </span>
               </div>
 
-              {/* Voice Intro Floating Button */}
-              {currentProfile.voiceIntroSeconds && (
-                <button
-                  type="button"
-                  onClick={toggleAudio}
-                  aria-pressed={isPlayingAudio}
-                  aria-label={t('voiceIntroLabel').replace('{seconds}', String(currentProfile.voiceIntroSeconds))}
-                  className={`absolute bottom-3 left-3 z-20 flex min-h-11 items-center gap-1.5 px-3 py-1 rounded-full backdrop-blur-xl border text-[11px] font-semibold transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-300 focus-visible:ring-offset-2 focus-visible:ring-offset-stone-950 ${
-                    isPlayingAudio
-                      ? 'bg-rose-600 text-white border-rose-400 red-glow'
-                      : 'bg-stone-950/75 hover:bg-stone-900 text-stone-200 border-white/20'
-                  }`}
-                >
-                  {isPlayingAudio ? (
-                    <>
-                      <VolumeX className="w-3 h-3 animate-pulse" />
-                      <span>{t('voiceIntroLabel').replace('{seconds}', String(currentProfile.voiceIntroSeconds))}</span>
-                    </>
-                  ) : (
-                    <>
-                      <Volume2 className="w-3 h-3 text-rose-400" />
-                      <span>{t('voiceIntroLabel').replace('{seconds}', String(currentProfile.voiceIntroSeconds))}</span>
-                    </>
-                  )}
-                </button>
-              )}
+              { /* Voice intro playback is provided only by the server-backed player. */ }
 
               {/* Vignette Shadow */}
               <div className="absolute inset-0 bg-gradient-to-t from-stone-950 via-stone-950/20 to-transparent pointer-events-none"></div>
