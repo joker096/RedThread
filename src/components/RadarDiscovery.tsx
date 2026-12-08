@@ -148,7 +148,7 @@ export const RadarDiscovery: React.FC<RadarDiscoveryProps> = ({
       wasLiked: Boolean(currentProfile.likedByMe),
       wasSuperLiked: Boolean(currentProfile.superLikedByMe)
     }].slice(-50));
-    setIsPlayingAudio(false);
+
     setPhotoIndex(0);
     setPhotoCollapsed(false);
     setActivePsychCardIndex(0);
@@ -191,7 +191,7 @@ export const RadarDiscovery: React.FC<RadarDiscoveryProps> = ({
     setCurrentIndex(previousProfile ? profiles.findIndex(profile => profile.id === previousProfile.id) : previous.index);
     setPhotoIndex(0);
     setActivePsychCardIndex(0);
-    setIsPlayingAudio(false);
+
   };
 
   const handleTouchStart = (event: React.TouchEvent<HTMLDivElement>) => {
@@ -281,7 +281,7 @@ export const RadarDiscovery: React.FC<RadarDiscoveryProps> = ({
         {profiles.length > 0 && currentIndex >= profiles.length && (
           <button
             type="button"
-            onClick={() => { setHistory([]); setCurrentIndex(0); setPhotoIndex(0); setActivePsychCardIndex(0); setIsPlayingAudio(false); }}
+            onClick={() => { setHistory([]); setCurrentIndex(0); setPhotoIndex(0); setActivePsychCardIndex(0); }}
             className="mb-3 inline-flex min-h-11 items-center justify-center px-6 py-2.5 rounded-full bg-emerald-600 hover:bg-emerald-500 font-bold text-white text-xs focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-rose-300"
           >
             {t('restartViewing')}
