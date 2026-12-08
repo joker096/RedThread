@@ -356,7 +356,7 @@ export const ServerDiscoveryPanel: React.FC<ServerDiscoveryPanelProps> = ({ onOp
         setProfiles([]);
         setDailyQuota(null);
         setAuthenticated(true);
-        setNotice(data?.message || t('trialEndedSearch'));
+        setNotice(t('trialEndedSearch'));
         return;
       }
       if (!response.ok) throw new Error(t('searchSetupError'));
@@ -470,7 +470,7 @@ export const ServerDiscoveryPanel: React.FC<ServerDiscoveryPanelProps> = ({ onOp
         setNotice(t('signInToLike'));
         return;
       }
-      if (response.status === 402) throw new Error(data?.message || t('trialEndedLike'));
+      if (response.status === 402) throw new Error(t('trialEndedLike'));
       if (response.status === 403 && data?.error === 'profile_not_issued_today') {
         await search();
         if (actionEpoch === sessionEpoch.current) setNotice(t('profileNotIssuedToday'));
@@ -527,7 +527,7 @@ export const ServerDiscoveryPanel: React.FC<ServerDiscoveryPanelProps> = ({ onOp
         setNotice(t('signInToPass'));
         return;
       }
-      if (response.status === 402) throw new Error(data?.message || t('trialEndedPass'));
+      if (response.status === 402) throw new Error(t('trialEndedPass'));
       if (response.status === 403 && data?.error === 'profile_not_issued_today') {
         await search();
         if (actionEpoch === sessionEpoch.current) setNotice(t('profileNotIssuedToday'));
@@ -597,7 +597,7 @@ export const ServerDiscoveryPanel: React.FC<ServerDiscoveryPanelProps> = ({ onOp
         setNotice(t('signInToUndoAction'));
         return;
       }
-      if (response.status === 402) throw new Error(data?.message || t('premiumUndoRequired'));
+      if (response.status === 402) throw new Error(t('premiumUndoRequired'));
       if (response.status === 404) throw new Error(t('undoUnavailable'));
       if (response.status === 409 && data?.error === 'quota_policy_changed_retry') {
         await search();
