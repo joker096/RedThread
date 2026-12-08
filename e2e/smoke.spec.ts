@@ -1470,7 +1470,7 @@ test('mobile photo toggle and verification badge keep separate touch areas', asy
 
     const photo = page.locator('.vow-profile-card').first().locator('.vow-profile-photo');
     const toggle = photo.locator('button[aria-expanded="true"]');
-    const verificationBadge = photo.locator('button:has(svg.lucide-shield-check)');
+    const verificationBadge = photo.locator('div:has(svg.lucide-shield-check)');
 
     await expect(toggle).toBeVisible();
     await expect(verificationBadge).toBeVisible();
@@ -1486,28 +1486,19 @@ test('mobile photo toggle and verification badge keep separate touch areas', asy
 });
 
 
-test('mobile voice intro and verification badge keep separate touch areas', async ({ page }) => {
+test('demo profile does not expose fake voice playback and keeps verification informational', async ({ page }) => {
   for (const viewport of [{ width: 320, height: 720 }, { width: 360, height: 800 }]) {
     await page.setViewportSize(viewport);
     await page.goto('/');
     await page.getByTestId('open-demo-preview').click();
 
     const photo = page.locator('.vow-profile-card').first().locator('.vow-profile-photo');
-    const voiceIntro = photo.locator('button[aria-pressed]');
-    const verificationBadge = photo.locator('button:has(svg.lucide-shield-check)');
+    const fakeVoiceControl = photo.locator('button[aria-pressed]');
+    const verificationBadge = photo.locator('div:has(svg.lucide-shield-check)');
 
-    if (await voiceIntro.count() === 0) continue;
-    await expect(voiceIntro).toBeVisible();
+    await expect(fakeVoiceControl).toHaveCount(0);
     await expect(verificationBadge).toBeVisible();
-
-    await expect.poll(async () => {
-      const voiceBox = await voiceIntro.boundingBox();
-      const badgeBox = await verificationBadge.boundingBox();
-      if (!voiceBox || !badgeBox) return -1;
-      const overlapWidth = Math.max(0, Math.min(voiceBox.x + voiceBox.width, badgeBox.x + badgeBox.width) - Math.max(voiceBox.x, badgeBox.x));
-      const overlapHeight = Math.max(0, Math.min(voiceBox.y + voiceBox.height, badgeBox.y + badgeBox.height) - Math.max(voiceBox.y, badgeBox.y));
-      return overlapWidth * overlapHeight;
-    }).toBe(0);
+    await expect(verificationBadge).not.toHaveAttribute('role', 'button');
   }
 });
 
