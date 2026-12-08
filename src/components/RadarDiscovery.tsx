@@ -415,6 +415,8 @@ export const RadarDiscovery: React.FC<RadarDiscoveryProps> = ({
               <img
                 src={currentProfile.photos[photoIndex] || currentProfile.avatar}
                 alt={currentProfile.name}
+                loading="eager"
+                decoding="async"
                 className="w-full h-full object-cover transition-transform duration-500"
               />
 
