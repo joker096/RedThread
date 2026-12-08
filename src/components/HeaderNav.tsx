@@ -166,13 +166,13 @@ export const HeaderNav: React.FC<HeaderNavProps> = ({
               return <option key={option.code} value={option.code}>{label}</option>;
             })}
           </select>
-          {/* Demo-only persona switcher */}
+          {/* Demo-only persona switcher; keep the compact phone header focused on core actions. */}
           {showDemoPersonaControl && <button
             type="button"
             onClick={allowDemoGenderSwitch ? onToggleGender : undefined}
             disabled={!allowDemoGenderSwitch}
             aria-disabled={!allowDemoGenderSwitch}
-            className={`focus-visible:border-rose-400 disabled:cursor-not-allowed disabled:opacity-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-rose-300 vow-motion-button flex min-h-11 min-w-11 shrink-0 items-center gap-1.5 rounded-full border px-2.5 py-2 text-[11px] font-semibold transition-all ${
+            className={`focus-visible:border-rose-400 disabled:cursor-not-allowed disabled:opacity-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-rose-300 vow-motion-button hidden min-h-11 min-w-11 shrink-0 items-center gap-1.5 rounded-full border px-2.5 py-2 text-[11px] font-semibold transition-all sm:flex ${
               currentGender === 'female'
                 ? 'bg-rose-950/40 border-rose-500/40 text-rose-200'
                 : 'bg-blue-950/40 border-blue-500/40 text-blue-200'
@@ -182,12 +182,12 @@ export const HeaderNav: React.FC<HeaderNavProps> = ({
             {currentGender === 'female' ? <Venus className="h-4 w-4" aria-hidden="true" /> : <Mars className="h-4 w-4" aria-hidden="true" />}
           </button>}
 
-          {/* Demo filters only: registered-account discovery has its own connected filters. */}
+          {/* Demo filters only: registered-account discovery has its own connected filters. Hide below 360px to prevent header crowding. */}
           {showFilters && <button
             type="button"
             data-testid="open-filters"
             onClick={onOpenFilters}
-            className="vow-motion-button flex min-h-11 min-w-11 shrink-0 items-center justify-center rounded-full border border-white/10 bg-stone-900 text-stone-300 transition-colors hover:border-rose-500/40 hover:text-white focus-visible:border-rose-400 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-rose-300"
+            className="vow-motion-button hidden min-h-11 min-w-11 shrink-0 items-center justify-center rounded-full border border-white/10 bg-stone-900 text-stone-300 transition-colors hover:border-rose-500/40 hover:text-white focus-visible:border-rose-400 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-rose-300 sm:flex"
             title={t('filters')}
             aria-label={t('filters')}
             aria-haspopup="dialog"
