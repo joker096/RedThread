@@ -253,3 +253,15 @@ test('discovery action transport exceptions are mapped to localized notices', as
     assert.ok(source.includes(`setNotice(t('${key}')`), `${key} must be the localized notice`);
   }
 });
+
+
+test('voice intro playback never exposes raw transport or media errors', async () => {
+  const { readFile } = await import('node:fs/promises');
+  const source = await readFile(new URL('./ServerDiscoveryPanel.tsx', import.meta.url), 'utf8');
+  const playerStart = source.indexOf('const VoiceIntroPlayer');
+  const playerEnd = source.indexOf('export const ServerDiscoveryPanel', playerStart);
+  const player = source.slice(playerStart, playerEnd);
+  assert.ok(playerStart >= 0 && playerEnd > playerStart, 'voice intro player exists');
+  assert.ok(player.includes("setError(t('voiceIntroPlaybackError'))"));
+  assert.ok(!player.includes('cause.message'), 'raw fetch and media errors must not reach the UI');
+});
