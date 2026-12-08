@@ -268,6 +268,11 @@ export const RadarDiscovery: React.FC<RadarDiscoveryProps> = ({
     setIsPlayingAudio(playing => !playing);
   };
 
+  const compatibilityResult = useMemo(
+    () => currentProfile ? calculateCompatibility(myAnswers, myIntent, myInterests, currentProfile) : null,
+    [myAnswers, myIntent, myInterests, currentProfile]
+  );
+
   if (!currentProfile) {
     return (
       <div className="flex flex-col items-center justify-center p-8 text-center min-h-[420px] w-full">
@@ -302,10 +307,7 @@ export const RadarDiscovery: React.FC<RadarDiscoveryProps> = ({
     );
   }
 
-  const compatibility = useMemo(
-    () => calculateCompatibility(myAnswers, myIntent, myInterests, currentProfile),
-    [myAnswers, myIntent, myInterests, currentProfile]
-  );
+  const compatibility = compatibilityResult!;
 
   return (
     <div className="vow-discovery-stage w-full max-w-sm sm:max-w-md mx-auto flex flex-col items-center select-none">
