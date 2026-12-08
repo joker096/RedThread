@@ -1298,3 +1298,59 @@ main article[class*="rounded-2xl"][class*="border"] {
     height: 1.2rem;
   }
 }
+
+
+/* Discovery location search: quiet 1px outline, restrained focus and theme-safe contrast. */
+.vow-discovery-search-input {
+  min-height: 2.75rem;
+  height: 2.75rem;
+  border: 1px solid rgb(255 255 255 / 9%) !important;
+  border-radius: .9rem;
+  background: linear-gradient(180deg, #171619 0%, #111013 100%) !important;
+  color: #f5f5f4 !important;
+  box-shadow: none !important;
+  outline: none !important;
+  transition: border-color 150ms ease, background-color 150ms ease, box-shadow 150ms ease;
+}
+
+.vow-discovery-search-input:hover:not(:disabled) {
+  border-color: rgb(255 255 255 / 17%) !important;
+}
+
+.vow-discovery-search-input:focus,
+.vow-discovery-search-input:focus-visible {
+  border-color: rgb(184 138 75 / 78%) !important;
+  box-shadow: 0 0 0 2px rgb(184 138 75 / 18%) !important;
+  outline: none !important;
+}
+
+.vow-discovery-search-input::placeholder {
+  color: #85818a !important;
+  opacity: 1;
+}
+
+:root[data-theme="light"] .vow-discovery-search-input {
+  border-color: rgb(68 44 52 / 13%) !important;
+  background: #ffffff !important;
+  color: #292524 !important;
+}
+
+:root[data-theme="light"] .vow-discovery-search-input:hover:not(:disabled) {
+  border-color: rgb(68 44 52 / 22%) !important;
+}
+
+:root[data-theme="light"] .vow-discovery-search-input:focus,
+:root[data-theme="light"] .vow-discovery-search-input:focus-visible {
+  border-color: rgb(154 113 69 / 72%) !important;
+  box-shadow: 0 0 0 2px rgb(154 113 69 / 14%) !important;
+}
+
+:root[data-theme="light"] .vow-discovery-search-input::placeholder {
+  color: #78716c !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .vow-discovery-search-input {
+    transition: none;
+  }
+}

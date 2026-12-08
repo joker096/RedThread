@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { Search, X } from 'lucide-react';
 import { useLocale } from '../i18n/LocaleProvider.tsx';
 import { getSwipeActionFromDelta } from '../utils/swipe.ts';
 import { getAssessmentTopicLabel, getCompatibilityDimensionLabel } from '../utils/assessmentTranslations.ts';
@@ -396,13 +397,16 @@ export const ServerDiscoveryPanel: React.FC<ServerDiscoveryPanelProps> = ({ onOp
   }, [minAge, maxAge, minFinancialAlignment, country, city, intent, familyFormat, childrenFilter, t, formatNumber]);
 
   useEffect(() => {
+    // Load once on entry. Filter edits are intentionally applied only when the
+    // user submits the search, avoiding a network request for every keystroke.
     void search();
     return () => {
       searchRequestId.current += 1;
       searchAbortController.current?.abort();
       searchAbortController.current = null;
     };
-  }, [search]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   useEffect(() => {
     let timeoutId: number | undefined;
@@ -788,9 +792,58 @@ export const ServerDiscoveryPanel: React.FC<ServerDiscoveryPanelProps> = ({ onOp
               })()}
             </button>
           </div>
+          <div className="mb-3 grid grid-cols-1 gap-2 min-[420px]:grid-cols-2" role="search" aria-label={t('serverProfilesTitle')}>
+            <div className="relative min-w-0">
+              <label htmlFor="server-search-country" className="sr-only">{t('country')}</label>
+              <Search aria-hidden="true" className="pointer-events-none absolute start-3 top-1/2 h-4 w-4 -translate-y-1/2 text-stone-400/80" />
+              <input
+                id="server-search-country"
+                name="search-country"
+                type="search"
+                autoComplete="country-name"
+                enterKeyHint="search"
+                value={country}
+                onChange={event => setCountry(event.target.value)}
+                onKeyDown={event => { if (event.key === 'Enter' && !event.nativeEvent.isComposing && !busy) { event.preventDefault(); setFiltersOpen(false); void search(); } }}
+                placeholder={t('anyCountry')}
+                maxLength={100}
+                disabled={busy}
+                spellCheck={false}
+                autoCapitalize="words"
+                className="vow-discovery-search-input h-11 w-full min-w-0 rounded-2xl border border-white/10 bg-stone-950/70 ps-10 pe-11 text-sm text-white outline-none transition-colors placeholder:text-stone-500"
+              />
+              {country && <button type="button" onClick={() => setCountry('')} disabled={busy} aria-label="Clear country" title="Clear country" className="absolute end-2 top-1/2 flex h-8 w-8 -translate-y-1/2 items-center justify-center rounded-full text-stone-400 transition-colors hover:bg-white/10 hover:text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-amber-300 disabled:opacity-40"><X aria-hidden="true" className="h-4 w-4" /></button>}
+            </div>
+            <div className="relative min-w-0">
+              <label htmlFor="server-search-city" className="sr-only">{t('city')}</label>
+              <Search aria-hidden="true" className="pointer-events-none absolute start-3 top-1/2 h-4 w-4 -translate-y-1/2 text-stone-400/80" />
+              <input
+                id="server-search-city"
+                name="search-city"
+                type="search"
+                autoComplete="address-level2"
+                enterKeyHint="search"
+                value={city}
+                onChange={event => setCity(event.target.value)}
+                onKeyDown={event => { if (event.key === 'Enter' && !event.nativeEvent.isComposing && !busy) { event.preventDefault(); setFiltersOpen(false); void search(); } }}
+                placeholder={t('anyCity')}
+                maxLength={120}
+                disabled={busy}
+                spellCheck={false}
+                autoCapitalize="words"
+                className="vow-discovery-search-input h-11 w-full min-w-0 rounded-2xl border border-white/10 bg-stone-950/70 ps-10 pe-11 text-sm text-white outline-none transition-colors placeholder:text-stone-500"
+              />
+              {city && <button type="button" onClick={() => setCity('')} disabled={busy} aria-label="Clear city" title="Clear city" className="absolute end-2 top-1/2 flex h-8 w-8 -translate-y-1/2 items-center justify-center rounded-full text-stone-400 transition-colors hover:bg-white/10 hover:text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-rose-300 disabled:opacity-40"><X aria-hidden="true" className="h-4 w-4" /></button>}
+            </div>
+          </div>
+          <div className="mb-3 grid grid-cols-2 gap-2">
+            <button type="button" data-testid="server-discovery-search" onClick={() => { setFiltersOpen(false); void search(); }} disabled={busy} className="inline-flex min-h-12 items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-[#B88A4B] via-[#D1AD75] to-[#8C653B] px-3 py-2.5 text-sm font-bold text-[#171512] shadow-lg shadow-amber-950/25 transition-all hover:from-[#C69A5A] hover:via-[#D9B980] hover:to-[#9A7145] active:scale-[0.99] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-amber-200 disabled:cursor-wait disabled:opacity-60">
+              <Search aria-hidden="true" className="h-4 w-4" />
+              {busy ? t('searching') : t('search')}
+            </button>
+            <button type="button" data-testid="server-discovery-swipe-mode" onClick={() => setSwipeMode(value => !value)} aria-pressed={swipeMode} className={`min-h-12 rounded-2xl border px-3 py-2.5 text-xs font-semibold transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-amber-300 ${swipeMode ? 'border-amber-400/45 bg-amber-500/10 text-amber-100' : 'border-white/10 bg-stone-950/40 text-stone-300 hover:border-amber-400/30'}`}>{swipeMode ? t('listMode') : t('swipeMode')}</button>
+          </div>
           {filtersOpen && <div id="server-discovery-filters" className="mb-4 grid grid-cols-1 gap-2 rounded-2xl border border-white/10 bg-stone-950/50 p-3 min-[360px]:grid-cols-2">
-            <label className="text-xs text-stone-300">{t('country')}<input name="filter-country" value={country} onChange={e => setCountry(e.target.value)} placeholder={t('anyCountry')} className="mt-1 min-h-11 w-full rounded-xl border border-white/10 bg-stone-950 p-2.5 text-sm text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-rose-300" /></label>
-            <label className="text-xs text-stone-300">{t('city')}<input name="filter-city" value={city} onChange={e => setCity(e.target.value)} placeholder={t('anyCity')} className="mt-1 min-h-11 w-full rounded-xl border border-white/10 bg-stone-950 p-2.5 text-sm text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-rose-300" /></label>
             <label className="text-xs text-stone-300">{t('ageFrom')}<input name="filter-age-from" type="number" min="18" max={maxAge} value={minAge} onChange={e => setMinAge(Math.min(maxAge, Math.max(18, Number(e.target.value) || 18)))} className="mt-1 min-h-11 w-full rounded-xl border border-white/10 bg-stone-950 p-2.5 text-sm text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-rose-300" /></label>
             <label className="text-xs text-stone-300">{t('ageTo')}<input name="filter-age-to" type="number" min={minAge} max="120" value={maxAge} onChange={e => setMaxAge(Math.max(minAge, Math.min(120, Number(e.target.value) || minAge)))} className="mt-1 min-h-11 w-full rounded-xl border border-white/10 bg-stone-950 p-2.5 text-sm text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-rose-300" /></label>
             <label className="text-xs text-stone-300">{t('relationshipGoal')}<select name="filter-relationship-goal" value={intent} onChange={e => setIntent(e.target.value)} className="mt-1 min-h-11 w-full rounded-xl border border-white/10 bg-stone-950 p-2.5 text-sm text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-rose-300"><option value="all">{t('any')}</option><option value="marriage_family">{t('marriageFamily')}</option><option value="family_without_marriage">{t('familyWithoutMarriage')}</option><option value="serious_relationship">{t('seriousRelationship')}</option></select></label>
@@ -816,10 +869,6 @@ export const ServerDiscoveryPanel: React.FC<ServerDiscoveryPanelProps> = ({ onOp
           >
             {t('resetFilters')}
           </button>
-          <div className="mb-3 grid grid-cols-2 gap-2">
-            <button type="button" data-testid="server-discovery-search" onClick={() => { setFiltersOpen(false); void search(); }} disabled={busy} className="min-h-11 rounded-xl bg-rose-600 px-3 py-2.5 text-sm font-bold text-white hover:bg-rose-500 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-rose-300 disabled:opacity-50">{busy ? t('searching') : t('search')}</button>
-            <button type="button" data-testid="server-discovery-swipe-mode" onClick={() => setSwipeMode(value => !value)} aria-pressed={swipeMode} className={`min-h-11 rounded-xl border px-3 py-2.5 text-xs font-semibold focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-rose-300 ${swipeMode ? 'border-rose-400/50 bg-rose-500/10 text-rose-100' : 'border-white/10 text-stone-300'}`}>{swipeMode ? t('listMode') : t('swipeMode')}</button>
-          </div>
           <button type="button" onClick={() => void undoPass()} disabled={busy} className="mb-3 min-h-11 w-full rounded-xl border border-amber-500/30 px-4 py-2.5 text-xs font-semibold text-amber-200 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-rose-300 disabled:opacity-50">↶ {t('undoAction')}</button>
           <button type="button" onClick={() => void toggleBlockedProfiles()} disabled={busy} aria-expanded={blockedProfilesOpen} aria-controls="blocked-profiles-panel" className="mb-3 min-h-11 w-full rounded-xl border border-white/10 px-4 py-2.5 text-xs font-semibold text-stone-200 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-rose-300 disabled:opacity-50">
             {blockedProfilesOpen ? t('hideBlockedProfiles') : t('manageBlockedProfiles')}

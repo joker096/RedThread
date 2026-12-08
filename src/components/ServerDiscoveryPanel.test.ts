@@ -197,12 +197,12 @@ test('server discovery exposes a disabled-when-clean reset action for all filter
   assert.match(source, /disabled=\{busy \|\| \(!country\.trim\(\)[\s\S]*minFinancialAlignment === 0\)\}/);
 });
 
-test('server discovery primary controls use the Vow rose palette and accessible focus ring', async () => {
+test('server discovery primary controls use the editorial bronze palette and accessible focus ring', async () => {
   const { readFile } = await import('node:fs/promises');
   const source = await readFile(new URL('./ServerDiscoveryPanel.tsx', import.meta.url), 'utf8');
-  assert.match(source, /data-testid="server-discovery-search"[\s\S]{0,500}bg-rose-600/);
+  assert.match(source, /data-testid="server-discovery-search"[\s\S]{0,500}from-\\[#B88A4B\\] via-\\[#D1AD75\\] to-\\[#8C653B\\]/);
   assert.doesNotMatch(source, /data-testid="server-discovery-search"[\s\S]{0,500}bg-emerald-700/);
-  assert.match(source, /data-testid="server-discovery-swipe-mode"[\s\S]{0,500}border-rose-400\/50 bg-rose-500\/10 text-rose-100/);
+  assert.match(source, /data-testid="server-discovery-swipe-mode"[\s\S]{0,500}border-amber-400\/45 bg-amber-500\/10 text-amber-100/);
   assert.match(source, /vow-screen mb-5 rounded-3xl border border-rose-500\/20/);
   assert.doesNotMatch(source, /focus-visible:outline-sky-400/);
 });
@@ -264,4 +264,62 @@ test('voice intro playback never exposes raw transport or media errors', async (
   assert.ok(playerStart >= 0 && playerEnd > playerStart, 'voice intro player exists');
   assert.ok(player.includes("setError(t('voiceIntroPlaybackError'))"));
   assert.ok(!player.includes('cause.message'), 'raw fetch and media errors must not reach the UI');
+});
+
+
+test('registered discovery quick-search fields are accessible, clearable and submit on Enter', async () => {
+  const { readFile } = await import('node:fs/promises');
+  const source = await readFile(new URL('./ServerDiscoveryPanel.tsx', import.meta.url), 'utf8');
+  assert.match(source, /id="server-search-country"/);
+  assert.match(source, /id="server-search-city"/);
+  assert.match(source, /htmlFor="server-search-country"/);
+  assert.match(source, /htmlFor="server-search-city"/);
+  assert.match(source, /aria-label="Clear country"/);
+  assert.match(source, /aria-label="Clear city"/);
+  assert.match(source, /event\.key === 'Enter' && !event\.nativeEvent\.isComposing && !busy/);
+  assert.match(source, /autoComplete="country-name"/);
+  assert.match(source, /autoComplete="address-level2"/);
+  assert.match(source, /vow-discovery-search-input/);
+  assert.equal((source.match(/data-testid="server-discovery-search"/g) || []).length, 1,
+    'only one primary search action should be rendered');
+});
+
+
+test('editing location fields does not trigger a network search for every keystroke', async () => {
+  const { readFile } = await import('node:fs/promises');
+  const source = await readFile(new URL('./ServerDiscoveryPanel.tsx', import.meta.url), 'utf8');
+  const initialSearchEffect = source.slice(
+    source.indexOf('// Load once on entry.'),
+    source.indexOf('useEffect(() => {', source.indexOf('// Load once on entry.') + 1)
+  );
+  assert.match(initialSearchEffect, /void search\(\)/);
+  assert.match(initialSearchEffect, /\}, \[\]\);/,
+    'the initial fetch runs once; field edits wait for explicit submit');
+  assert.match(source, /onKeyDown=\{event => \{ if \(event\.key === 'Enter' && !event\.nativeEvent\.isComposing && !busy\)/);
+  assert.match(source, /onClick=\{\(\) => \{ setFiltersOpen\(false\); void search\(\); \}\}/);
+});
+
+
+test('discovery location inputs are bounded and use the restrained theme-aware search treatment', async () => {
+  const { readFile } = await import('node:fs/promises');
+  const source = await readFile(new URL('./ServerDiscoveryPanel.tsx', import.meta.url), 'utf8');
+  const styles = await readFile(new URL('../index.css', import.meta.url), 'utf8');
+  const countryStart = source.indexOf('id="server-search-country"');
+  const cityStart = source.indexOf('id="server-search-city"');
+  assert.ok(countryStart >= 0 && cityStart > countryStart, 'both location inputs exist');
+  const countryInput = source.slice(countryStart, source.indexOf('/>', countryStart));
+  const cityInput = source.slice(cityStart, source.indexOf('/>', cityStart));
+  for (const input of [countryInput, cityInput]) {
+    assert.match(input, /maxLength=\{(?:100|120)\}/, 'location text is bounded before it reaches the URL');
+    assert.match(input, /disabled=\{busy\}/, 'inputs stay locked while a request is in flight to prevent query/result mismatch');
+    assert.match(input, /spellCheck=\{false\}/, 'browser autocorrection must not rewrite place names');
+    assert.match(input, /vow-discovery-search-input/, 'both fields share the dedicated visual treatment');
+    assert.match(input, /!event\.nativeEvent\.isComposing/, 'IME composition Enter must not submit an unfinished place name');
+  }
+  assert.match(styles, /\.vow-discovery-search-input[\s\S]*?border: 1px solid/);
+  assert.match(styles, /\.vow-discovery-search-input:focus-visible[\s\S]*?outline: none !important/);
+  assert.match(source, /id="server-search-country"[\s\S]*?maxLength=\{100\}/);
+  assert.match(source, /id="server-search-city"[\s\S]*?maxLength=\{120\}/);
+  assert.match(styles, /:root\[data-theme="light"\] \.vow-discovery-search-input/);
+  assert.match(styles, /prefers-reduced-motion: reduce[\s\S]*?\.vow-discovery-search-input/);
 });
