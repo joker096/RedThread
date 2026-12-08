@@ -189,6 +189,14 @@ test('native API configuration and session transport errors never leak internal 
 
 
 
+test('server discovery exposes a disabled-when-clean reset action for all filters', async () => {
+  const { readFile } = await import('node:fs/promises');
+  const source = await readFile(new URL('./ServerDiscoveryPanel.tsx', import.meta.url), 'utf8');
+  assert.match(source, /data-testid="server-discovery-reset-filters"/);
+  assert.match(source, /setCountry\(''\)[\s\S]*setCity\(''\)[\s\S]*setMinAge\(18\)[\s\S]*setMaxAge\(99\)[\s\S]*setIntent\('all'\)[\s\S]*setFamilyFormat\('all'\)[\s\S]*setChildrenFilter\('all'\)[\s\S]*setMinFinancialAlignment\(0\)/);
+  assert.match(source, /disabled=\{busy \|\| \(!country\.trim\(\)[\s\S]*minFinancialAlignment === 0\)\}/);
+});
+
 test('server discovery primary controls use the Vow rose palette and accessible focus ring', async () => {
   const { readFile } = await import('node:fs/promises');
   const source = await readFile(new URL('./ServerDiscoveryPanel.tsx', import.meta.url), 'utf8');
