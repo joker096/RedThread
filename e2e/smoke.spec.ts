@@ -281,11 +281,18 @@ test('compact discovery header preserves core controls without horizontal overfl
       await expect(filters).toBeVisible();
     }
 
-    const dimensions = await page.evaluate(() => ({
-      viewport: document.documentElement.clientWidth,
-      document: document.documentElement.scrollWidth,
-      body: document.body.scrollWidth
-    }));
+    const dimensions = await page.evaluate(() => {
+      const viewport = document.documentElement.clientWidth;
+      const overflowing = Array.from(document.querySelectorAll('body *'))
+        .map(element => {
+          const rect = element.getBoundingClientRect();
+          return { tag: element.tagName, id: element.id, className: typeof element.className === 'string' ? element.className.slice(0, 100) : '', text: (element.textContent || '').trim().slice(0, 40), left: Math.round(rect.left), right: Math.round(rect.right), width: Math.round(rect.width) };
+        })
+        .filter(item => item.width > 0 && (item.left < -1 || item.right > viewport + 1))
+        .sort((a, b) => b.right - a.right)
+        .slice(0, 10);
+      return { viewport, document: document.documentElement.scrollWidth, body: document.body.scrollWidth, overflowing };
+    });
     expect(dimensions.document, `header overflows at ${width}px: ${JSON.stringify(dimensions)}`).toBeLessThanOrEqual(dimensions.viewport + 1);
     expect(dimensions.body).toBeLessThanOrEqual(dimensions.viewport + 1);
   }
@@ -734,9 +741,16 @@ test('server discovery filters stay collapsed until requested and close after se
   await expect(toggle).toHaveAttribute('aria-expanded', 'false');
   await expect(page.locator('#server-discovery-filters')).toHaveCount(0);
 
+  // Country and city are now the always-visible primary search controls;
+  // advanced filters contain relationship criteria only.
+  await expect(page.locator('#server-search-country')).toBeVisible();
+  await expect(page.locator('#server-search-city')).toBeVisible();
   await toggle.click();
   await expect(toggle).toHaveAttribute('aria-expanded', 'true');
-  await expect(page.locator('input[name="filter-country"]')).toBeVisible();
+  await expect(page.locator('#server-discovery-filters')).toBeVisible();
+  await expect(page.locator('input[name="filter-country"]')).toHaveCount(0);
+  await expect(page.locator('input[name="filter-city"]')).toHaveCount(0);
+  await expect(page.locator('input[name="filter-age-from"]')).toBeVisible();
 
   await page.getByTestId('server-discovery-search').click();
   await expect(toggle).toHaveAttribute('aria-expanded', 'false');
