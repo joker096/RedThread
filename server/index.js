@@ -2438,7 +2438,7 @@ app.get('/api/billing/status', requireSession, async (req, res) => {
   }
 });
 
-app.get('/api/profiles/search', requireSession, async (req, res) => {
+app.get('/api/profiles/search', profileActionLimiter, requireSession, async (req, res) => {
   const cleanFilter = (value, maxLength) => {
     if (typeof value !== 'string') return null;
     const trimmed = value.trim();
