@@ -397,13 +397,16 @@ export const ServerDiscoveryPanel: React.FC<ServerDiscoveryPanelProps> = ({ onOp
   }, [minAge, maxAge, minFinancialAlignment, country, city, intent, familyFormat, childrenFilter, t, formatNumber]);
 
   useEffect(() => {
+    // Load once on entry. Filter edits are intentionally applied only when the
+    // user submits the search, avoiding a network request for every keystroke.
     void search();
     return () => {
       searchRequestId.current += 1;
       searchAbortController.current?.abort();
       searchAbortController.current = null;
     };
-  }, [search]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   useEffect(() => {
     let timeoutId: number | undefined;
