@@ -792,10 +792,6 @@ export default function App() {
               setMatrixTargetProfile(profile);
               setIsMatrixOpen(true);
             }}
-            onInspectBotSafety={profile => {
-              setBotScanTargetProfile(profile);
-              setIsBotScannerOpen(true);
-            }}
             onOpenLadyPremium={() => setIsLadyPremiumOpen(true)}
             onOpenAdManager={() => setIsAdManagerOpen(true)}
             onOpenFilters={() => setIsFilterOpen(true)}
