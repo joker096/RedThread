@@ -211,7 +211,7 @@ const VoiceIntroPlayer: React.FC<{ userId: string; displayName: string }> = ({ u
       setAudioUrl(url);
     } catch (cause) {
       if (mountedRef.current && !controller.signal.aborted) {
-        setError(cause instanceof Error ? cause.message : t('voiceIntroPlaybackError'));
+        setError(t('voiceIntroPlaybackError'));
       }
     } finally {
       if (loadAbortController.current === controller) loadAbortController.current = null;
