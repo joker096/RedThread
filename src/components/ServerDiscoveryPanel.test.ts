@@ -310,12 +310,16 @@ test('discovery location inputs are bounded and use the restrained theme-aware s
   const countryInput = source.slice(countryStart, source.indexOf('/>', countryStart));
   const cityInput = source.slice(cityStart, source.indexOf('/>', cityStart));
   for (const input of [countryInput, cityInput]) {
-    assert.match(input, /maxLength=\{100\}/, 'location text is bounded before it reaches the URL');
+    assert.match(input, /maxLength=\{(?:100|120)\}/, 'location text is bounded before it reaches the URL');
+    assert.match(input, /disabled=\{busy\}/, 'inputs stay locked while a request is in flight to prevent query/result mismatch');
     assert.match(input, /spellCheck=\{false\}/, 'browser autocorrection must not rewrite place names');
     assert.match(input, /vow-discovery-search-input/, 'both fields share the dedicated visual treatment');
+    assert.match(input, /!event\.nativeEvent\.isComposing/, 'IME composition Enter must not submit an unfinished place name');
   }
   assert.match(styles, /\.vow-discovery-search-input[\s\S]*?border: 1px solid/);
   assert.match(styles, /\.vow-discovery-search-input:focus-visible[\s\S]*?outline: none !important/);
+  assert.match(source, /id="server-search-country"[\s\S]*?maxLength=\{100\}/);
+  assert.match(source, /id="server-search-city"[\s\S]*?maxLength=\{120\}/);
   assert.match(styles, /:root\[data-theme="light"\] \.vow-discovery-search-input/);
   assert.match(styles, /prefers-reduced-motion: reduce[\s\S]*?\.vow-discovery-search-input/);
 });
