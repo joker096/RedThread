@@ -825,7 +825,7 @@ export const ServerDiscoveryPanel: React.FC<ServerDiscoveryPanelProps> = ({ onOp
                 enterKeyHint="search"
                 value={city}
                 onChange={event => setCity(event.target.value)}
-                onKeyDown={event => { if (event.key === 'Enter' && !busy) { event.preventDefault(); setFiltersOpen(false); void search(); } }}
+                onKeyDown={event => { if (event.key === 'Enter' && !event.nativeEvent.isComposing && !busy) { event.preventDefault(); setFiltersOpen(false); void search(); } }}
                 placeholder={t('anyCity')}
                 maxLength={120}
                 disabled={busy}
