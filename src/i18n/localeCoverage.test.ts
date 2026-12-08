@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { getSelectableLanguageOptions, getTextDirection, getTranslationCoverage, LANGUAGE_OPTIONS, normalizeLocalePreference } from './LocaleProvider.tsx';
+import { getSelectableLanguageOptions, getTextDirection, getTranslationCoverage, LANGUAGE_OPTIONS, normalizeLocalePreference, selectDeviceLocale } from './LocaleProvider.tsx';
 
 test('English and Russian catalogs cover every defined message key', () => {
   assert.equal(getTranslationCoverage('en').percentage, 100);
@@ -326,4 +326,11 @@ test('language selector exposes only automatic mode and locales with translated 
     assert.ok(!selectable.some(item => item.code === language.code),
       `${language.code} remains in the roadmap but is not advertised as selectable`);
   }
+});
+
+test('automatic device locale detection never selects a zero-coverage catalog', () => {
+  assert.equal(selectDeviceLocale(['sw-TZ', 'he-IL', 'ru-RU']), 'ru');
+  assert.equal(selectDeviceLocale(['fa-IR', 'en-US']), 'en');
+  assert.equal(selectDeviceLocale(['xx-YY', 'ka-GE']), 'ka');
+  assert.equal(selectDeviceLocale([]), 'en');
 });
