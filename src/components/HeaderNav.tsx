@@ -182,7 +182,7 @@ export const HeaderNav: React.FC<HeaderNavProps> = ({
             {currentGender === 'female' ? <Venus className="h-4 w-4" aria-hidden="true" /> : <Mars className="h-4 w-4" aria-hidden="true" />}
           </button>}
 
-          {/* Demo filters only: registered-account discovery has its own connected filters. Hide below 360px to prevent header crowding. */}
+          {/* Demo filters only: registered-account discovery has its own connected filters. Hide on narrow mobile layouts to prevent header crowding. */}
           {showFilters && <button
             type="button"
             data-testid="open-filters"
