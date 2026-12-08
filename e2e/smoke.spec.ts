@@ -266,6 +266,33 @@ test('RTL filter drawer keeps relationship options aligned to the logical start'
   await expect(dialog).toHaveCSS('direction', 'rtl');
 });
 
+test('compact discovery header preserves core controls without horizontal overflow', async ({ page }) => {
+  await page.getByTestId('open-demo-preview').click().catch(() => undefined);
+
+  for (const width of [320, 360]) {
+    await page.setViewportSize({ width, height: 780 });
+    await page.goto('/');
+    await page.getByTestId('open-demo-preview').click();
+    await expect(page.locator('#app-language')).toBeVisible();
+    await expect(page.getByRole('button', { name: /switch to light theme|переключить на светлую тему/i })).toBeVisible();
+
+    const filters = page.getByTestId('open-filters');
+    if (width < 360) {
+      await expect(filters).toBeHidden();
+    } else {
+      await expect(filters).toBeVisible();
+    }
+
+    const dimensions = await page.evaluate(() => ({
+      viewport: document.documentElement.clientWidth,
+      document: document.documentElement.scrollWidth,
+      body: document.body.scrollWidth
+    }));
+    expect(dimensions.document, `header overflows at ${width}px: ${JSON.stringify(dimensions)}`).toBeLessThanOrEqual(dimensions.viewport + 1);
+    expect(dimensions.body).toBeLessThanOrEqual(dimensions.viewport + 1);
+  }
+});
+
 test('profile editor reloads the active account after a session change', async ({ page }) => {
   let profileRequests = 0;
   await page.route('**/api/auth/me', async route => {
