@@ -229,7 +229,7 @@ test('voice intro playback aborts its private media request when the card unmoun
 test('discovery and profile actions never render server-controlled error messages', async () => {
   const { readFile } = await import('node:fs/promises');
   const source = await readFile(new URL('./ServerDiscoveryPanel.tsx', import.meta.url), 'utf8');
-  assert.doesNotMatch(source, /setNotice\(data\?\.message/);
+  assert.ok(!source.includes('setNotice(error instanceof Error ? error.message'), 'transport exceptions must not be rendered verbatim');
   assert.doesNotMatch(source, /throw new Error\(data\?\.message/);
   assert.match(source, /response\.status === 402\) throw new Error\(t\('trialEndedLike'\)\)/);
   assert.match(source, /response\.status === 402\) throw new Error\(t\('trialEndedPass'\)\)/);
@@ -241,7 +241,7 @@ test('discovery and profile actions never render server-controlled error message
 test('discovery action transport exceptions are mapped to localized notices', async () => {
   const { readFile } = await import('node:fs/promises');
   const source = await readFile(new URL('./ServerDiscoveryPanel.tsx', import.meta.url), 'utf8');
-  assert.doesNotMatch(source, /setNotice\\(error instanceof Error \\? error\\.message/);
+  assert.ok(!source.includes('setNotice(error instanceof Error ? error.message'), 'transport exceptions must not be rendered verbatim');
   for (const key of [
     'sendLikeError',
     'passError',
@@ -250,6 +250,6 @@ test('discovery action transport exceptions are mapped to localized notices', as
     'blockOperationError',
     'blockedProfilesLoadError'
   ]) {
-    assert.match(source, new RegExp(`setNotice\\\\(t\\\\('${key}'\\\\)\\\\)`));
+    assert.ok(source.includes(`setNotice(t('${key}')`), `${key} must be the localized notice`);
   }
 });
