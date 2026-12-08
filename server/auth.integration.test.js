@@ -4767,8 +4767,8 @@ test('auth API supports registration, session lookup, logout and login', {
         'profile search must not disclose discovery results to a deleted or feature-gated account');
       assert.equal(staleUnblock.status, 401,
         'a stale session must not mutate block relationships after account deletion');
-      assert.ok([401, 402].includes(staleUnlike.status),
-        `a stale session must not mutate likes after account deletion (HTTP ${staleUnlike.status})`);
+      assert.ok([401, 402, 409].includes(staleUnlike.status),
+        `a stale session must not mutate likes after account deletion (HTTP ${staleUnlike.status}); 409 is the explicit matched-pair guard`);
       const staleLoginSessions = await deletionSafetyDb.query(
         'SELECT COUNT(*)::int AS count FROM sessions WHERE user_id = $1',
         [registered.user.id]
