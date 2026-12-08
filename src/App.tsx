@@ -9,7 +9,7 @@ import {
   ShieldCheck, 
   DollarSign, 
   Crown, 
-  Brain,
+  ClipboardCheck,
   Smartphone,
   Gift
 } from 'lucide-react';
@@ -40,7 +40,6 @@ import { RadarDiscovery } from './components/RadarDiscovery.tsx';
 import { CompatibilityMatrixModal } from './components/CompatibilityMatrixModal.tsx';
 import { ChatMessenger } from './components/ChatMessenger.tsx';
 import { LadyPremiumModal } from './components/LadyPremiumModal.tsx';
-import { BotSafetyScanner } from './components/BotSafetyScanner.tsx';
 import { AdManagerModal } from './components/AdManagerModal.tsx';
 import { FilterDrawer } from './components/FilterDrawer.tsx';
 import { BrandNamingModal, brandOptions } from './components/BrandNamingModal.tsx';
@@ -85,8 +84,6 @@ export default function App() {
   const [isMatrixOpen, setIsMatrixOpen] = useState(false);
   const [matrixTargetProfile, setMatrixTargetProfile] = useState<UserProfile | null>(null);
   const [isLadyPremiumOpen, setIsLadyPremiumOpen] = useState(false);
-  const [isBotScannerOpen, setIsBotScannerOpen] = useState(false);
-  const [botScanTargetProfile, setBotScanTargetProfile] = useState<UserProfile | null>(null);
   const [isAdManagerOpen, setIsAdManagerOpen] = useState(false);
   const [isFilterOpen, setIsFilterOpen] = useState(false);
   // Brand naming state
@@ -856,10 +853,6 @@ export default function App() {
               onToggleDeviceFrame={setDeviceFrame}
               onOpenPremiumModal={() => { if (!nativeApp) setIsLadyPremiumOpen(true); }}
                   showPremiumAction={!nativeApp}
-              onOpenBotScanner={() => {
-                setBotScanTargetProfile(profiles[0]);
-                setIsBotScannerOpen(true);
-              }}
               onOpenAdManager={() => setIsAdManagerOpen(true)}
               onOpenFilters={() => setIsFilterOpen(true)}
               showFilters={activeTab === 'discovery' && discoveryMode === 'demo'}
@@ -1006,10 +999,6 @@ export default function App() {
                   onToggleDeviceFrame={setDeviceFrame}
                   onOpenPremiumModal={() => { if (!nativeApp) setIsLadyPremiumOpen(true); }}
                   showPremiumAction={!nativeApp}
-                  onOpenBotScanner={() => {
-                    setBotScanTargetProfile(profiles[0]);
-                    setIsBotScannerOpen(true);
-                  }}
                   onOpenAdManager={() => setIsAdManagerOpen(true)}
                   onOpenFilters={() => setIsFilterOpen(true)}
                   showFilters={activeTab === 'discovery' && discoveryMode === 'demo'}
@@ -1124,13 +1113,6 @@ export default function App() {
       {!nativeApp && <LadyPremiumModal
         isOpen={isLadyPremiumOpen}
         onClose={() => setIsLadyPremiumOpen(false)}
-      />}
-
-      {/* 3. Bot & Safety Scanner */}
-      {!nativeApp && <BotSafetyScanner
-        isOpen={isBotScannerOpen}
-        onClose={() => setIsBotScannerOpen(false)}
-        targetProfile={botScanTargetProfile}
       />}
 
       {/* 4. Ad Revenue Manager */}
