@@ -14,9 +14,9 @@ test('paid experiences stay disabled during the initial functionality rollout', 
 test('premium checkout and paid gift catalog are not mounted in the launch UI', () => {
   assert.doesNotMatch(app, /from ['"].*PaddleSubscriptionPanel/);
   assert.doesNotMatch(app, /from ['"].*GiftCatalogPanel/);
-  assert.doesNotMatch(app, /from ['"].*GiftOrdersPanel/);
   assert.doesNotMatch(app, /from ['"].*GiftReceivingPreferencesPanel/);
-  assert.doesNotMatch(app, /<GiftCatalogPanel\s*\/>|<GiftOrdersPanel\s*\/>/);
+  assert.doesNotMatch(app, /<GiftCatalogPanel\s*\/>|<GiftReceivingPreferencesPanel\s*\/>/);
+  assert.match(app, /<GiftOrdersPanel\s*\/>/);
 });
 
 test('existing backend billing and ledger source files remain untouched by the launch UI change', () => {
