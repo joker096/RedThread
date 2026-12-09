@@ -209,6 +209,8 @@ jobs:
           xcrun simctl privacy "$DEVICE_ID" grant microphone com.vow.app
           xcrun simctl launch "$DEVICE_ID" com.vow.app
           sleep 8
+          xcrun simctl io "$DEVICE_ID" screenshot "$RUNNER_TEMP/vow-ios-simulator-launch.png"
+          test -s "$RUNNER_TEMP/vow-ios-simulator-launch.png"
           xcrun simctl spawn "$DEVICE_ID" launchctl list | grep -F com.vow.app
           xcrun simctl terminate "$DEVICE_ID" com.vow.app
           xcrun simctl launch "$DEVICE_ID" com.vow.app
@@ -222,6 +224,8 @@ jobs:
         if: always()
         with:
           name: ios-simulator-app-${{ github.sha }}
-          path: ios/build/Build/Products/Debug-iphonesimulator/App.app
+          path: |
+            ios/build/Build/Products/Debug-iphonesimulator/App.app
+            ${{ runner.temp }}/vow-ios-simulator-launch.png
           if-no-files-found: ignore
           retention-days: 7
