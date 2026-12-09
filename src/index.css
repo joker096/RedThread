@@ -1129,6 +1129,12 @@ main article[class*="rounded-2xl"][class*="border"] {
 }
 
 @media (max-width: 340px) {
+  .vow-bottom-nav {
+    width: min(28rem, calc(100vw - 1rem));
+    max-width: calc(100vw - 1rem);
+    box-sizing: border-box;
+  }
+
   .vow-app-header > div {
     gap: .375rem;
   }
