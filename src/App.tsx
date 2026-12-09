@@ -486,7 +486,6 @@ export default function App() {
       setIsAdManagerOpen(true);
       return false;
     } else if (!isLadyPremium) {
-      setIsLadyPremiumOpen(true);
       return false;
     }
     handleLike(target);
@@ -694,7 +693,7 @@ export default function App() {
                   onSendDateInvite={handleSendDateInvite}
                   onAcceptDateInvite={handleAcceptDateInvite}
                   isLadyPremium={isLadyPremium}
-                  onOpenLadyPremium={() => setIsLadyPremiumOpen(true)}
+                  onOpenLadyPremium={() => {}}
                   onBackToList={() => setActiveChatThreadId(null)}
                 />
               </>
@@ -982,8 +981,8 @@ export default function App() {
                   allowDemoGenderSwitch={discoveryMode === 'demo'}
                   showDemoPersonaControl={!nativeApp}
                   onToggleDeviceFrame={setDeviceFrame}
-                  onOpenPremiumModal={() => { if (!nativeApp) setIsLadyPremiumOpen(true); }}
-                  showPremiumAction={!nativeApp}
+                  onOpenPremiumModal={() => { if (PAYMENTS_ENABLED && !nativeApp) setIsLadyPremiumOpen(true); }}
+                  showPremiumAction={PAYMENTS_ENABLED && !nativeApp}
                   onOpenAdManager={() => setIsAdManagerOpen(true)}
                   onOpenFilters={() => setIsFilterOpen(true)}
                   showFilters={activeTab === 'discovery' && discoveryMode === 'demo'}
@@ -1056,7 +1055,7 @@ export default function App() {
                     <span className="sr-only">{t('safetyShort')}</span>
                   </button>
 
-                  {!nativeApp && currentGender === 'female' && (
+                  {PAYMENTS_ENABLED && !nativeApp && currentGender === 'female' && (
                     <button
                       onClick={() => setIsLadyPremiumOpen(true)}
                       aria-label={t('ladyVipLabel')}
