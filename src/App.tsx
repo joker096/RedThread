@@ -786,7 +786,7 @@ export default function App() {
               setIsMatrixOpen(true);
             }}
             onOpenLadyPremium={() => {}}
-            onOpenAdManager={() => setIsAdManagerOpen(true)}
+            onOpenAdManager={() => {}}
             onOpenFilters={() => setIsFilterOpen(true)}
             onAdClicked={() => {
               setAdStats(prev => ({
@@ -842,7 +842,7 @@ export default function App() {
               onToggleDeviceFrame={setDeviceFrame}
               onOpenPremiumModal={() => { if (PAYMENTS_ENABLED && !nativeApp) setIsLadyPremiumOpen(true); }}
                   showPremiumAction={PAYMENTS_ENABLED && !nativeApp}
-              onOpenAdManager={() => setIsAdManagerOpen(true)}
+              onOpenAdManager={() => {}}
               onOpenFilters={() => setIsFilterOpen(true)}
               showFilters={activeTab === 'discovery' && discoveryMode === 'demo'}
               activeTab={activeTab}
@@ -988,7 +988,7 @@ export default function App() {
                   onToggleDeviceFrame={setDeviceFrame}
                   onOpenPremiumModal={() => { if (PAYMENTS_ENABLED && !nativeApp) setIsLadyPremiumOpen(true); }}
                   showPremiumAction={PAYMENTS_ENABLED && !nativeApp}
-                  onOpenAdManager={() => setIsAdManagerOpen(true)}
+                  onOpenAdManager={() => {}}
                   onOpenFilters={() => setIsFilterOpen(true)}
                   showFilters={activeTab === 'discovery' && discoveryMode === 'demo'}
                   activeTab={activeTab}
@@ -1105,7 +1105,7 @@ export default function App() {
       />}
 
       {/* 4. Ad Revenue Manager */}
-      {!nativeApp && <AdManagerModal
+      {PAYMENTS_ENABLED && !nativeApp && <AdManagerModal
         isOpen={isAdManagerOpen}
         onClose={() => setIsAdManagerOpen(false)}
         stats={adStats}
