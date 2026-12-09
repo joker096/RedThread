@@ -13,6 +13,11 @@ const config: CapacitorConfig = {
     iosScheme: 'capacitor',
     cleartext: allowInsecureMobileDev
   },
+  ios: {
+    // Match the native WKWebView backing surface to Vow's dark app canvas.
+    // This colors the exposed safe-area/window surface without changing layout insets.
+    backgroundColor: '#0B0C10'
+  },
   android: {
     allowMixedContent: allowInsecureMobileDev
   }
