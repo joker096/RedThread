@@ -780,7 +780,7 @@ export default function App() {
               setMatrixTargetProfile(profile);
               setIsMatrixOpen(true);
             }}
-            onOpenLadyPremium={() => setIsLadyPremiumOpen(true)}
+            onOpenLadyPremium={() => {}}
             onOpenAdManager={() => setIsAdManagerOpen(true)}
             onOpenFilters={() => setIsFilterOpen(true)}
             onAdClicked={() => {
