@@ -200,7 +200,7 @@ test('server discovery exposes a disabled-when-clean reset action for all filter
 test('server discovery primary controls use the editorial bronze palette and accessible focus ring', async () => {
   const { readFile } = await import('node:fs/promises');
   const source = await readFile(new URL('./ServerDiscoveryPanel.tsx', import.meta.url), 'utf8');
-  assert.match(source, /data-testid="server-discovery-search"[\s\S]{0,500}from-\\[#B88A4B\\] via-\\[#D1AD75\\] to-\\[#8C653B\\]/);
+  assert.match(source, /data-testid="server-discovery-search"[\s\S]{0,500}from-\[#B88A4B\] via-\[#D1AD75\] to-\[#8C653B\]/);
   assert.doesNotMatch(source, /data-testid="server-discovery-search"[\s\S]{0,500}bg-emerald-700/);
   assert.match(source, /data-testid="server-discovery-swipe-mode"[\s\S]{0,500}border-amber-400\/45 bg-amber-500\/10 text-amber-100/);
   assert.match(source, /vow-screen mb-5 rounded-3xl border border-rose-500\/20/);
