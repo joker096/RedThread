@@ -1129,6 +1129,28 @@ main article[class*="rounded-2xl"][class*="border"] {
 }
 
 @media (max-width: 340px) {
+  html, body, #root {
+    min-width: 0;
+    max-width: 100%;
+  }
+
+  .vow-app-header {
+    width: 100%;
+    max-width: 100%;
+    min-width: 0;
+    box-sizing: border-box;
+    overflow-x: clip;
+  }
+
+  .vow-app-header > div {
+    min-width: 0;
+    max-width: 100%;
+  }
+
+  .vow-app-header > div > :first-child {
+    min-width: 0;
+  }
+
   .vow-bottom-nav {
     width: min(28rem, calc(100vw - 1rem));
     max-width: calc(100vw - 1rem);
