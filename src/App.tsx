@@ -7,11 +7,8 @@ import {
   MessageCircle, 
   Sparkles, 
   ShieldCheck, 
-  DollarSign, 
-  Crown, 
   ClipboardCheck,
-  Smartphone,
-  Gift
+  Smartphone
 } from 'lucide-react';
 import { initialProfiles, initialCurrentUser } from './data/mockProfiles.ts';
 import { RelationshipAssessmentPanel } from './components/RelationshipAssessmentPanel.tsx';
@@ -22,9 +19,6 @@ import { ProfileEditorPanel } from './components/ProfileEditorPanel.tsx';
 import { ModeratorConsolePanel } from './components/ModeratorConsolePanel.tsx';
 import { NotificationCenterPanel } from './components/NotificationCenterPanel.tsx';
 import { AdConsentPanel } from './components/AdConsentPanel.tsx';
-import { GiftReceivingPreferencesPanel } from './components/GiftReceivingPreferencesPanel.tsx';
-import { GiftCatalogPanel } from './components/GiftCatalogPanel.tsx';
-import { GiftOrdersPanel } from './components/GiftOrdersPanel.tsx';
 import type { 
   UserProfile, 
   Gender, 
@@ -39,12 +33,14 @@ import { PWAInstallBanner } from './components/PWAInstallBanner.tsx';
 import { RadarDiscovery } from './components/RadarDiscovery.tsx';
 import { CompatibilityMatrixModal } from './components/CompatibilityMatrixModal.tsx';
 import { ChatMessenger } from './components/ChatMessenger.tsx';
-import { LadyPremiumModal } from './components/LadyPremiumModal.tsx';
 import { AdManagerModal } from './components/AdManagerModal.tsx';
 import { FilterDrawer } from './components/FilterDrawer.tsx';
 import { BrandNamingModal, brandOptions } from './components/BrandNamingModal.tsx';
 import { GenderSpecificTests } from './components/GenderSpecificTests.tsx';
 import { TrustCenterPanel } from './components/TrustCenterPanel.tsx';
+
+// Launch mode: keep billing integrations dormant until payments are deliberately enabled.
+const PAYMENTS_ENABLED = false;
 
 export default function App() {
   const { t } = useLocale();
@@ -250,8 +246,12 @@ export default function App() {
     superLikesCount, boostActive, activeTab, activeChatThreadId
   ]);
 
-  // Paid status comes from the authenticated backend, never from local demo storage.
+  // Billing is intentionally dormant during the initial functionality rollout.
   useEffect(() => {
+    if (!PAYMENTS_ENABLED) {
+      setIsLadyPremium(false);
+      return;
+    }
     let active = true;
     const refreshPremiumStatus = async () => {
       const requestEpoch = ++premiumRequestEpoch.current;
@@ -654,18 +654,7 @@ export default function App() {
           <>
             <ServerMatchesPanel onOpenAccount={() => setActiveTab('tests')} />
             <NotificationCenterPanel />
-            <GiftOrdersPanel />
-            <details className="mx-auto mt-4 w-full max-w-md rounded-2xl border border-white/10 bg-stone-900/70 text-left text-white">
-              <summary className="flex min-h-12 cursor-pointer list-none items-center gap-3 rounded-2xl px-4 py-3 text-sm font-semibold text-stone-200 outline-none transition hover:bg-white/5 focus-visible:ring-2 focus-visible:ring-rose-400 [&::-webkit-details-marker]:hidden">
-                <Gift className="h-4 w-4 shrink-0 text-rose-300" aria-hidden="true" />
-                <span>{t('giftCatalogTitle')} · {t('giftPreferencesTitle')}</span>
-                <span className="ml-auto text-xs text-stone-500" aria-hidden="true">+</span>
-              </summary>
-              <div className="border-t border-white/10 px-2 pb-2">
-                <GiftReceivingPreferencesPanel />
-                <GiftCatalogPanel />
-              </div>
-            </details>
+
             {!nativeApp && (!showDemoChats ? (
               <section className="mx-auto mt-4 w-full max-w-md rounded-2xl border border-white/10 bg-stone-900 p-4 text-left">
                 <h3 className="font-semibold text-white">{t('demoChatsHiddenTitle')}</h3>
@@ -717,7 +706,7 @@ export default function App() {
         return <TrustCenterPanel />;
 
       case 'monetization':
-        if (nativeApp) return null;
+        if (!PAYMENTS_ENABLED || nativeApp) return null;
         return (
           <div className="w-full max-w-md mx-auto p-2 text-left">
             <div className="p-5 rounded-3xl bg-stone-900 border border-white/10 shadow-2xl mb-4">
@@ -847,8 +836,8 @@ export default function App() {
               allowDemoGenderSwitch={discoveryMode === 'demo'}
                   showDemoPersonaControl={!nativeApp}
               onToggleDeviceFrame={setDeviceFrame}
-              onOpenPremiumModal={() => { if (!nativeApp) setIsLadyPremiumOpen(true); }}
-                  showPremiumAction={!nativeApp}
+              onOpenPremiumModal={() => { if (PAYMENTS_ENABLED && !nativeApp) setIsLadyPremiumOpen(true); }}
+                  showPremiumAction={PAYMENTS_ENABLED && !nativeApp}
               onOpenAdManager={() => setIsAdManagerOpen(true)}
               onOpenFilters={() => setIsFilterOpen(true)}
               showFilters={activeTab === 'discovery' && discoveryMode === 'demo'}
@@ -921,7 +910,7 @@ export default function App() {
                 <span className="sr-only">{t('safetyShort')}</span>
               </button>
 
-              {!nativeApp && currentGender === 'female' && (
+              {PAYMENTS_ENABLED && !nativeApp && currentGender === 'female' && (
                 <button
                   onClick={() => setIsLadyPremiumOpen(true)}
                   className="vow-motion-button flex min-h-11 min-w-0 flex-1 flex-col items-center justify-center gap-0.5 rounded-2xl px-1 text-amber-400 transition-colors hover:bg-amber-400/10 hover:text-amber-300 font-bold"
@@ -1106,7 +1095,7 @@ export default function App() {
       />}
 
       {/* 2. Lady Premium Club Modal */}
-      {!nativeApp && <LadyPremiumModal
+      {PAYMENTS_ENABLED && !nativeApp && <LadyPremiumModal
         isOpen={isLadyPremiumOpen}
         onClose={() => setIsLadyPremiumOpen(false)}
       />}
