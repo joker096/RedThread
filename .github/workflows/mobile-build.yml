@@ -68,6 +68,8 @@ jobs:
           distribution: temurin
           java-version: "21"
       - uses: android-actions/setup-android@v4.0.4
+      - name: Cache Gradle dependencies
+        uses: gradle/actions/setup-gradle@v4
       - run: npm install --no-audit --no-fund
       - run: npm run build
       - name: Generate Android platform project
@@ -78,7 +80,7 @@ jobs:
         run: |
           cd android
           chmod +x gradlew
-          ./gradlew assembleDebug
+          ./gradlew --no-daemon --max-workers=2 assembleDebug
       - uses: actions/upload-artifact@v4
         with:
           name: vow-android-debug-${{ github.sha }}
