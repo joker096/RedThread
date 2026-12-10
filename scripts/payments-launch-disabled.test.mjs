@@ -31,5 +31,6 @@ test('chat does not expose paid direct-contact controls while billing is disable
   const chat = readFileSync(new URL('../src/components/ChatMessenger.tsx', import.meta.url), 'utf8');
   assert.match(app, /paymentsEnabled=\{PAYMENTS_ENABLED\}/);
   assert.match(chat, /paymentsEnabled\?: boolean/);
+  assert.match(chat, /paymentsEnabled = false/);
   assert.match(chat, /\{paymentsEnabled && <button type="button"[\s\S]*?<Phone className="w-4 h-4" \/>[\s\S]*?<\/button>\}/);
 });
