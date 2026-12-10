@@ -26,3 +26,10 @@ test('existing backend billing and ledger source files remain untouched by the l
 test('admin tools do not expose a premium pricing CTA while payments are disabled', () => {
   assert.match(app, /\{PAYMENTS_ENABLED && <button[\s\S]*?Тарифы Lady VIP[\s\S]*?<\/button>\}/);
 });
+
+test('chat does not expose paid direct-contact controls while billing is disabled', () => {
+  const chat = readFileSync(new URL('../src/components/ChatMessenger.tsx', import.meta.url), 'utf8');
+  assert.match(app, /paymentsEnabled=\{PAYMENTS_ENABLED\}/);
+  assert.match(chat, /paymentsEnabled\?: boolean/);
+  assert.match(chat, /\{paymentsEnabled && <button type="button"[\s\S]*?<Phone className="w-4 h-4" \/>[\s\S]*?<\/button>\}/);
+});
