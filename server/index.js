@@ -4935,14 +4935,14 @@ app.post('/api/matches/:matchId/messages', messageLimiter, validateRequestOrigin
     );
     const inserted = result.rowCount === 1;
     const message = inserted ? result.rows[0] : (await client.query(
-      `SELECT id, sender_id AS "senderId", body AS text, created_at AS "createdAt"
+      `SELECT id, sender_id AS "senderId", body AS text, created_at AS "createdAt", deleted_at AS "deletedAt"
        FROM messages
-       WHERE match_id = $1 AND sender_id = $2 AND client_message_id = $3 AND deleted_at IS NULL
+       WHERE match_id = $1 AND sender_id = $2 AND client_message_id = $3
        LIMIT 1`,
       [req.params.matchId, req.authUser.id, clientMessageId]
     )).rows[0];
     if (!message) throw new Error('idempotent_message_missing');
-    if (message.text !== body) {
+    if (message.deletedAt || message.text !== body) {
       await client.query('ROLLBACK');
       return res.status(409).json({ error: 'client_message_id_conflict' });
     }
