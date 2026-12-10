@@ -16,7 +16,8 @@ test('premium checkout and paid gift catalog are not mounted in the launch UI', 
   assert.doesNotMatch(app, /from ['"].*GiftCatalogPanel/);
   assert.doesNotMatch(app, /from ['"].*GiftReceivingPreferencesPanel/);
   assert.doesNotMatch(app, /<GiftCatalogPanel\s*\/>|<GiftReceivingPreferencesPanel\s*\/>/);
-  assert.match(app, /<GiftOrdersPanel\s*\/>/);
+  assert.doesNotMatch(app, /<GiftOrdersPanel\s*\/>/);
+  assert.doesNotMatch(app, /from ['"].*GiftOrdersPanel/);
 });
 
 test('existing backend billing and ledger source files remain untouched by the launch UI change', () => {
