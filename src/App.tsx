@@ -20,7 +20,6 @@ import { ServerMatchesPanel } from './components/ServerMatchesPanel.tsx';
 import { ProfileEditorPanel } from './components/ProfileEditorPanel.tsx';
 import { ModeratorConsolePanel } from './components/ModeratorConsolePanel.tsx';
 import { NotificationCenterPanel } from './components/NotificationCenterPanel.tsx';
-import { GiftOrdersPanel } from './components/GiftOrdersPanel.tsx';
 import { AdConsentPanel } from './components/AdConsentPanel.tsx';
 import type { 
   UserProfile, 
@@ -657,7 +656,6 @@ export default function App() {
           <>
             <ServerMatchesPanel onOpenAccount={() => setActiveTab('tests')} />
             <NotificationCenterPanel />
-            <GiftOrdersPanel />
 
             {!nativeApp && (!showDemoChats ? (
               <section className="mx-auto mt-4 w-full max-w-md rounded-2xl border border-white/10 bg-stone-900 p-4 text-left">
