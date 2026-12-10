@@ -43,7 +43,7 @@ export const ChatMessenger: React.FC<ChatMessengerProps> = ({
   onSendDateInvite,
   onAcceptDateInvite,
   isLadyPremium,
-  paymentsEnabled = true,
+  paymentsEnabled = false,
   onOpenLadyPremium,
   onBackToList
 }) => {
