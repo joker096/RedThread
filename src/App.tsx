@@ -786,6 +786,7 @@ export default function App() {
             }}
             onOpenLadyPremium={() => {}}
             onOpenAdManager={() => {}}
+            showRewardedAdAction={false}
             onOpenFilters={() => setIsFilterOpen(true)}
             onAdClicked={() => {
               setAdStats(prev => ({
