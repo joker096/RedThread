@@ -3491,6 +3491,19 @@ test('auth API supports registration, session lookup, logout and login', {
     const existingChatMessagePayload = await existingChatMessage.json();
     assert.equal(existingChatMessagePayload.message.text,
       'Продолжаем общение после достижения недельной квоты.');
+    const retriedChatMessage = await request(`/api/matches/${matchPayload.match.id}/messages`, {
+      method: 'POST',
+      headers: { Cookie: secondCookie },
+      body: JSON.stringify({
+        text: 'Продолжаем общение после достижения недельной квоты.',
+        clientMessageId: '10000000-0000-4000-8000-000000000001'
+      })
+    });
+    assert.equal(retriedChatMessage.status, 200,
+      'an ambiguous retry must return the original message instead of creating a duplicate');
+    const retriedChatMessagePayload = await retriedChatMessage.json();
+    assert.equal(retriedChatMessagePayload.replayed, true);
+    assert.equal(retriedChatMessagePayload.message.id, existingChatMessagePayload.message.id);
     const existingChatHistory = await request(`/api/matches/${matchPayload.match.id}/messages`, {
       headers: { Cookie: secondCookie }
     });
