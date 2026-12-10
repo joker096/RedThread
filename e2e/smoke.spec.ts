@@ -1987,9 +1987,10 @@ test('adding a second finger cancels an in-progress vertical profile-card swipe'
 });
 
 
-test('gift request notification opens the chats request list without exposing recipient delivery details', async ({ page }) => {
+test('gift request notifications do not mount deferred gift commerce surfaces', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   let notificationRead = false;
+  let giftApiRequests = 0;
   const notificationId = 'a5e4a6a0-2a5e-4a22-9a7d-01bcd2345678';
   await page.route('**/api/notifications**', async route => {
     if (route.request().method() === 'GET') {
@@ -2020,15 +2021,10 @@ test('gift request notification opens the chats request list without exposing re
   await page.route('**/api/matches**', route => route.fulfill({
     status: 200, contentType: 'application/json', body: JSON.stringify({ matches: [] })
   }));
-  await page.route('**/api/gifts/orders', route => route.fulfill({
-    status: 200, contentType: 'application/json', body: JSON.stringify({ orders: [] })
-  }));
-  await page.route('**/api/gifts/preferences', route => route.fulfill({
-    status: 200, contentType: 'application/json', body: JSON.stringify({ preferences: { requestsEnabled: false } })
-  }));
-  await page.route('**/api/gifts/matches', route => route.fulfill({
-    status: 200, contentType: 'application/json', body: JSON.stringify({ matches: [] })
-  }));
+  await page.route('**/api/gifts/**', async route => {
+    giftApiRequests += 1;
+    await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({}) });
+  });
 
   await page.goto('/');
   const chatsButton = page.locator('[data-testid="nav-chats"]:visible, [data-testid="mobile-nav-chats"]:visible').first();
@@ -2038,10 +2034,11 @@ test('gift request notification opens the chats request list without exposing re
   await expect(page.getByRole('button', { name: 'Review gift' })).toBeVisible();
   await expect(page.getByText('PRIVATE_CITY_SENTINEL')).toHaveCount(0);
   await expect(page.getByText('PRIVATE_ADDRESS_SENTINEL')).toHaveCount(0);
-  const ordersPanel = page.locator('#gift-orders-panel');
-  await expect(ordersPanel).toBeVisible();
   await page.getByRole('button', { name: 'Review gift' }).click();
-  await expect.poll(async () => (await ordersPanel.boundingBox())?.y ?? Number.POSITIVE_INFINITY).toBeLessThan(250);
+  await expect(page.locator('#gift-orders-panel')).toHaveCount(0);
+  await expect(page.getByText('PRIVATE_CITY_SENTINEL')).toHaveCount(0);
+  await expect(page.getByText('PRIVATE_ADDRESS_SENTINEL')).toHaveCount(0);
+  expect(giftApiRequests).toBe(0);
 });
 
 test('real Vow inbox supports search, conversation filters and mobile chat navigation', async ({ page }) => {
