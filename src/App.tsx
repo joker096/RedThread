@@ -698,6 +698,7 @@ export default function App() {
                   onSendDateInvite={handleSendDateInvite}
                   onAcceptDateInvite={handleAcceptDateInvite}
                   isLadyPremium={isLadyPremium}
+                  paymentsEnabled={PAYMENTS_ENABLED}
                   onOpenLadyPremium={() => {}}
                   onBackToList={() => setActiveChatThreadId(null)}
                 />
