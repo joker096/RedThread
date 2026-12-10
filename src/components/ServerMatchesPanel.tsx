@@ -491,6 +491,9 @@ export const ServerMatchesPanel: React.FC<Props> = ({ onOpenAccount }) => {
         setNotice(t('sendMessageError'));
         return;
       }
+      if (response.status === 409 && data?.error === 'client_message_id_conflict' && pendingSendRef.current?.id === clientMessageId) {
+        pendingSendRef.current = null;
+      }
       if (!response.ok) throw new Error(data?.error === 'too_many_messages' ? t('messageRateLimit') : t('sendMessageError'));
       const sentMessage = normalizeServerMessage(data?.message);
       if (!sentMessage) throw new Error(t('sendMessageError'));
