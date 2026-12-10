@@ -3484,7 +3484,7 @@ test('auth API supports registration, session lookup, logout and login', {
     const existingChatMessage = await request(`/api/matches/${matchPayload.match.id}/messages`, {
       method: 'POST',
       headers: { Cookie: secondCookie },
-      body: JSON.stringify({ text: 'Продолжаем общение после достижения недельной квоты.' })
+      body: JSON.stringify({ text: 'Продолжаем общение после достижения недельной квоты.', clientMessageId: '10000000-0000-4000-8000-000000000001' })
     });
     assert.equal(existingChatMessage.status, 201,
       'the weekly match quota must not disable messaging in an already-created active chat');
@@ -3506,7 +3506,7 @@ test('auth API supports registration, session lookup, logout and login', {
       const blockedChatMessage = await request(`/api/matches/${matchPayload.match.id}/messages`, {
         method: 'POST',
         headers: { Cookie: cookie },
-        body: JSON.stringify({ text: `Сообщение после блокировки: ${label}` })
+        body: JSON.stringify({ text: `Сообщение после блокировки: ${label}`, clientMessageId: label === 'blocker' ? '10000000-0000-4000-8000-000000000002' : '10000000-0000-4000-8000-000000000003' })
       });
       assert.equal(blockedChatMessage.status, 404,
         'neither participant may send a message after either side blocks the pair');
@@ -3550,18 +3550,18 @@ test('auth API supports registration, session lookup, logout and login', {
     const outsiderSendMessage = await request(`/api/matches/${matchPayload.match.id}/messages`, {
       method: 'POST',
       headers: { Cookie: outsiderCookie },
-      body: JSON.stringify({ text: 'Попытка написать в чужой чат' })
+      body: JSON.stringify({ text: 'Попытка написать в чужой чат', clientMessageId: '10000000-0000-4000-8000-000000000004' })
     });
     assert.equal(outsiderSendMessage.status, 404, 'a non-participant must not send messages to another pair\'s conversation');
 
     await identityGateDb.query("UPDATE identity_verifications SET status = 'pending', provider_environment = 'sandbox' WHERE user_id = $1", [maleRegistered.user.id]);
     const unverifiedMaleMessage = await request(`/api/matches/${matchPayload.match.id}/messages`, {
-      method: 'POST', headers: { Cookie: maleCookie }, body: JSON.stringify({ text: 'Сообщение без L2' })
+      method: 'POST', headers: { Cookie: maleCookie }, body: JSON.stringify({ text: 'Сообщение без L2', clientMessageId: '10000000-0000-4000-8000-000000000005' })
     });
     assert.equal(unverifiedMaleMessage.status, 403,
       'a male account without live L2 verification must not send messages');
     const femaleMessageToUnverifiedMale = await request(`/api/matches/${matchPayload.match.id}/messages`, {
-      method: 'POST', headers: { Cookie: secondCookie }, body: JSON.stringify({ text: 'Сообщение мужчине без L2' })
+      method: 'POST', headers: { Cookie: secondCookie }, body: JSON.stringify({ text: 'Сообщение мужчине без L2', clientMessageId: '10000000-0000-4000-8000-000000000006' })
     });
     assert.equal(femaleMessageToUnverifiedMale.status, 404,
       'women must not message male accounts without live L2 verification');
@@ -3570,7 +3570,7 @@ test('auth API supports registration, session lookup, logout and login', {
     const sendMessage = await request(`/api/matches/${matchPayload.match.id}/messages`, {
       method: 'POST',
       headers: { Cookie: maleCookie },
-      body: JSON.stringify({ text: 'Здравствуйте! Рад нашему совпадению.' })
+      body: JSON.stringify({ text: 'Здравствуйте! Рад нашему совпадению.', clientMessageId: '10000000-0000-4000-8000-000000000007' })
     });
     assert.equal(sendMessage.status, 201);
     const sentMessage = (await sendMessage.json()).message;
@@ -3603,7 +3603,7 @@ test('auth API supports registration, session lookup, logout and login', {
 
     const longMessageText = 'Буду рад обсудить планы на выходные и выбрать удобное место для встречи. '.repeat(8);
     const longMessageResponse = await request(`/api/matches/${matchPayload.match.id}/messages`, {
-      method: 'POST', headers: { Cookie: maleCookie }, body: JSON.stringify({ text: longMessageText })
+      method: 'POST', headers: { Cookie: maleCookie }, body: JSON.stringify({ text: longMessageText, clientMessageId: '10000000-0000-4000-8000-000000000008' })
     });
     assert.equal(longMessageResponse.status, 201);
     const longMessageMatchesResponse = await request('/api/matches', { headers: { Cookie: secondCookie } });
@@ -3628,7 +3628,7 @@ test('auth API supports registration, session lookup, logout and login', {
     const femaleReplyAfterTrial = await request(`/api/matches/${matchPayload.match.id}/messages`, {
       method: 'POST',
       headers: { Cookie: secondCookie },
-      body: JSON.stringify({ text: 'Спасибо за сообщение! Продолжим знакомство.' })
+      body: JSON.stringify({ text: 'Спасибо за сообщение! Продолжим знакомство.', clientMessageId: '10000000-0000-4000-8000-000000000009' })
     });
     assert.equal(femaleReplyAfterTrial.status, 201,
       'an expired female trial must not block sending messages in an already-created match');
@@ -4094,7 +4094,7 @@ test('auth API supports registration, session lookup, logout and login', {
     const blockedMatchSend = await request(`/api/matches/${matchPayload.match.id}/messages`, {
       method: 'POST',
       headers: { Cookie: maleCookie },
-      body: JSON.stringify({ text: 'This message must not be delivered after a block.' })
+      body: JSON.stringify({ text: 'This message must not be delivered after a block.', clientMessageId: '10000000-0000-4000-8000-000000000010' })
     });
     assert.equal(blockedMatchSend.status, 404,
       'neither participant may send messages after the match is blocked');
@@ -4584,7 +4584,7 @@ test('auth API supports registration, session lookup, logout and login', {
         staleMessagePromise = request(`/api/matches/${matchPayload.match.id}/messages`, {
           method: 'POST',
           headers: { Cookie: secondCookie },
-          body: JSON.stringify({ text: 'Must not persist after account deletion' })
+          body: JSON.stringify({ text: 'Must not persist after account deletion', clientMessageId: '10000000-0000-4000-8000-000000000011' })
         });
         const assessmentAnswers = Object.fromEntries(
           Object.entries(ASSESSMENT_OPTIONS).map(([key, options]) => [key, options[0]])
