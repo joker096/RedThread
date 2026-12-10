@@ -737,13 +737,13 @@ export default function App() {
                   <DollarSign className="w-4 h-4" />
                   <span>Статистика рекламы</span>
                 </button>
-                <button
+                {PAYMENTS_ENABLED && <button
                   onClick={() => setIsLadyPremiumOpen(true)}
                   className="flex-1 min-h-11 py-3 rounded-2xl bg-rose-600 hover:bg-rose-500 font-bold text-white text-xs transition-colors flex items-center justify-center gap-1.5"
                 >
                   <Crown className="w-4 h-4" />
                   <span>Тарифы Lady VIP</span>
-                </button>
+                </button>}
               </div>
             </div>
           </div>
