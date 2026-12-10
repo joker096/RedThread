@@ -22,3 +22,7 @@ test('premium checkout and paid gift catalog are not mounted in the launch UI', 
 test('existing backend billing and ledger source files remain untouched by the launch UI change', () => {
   assert.match(app, /PAYMENTS_ENABLED/);
 });
+
+test('admin tools do not expose a premium pricing CTA while payments are disabled', () => {
+  assert.match(app, /\{PAYMENTS_ENABLED && <button[\s\S]*?Тарифы Lady VIP[\s\S]*?<\/button>\}/);
+});
