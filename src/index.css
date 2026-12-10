@@ -678,6 +678,8 @@ main article[class*="rounded-2xl"][class*="border"] {
 }
 
 .vow-app-header {
+  /* Capacitor's edge-to-edge WKWebView must keep controls below the iOS status bar/Dynamic Island. */
+  padding-top: max(.5rem, env(safe-area-inset-top));
   border-color: var(--vow-line) !important;
   box-shadow: 0 10px 35px -32px rgb(0 0 0 / 70%);
 }
