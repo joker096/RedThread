@@ -71,6 +71,19 @@ jobs:
           java-version: "21"
       - uses: android-actions/setup-android@v4.0.4
       - run: npm install --no-audit --no-fund
+      - name: Validate native API origin
+        env:
+          VITE_API_BASE_URL: ${{ vars.VOW_API_BASE_URL }}
+        run: |
+          node --input-type=module <<'NODE'
+          const raw = (process.env.VITE_API_BASE_URL || '').trim();
+          if (!raw) throw new Error('VOW_API_BASE_URL is required for operational Android/iOS builds');
+          let url;
+          try { url = new URL(raw); } catch { throw new Error('VOW_API_BASE_URL must be a valid absolute URL'); }
+          if (url.protocol !== 'https:' || url.username || url.password || url.pathname !== '/' || url.search || url.hash) {
+            throw new Error('VOW_API_BASE_URL must be an HTTPS origin without credentials, path, query or fragment');
+          }
+          NODE
       - run: npm run build
       - name: Generate and sync Android project
         run: |
@@ -181,6 +194,19 @@ jobs:
         with:
           node-version: 22
       - run: npm install --no-audit --no-fund
+      - name: Validate native API origin
+        env:
+          VITE_API_BASE_URL: ${{ vars.VOW_API_BASE_URL }}
+        run: |
+          node --input-type=module <<'NODE'
+          const raw = (process.env.VITE_API_BASE_URL || '').trim();
+          if (!raw) throw new Error('VOW_API_BASE_URL is required for operational Android/iOS builds');
+          let url;
+          try { url = new URL(raw); } catch { throw new Error('VOW_API_BASE_URL must be a valid absolute URL'); }
+          if (url.protocol !== 'https:' || url.username || url.password || url.pathname !== '/' || url.search || url.hash) {
+            throw new Error('VOW_API_BASE_URL must be an HTTPS origin without credentials, path, query or fragment');
+          }
+          NODE
       - run: npm run build
       - name: Generate and sync iOS project
         run: |
