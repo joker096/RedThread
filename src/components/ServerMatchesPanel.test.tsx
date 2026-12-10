@@ -4,7 +4,8 @@ import {
   deduplicateById,
   normalizeServerMatch,
   normalizeServerMessage,
-  normalizeUserId
+  normalizeUserId,
+  resolvePendingMessageId
 } from './ServerMatchesPanel.tsx';
 
 test('normalizes bounded match fields and safely handles optional location/message values', () => {
@@ -125,4 +126,24 @@ test('preserves the server precision cursor separately from the display timestam
   });
   assert.equal(message?.createdAt, '2026-11-05T08:00:00.000Z');
   assert.equal(message?.cursorCreatedAt, '2026-11-05T08:00:00.000123Z');
+});
+
+
+test('reuses the same client message id for an ambiguous retry', () => {
+  const first = resolvePendingMessageId(null, 'match-1', 'Hello', () => 'request-1');
+  let generated = 0;
+  const retry = resolvePendingMessageId(first, 'match-1', 'Hello', () => {
+    generated += 1;
+    return 'request-2';
+  });
+  assert.equal(retry.id, 'request-1');
+  assert.equal(generated, 0);
+});
+
+test('creates a fresh client message id when the match or draft changes', () => {
+  const first = resolvePendingMessageId(null, 'match-1', 'Hello', () => 'request-1');
+  const changedText = resolvePendingMessageId(first, 'match-1', 'Hello again', () => 'request-2');
+  const changedMatch = resolvePendingMessageId(changedText, 'match-2', 'Hello again', () => 'request-3');
+  assert.equal(changedText.id, 'request-2');
+  assert.equal(changedMatch.id, 'request-3');
 });

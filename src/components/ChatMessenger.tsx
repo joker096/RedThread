@@ -30,6 +30,7 @@ interface ChatMessengerProps {
   onSendDateInvite: (threadId: string, place: string, day: string, time: string) => void;
   onAcceptDateInvite: (threadId: string, messageId: string) => void;
   isLadyPremium: boolean;
+  paymentsEnabled?: boolean;
   onOpenLadyPremium: () => void;
   onBackToList: () => void;
 }
@@ -42,6 +43,7 @@ export const ChatMessenger: React.FC<ChatMessengerProps> = ({
   onSendDateInvite,
   onAcceptDateInvite,
   isLadyPremium,
+  paymentsEnabled = false,
   onOpenLadyPremium,
   onBackToList
 }) => {
@@ -307,8 +309,8 @@ export const ChatMessenger: React.FC<ChatMessengerProps> = ({
               <span className="sm:hidden">{t('chatDateShort')}</span>
             </button>
 
-            {/* Direct contact unlock button */}
-            <button type="button"
+            {/* Direct contact is a paid entitlement and stays hidden in launch mode. */}
+            {paymentsEnabled && <button type="button"
               onClick={() => {
                 if (!isLadyPremium) {
                   onOpenLadyPremium();
@@ -326,7 +328,7 @@ export const ChatMessenger: React.FC<ChatMessengerProps> = ({
               aria-pressed={isLadyPremium ? showDirectContactUnlocked : undefined}
             >
               <Phone className="w-4 h-4" />
-            </button>
+            </button>}
           </div>
         </div>
 

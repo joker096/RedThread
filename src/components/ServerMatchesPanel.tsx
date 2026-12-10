@@ -71,6 +71,16 @@ export const normalizeServerMessage = (value: unknown): ServerMessage | null => 
   };
 };
 
+export const resolvePendingMessageId = (
+  pending: { matchId: string; text: string; id: string } | null,
+  matchId: string,
+  text: string,
+  createId: () => string
+): { matchId: string; text: string; id: string } =>
+  pending?.matchId === matchId && pending.text === text
+    ? pending
+    : { matchId, text, id: createId() };
+
 export const normalizeUserId = (value: unknown): string | null => {
   if (typeof value !== 'string') return null;
   const id = value.trim();
@@ -114,6 +124,7 @@ export const ServerMatchesPanel: React.FC<Props> = ({ onOpenAccount }) => {
   const currentUserRequestId = useRef(0);
   const sessionEpoch = useRef(0);
   const sendInFlight = useRef(false);
+  const pendingSendRef = useRef<{ matchId: string; text: string; id: string } | null>(null);
   const messagesLogRef = useRef<HTMLDivElement | null>(null);
   const shouldAutoScrollMessagesRef = useRef(true);
   const pendingScrollAdjustmentRef = useRef<{ anchor: HTMLElement | null; anchorTop: number; scrollHeight: number; scrollTop: number; logTop: number } | null>(null);
@@ -126,6 +137,7 @@ export const ServerMatchesPanel: React.FC<Props> = ({ onOpenAccount }) => {
   const clearSessionState = useCallback(() => {
     sessionEpoch.current += 1;
     sendInFlight.current = false;
+    pendingSendRef.current = null;
     messageRequestId.current += 1;
     matchesRequestId.current += 1;
     currentUserRequestId.current += 1;
@@ -316,6 +328,7 @@ export const ServerMatchesPanel: React.FC<Props> = ({ onOpenAccount }) => {
       // Invalidate actions from the previous account, including their finally handlers.
       sessionEpoch.current += 1;
       sendInFlight.current = false;
+      pendingSendRef.current = null;
       messageRequestId.current += 1;
       matchesRequestId.current += 1;
       currentUserRequestId.current += 1;
@@ -424,6 +437,11 @@ export const ServerMatchesPanel: React.FC<Props> = ({ onOpenAccount }) => {
     // start duplicate POST requests before React re-renders with busy=true.
     if (!text || !matchId || busy || sendInFlight.current) return;
     sendInFlight.current = true;
+    const pendingSend = resolvePendingMessageId(
+      pendingSendRef.current, matchId, text, () => window.crypto.randomUUID()
+    );
+    const clientMessageId = pendingSend.id;
+    pendingSendRef.current = pendingSend;
     // A send response is authoritative for the just-created message. Invalidate
     // any older history/prepend request so it cannot overwrite that response.
     messageRequestId.current += 1;
@@ -438,7 +456,7 @@ export const ServerMatchesPanel: React.FC<Props> = ({ onOpenAccount }) => {
         method: 'POST',
         credentials: 'include',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ text })
+        body: JSON.stringify({ text, clientMessageId })
       });
       const data = await response.json().catch(() => null);
       if (actionEpoch !== sessionEpoch.current) return;
@@ -448,11 +466,13 @@ export const ServerMatchesPanel: React.FC<Props> = ({ onOpenAccount }) => {
         return;
       }
       if (response.status === 410 && data?.error === 'chat_window_expired') {
+        if (pendingSendRef.current?.id === clientMessageId) pendingSendRef.current = null;
         setMatches(current => current.map(match => match.id === matchId ? { ...match, chatExpired: true } : match));
         setNotice(t('chatWindowExpired'));
         return;
       }
       if (response.status === 404) {
+        if (pendingSendRef.current?.id === clientMessageId) pendingSendRef.current = null;
         // A block or closed match invalidates this conversation even if it was already open.
         messageRequestId.current += 1;
         matchesRequestId.current += 1;
@@ -471,9 +491,13 @@ export const ServerMatchesPanel: React.FC<Props> = ({ onOpenAccount }) => {
         setNotice(t('sendMessageError'));
         return;
       }
+      if (response.status === 409 && data?.error === 'client_message_id_conflict' && pendingSendRef.current?.id === clientMessageId) {
+        pendingSendRef.current = null;
+      }
       if (!response.ok) throw new Error(data?.error === 'too_many_messages' ? t('messageRateLimit') : t('sendMessageError'));
       const sentMessage = normalizeServerMessage(data?.message);
       if (!sentMessage) throw new Error(t('sendMessageError'));
+      if (pendingSendRef.current?.id === clientMessageId) pendingSendRef.current = null;
       if (selected === matchId) {
         shouldAutoScrollMessagesRef.current = true;
         pendingScrollAdjustmentRef.current = null;

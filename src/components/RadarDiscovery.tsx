@@ -40,6 +40,7 @@ interface RadarDiscoveryProps {
   onOpenCompatibilityMatrix: (profile: UserProfile) => void;
   onOpenLadyPremium: () => void;
   onOpenAdManager: () => void;
+  showRewardedAdAction?: boolean;
   onOpenFilters: () => void;
   onAdClicked: () => void;
 }
@@ -57,6 +58,7 @@ export const RadarDiscovery: React.FC<RadarDiscoveryProps> = ({
   onOpenCompatibilityMatrix,
   onOpenLadyPremium,
   onOpenAdManager,
+  showRewardedAdAction = false,
   onOpenFilters,
   onAdClicked
 }) => {
@@ -312,7 +314,7 @@ export const RadarDiscovery: React.FC<RadarDiscoveryProps> = ({
         </div>
 
         {/* Adaptive Rewarded Ad Pill */}
-        {!isLadyPremium && (
+        {showRewardedAdAction && !isLadyPremium && (
           <button
             type="button"
             onClick={onOpenAdManager}

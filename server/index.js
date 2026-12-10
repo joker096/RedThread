@@ -4838,7 +4838,9 @@ const messageLimiter = rateLimit({
 app.post('/api/matches/:matchId/messages', messageLimiter, validateRequestOrigin, requireSession, async (req, res) => {
   if (!isUuid(req.params.matchId)) return res.status(400).json({ error: 'invalid_match_id' });
   const body = typeof req.body?.text === 'string' ? req.body.text.trim() : '';
+  const clientMessageId = typeof req.body?.clientMessageId === 'string' ? req.body.clientMessageId.trim() : '';
   if (!body || body.length > 4000) return res.status(400).json({ error: 'message_must_be_1_to_4000_characters' });
+  if (!isUuid(clientMessageId)) return res.status(400).json({ error: 'invalid_client_message_id' });
 
   let client;
   try {
@@ -4924,16 +4926,37 @@ app.post('/api/matches/:matchId/messages', messageLimiter, validateRequestOrigin
     }
     const screening = await screenTextPrivate(body, 'message');
     const result = await client.query(
-      `INSERT INTO messages (match_id, sender_id, body) VALUES ($1, $2, $3)
+      `INSERT INTO messages (match_id, sender_id, body, client_message_id)
+       VALUES ($1, $2, $3, $4)
+       ON CONFLICT (match_id, sender_id, client_message_id)
+         WHERE client_message_id IS NOT NULL DO NOTHING
        RETURNING id, sender_id AS "senderId", body AS text, created_at AS "createdAt"`,
-      [req.params.matchId, req.authUser.id, body]
+      [req.params.matchId, req.authUser.id, body, clientMessageId]
     );
-    await persistScreening(req.authUser.id, 'message', screening, client);
-    // Keep notification creation inside the account-locked transaction so a
-    // recipient deletion cannot race and leave a notification on a deleted account.
-    await createNotification(recipientId, 'new_message', { matchId: req.params.matchId }, null, client);
+    const inserted = result.rowCount === 1;
+    const message = inserted ? result.rows[0] : (await client.query(
+      `SELECT id, sender_id AS "senderId", body AS text, created_at AS "createdAt", deleted_at AS "deletedAt"
+       FROM messages
+       WHERE match_id = $1 AND sender_id = $2 AND client_message_id = $3
+       LIMIT 1`,
+      [req.params.matchId, req.authUser.id, clientMessageId]
+    )).rows[0];
+    if (!message) throw new Error('idempotent_message_missing');
+    if (message.deletedAt || message.text !== body) {
+      await client.query('ROLLBACK');
+      return res.status(409).json({ error: 'client_message_id_conflict' });
+    }
+    if (inserted) {
+      await persistScreening(req.authUser.id, 'message', screening, client);
+      // Keep notification creation inside the account-locked transaction so a
+      // recipient deletion cannot race and leave a notification on a deleted account.
+      await createNotification(recipientId, 'new_message', { matchId: req.params.matchId }, null, client);
+    }
     await client.query('COMMIT');
-    return res.status(201).json({ message: result.rows[0], screening: { engine: screening.engine, externalProcessing: false, flaggedForReview: screening.requiresReview } });
+    return res.status(inserted ? 201 : 200).json({
+      message,
+      ...(inserted ? { screening: { engine: screening.engine, externalProcessing: false, flaggedForReview: screening.requiresReview } } : { replayed: true })
+    });
   } catch (error) {
     if (client && !await rollbackPooledTransaction(client)) client = null;
     console.error('Message send failed:', error?.message || 'unknown error');
