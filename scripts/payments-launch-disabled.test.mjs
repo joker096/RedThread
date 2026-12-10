@@ -35,3 +35,11 @@ test('chat does not expose paid direct-contact controls while billing is disable
   assert.match(chat, /paymentsEnabled = false/);
   assert.match(chat, /\{paymentsEnabled && <button type="button"[\s\S]*?<Phone className="w-4 h-4" \/>[\s\S]*?<\/button>\}/);
 });
+
+test('rewarded-ad controls are hidden when launch monetization is disabled', () => {
+  const radar = readFileSync(new URL('../src/components/RadarDiscovery.tsx', import.meta.url), 'utf8');
+  assert.match(radar, /showRewardedAdAction\?: boolean/);
+  assert.match(radar, /showRewardedAdAction = false/);
+  assert.match(radar, /showRewardedAdAction && !isLadyPremium/);
+  assert.match(app, /showRewardedAdAction=\{false\}/);
+});
