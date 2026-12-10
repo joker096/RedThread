@@ -1128,6 +1128,29 @@ main article[class*="rounded-2xl"][class*="border"] {
   }
 }
 
+@media (max-width: 380px) {
+  html,
+  body,
+  #root {
+    width: 100%;
+    min-width: 0;
+    max-width: 100%;
+    box-sizing: border-box;
+  }
+
+  body,
+  #root {
+    overflow-x: clip;
+  }
+
+  .vow-app-header {
+    width: 100%;
+    min-width: 0;
+    max-width: 100%;
+    box-sizing: border-box;
+  }
+}
+
 @media (max-width: 340px) {
   html, body, #root {
     min-width: 0;
