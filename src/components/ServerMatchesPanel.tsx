@@ -71,6 +71,16 @@ export const normalizeServerMessage = (value: unknown): ServerMessage | null => 
   };
 };
 
+export const resolvePendingMessageId = (
+  pending: { matchId: string; text: string; id: string } | null,
+  matchId: string,
+  text: string,
+  createId: () => string
+): { matchId: string; text: string; id: string } =>
+  pending?.matchId === matchId && pending.text === text
+    ? pending
+    : { matchId, text, id: createId() };
+
 export const normalizeUserId = (value: unknown): string | null => {
   if (typeof value !== 'string') return null;
   const id = value.trim();
@@ -427,11 +437,11 @@ export const ServerMatchesPanel: React.FC<Props> = ({ onOpenAccount }) => {
     // start duplicate POST requests before React re-renders with busy=true.
     if (!text || !matchId || busy || sendInFlight.current) return;
     sendInFlight.current = true;
-    const pendingSend = pendingSendRef.current;
-    const clientMessageId = pendingSend?.matchId === matchId && pendingSend.text === text
-      ? pendingSend.id
-      : window.crypto.randomUUID();
-    pendingSendRef.current = { matchId, text, id: clientMessageId };
+    const pendingSend = resolvePendingMessageId(
+      pendingSendRef.current, matchId, text, () => window.crypto.randomUUID()
+    );
+    const clientMessageId = pendingSend.id;
+    pendingSendRef.current = pendingSend;
     // A send response is authoritative for the just-created message. Invalidate
     // any older history/prepend request so it cannot overwrite that response.
     messageRequestId.current += 1;
